@@ -151,7 +151,6 @@ export const VerbSchemas = {
     name: HostNameSchema.optional(),
     command: z.array(z.string().min(1)).optional(),
     url: z.string().optional(),
-    box: z.string().optional(),
   }),
 } as const;
 
@@ -522,7 +521,7 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
   host: {
     summary: 'Name the hosts a worker can run on (add, ls, rm)',
     usage:
-      'umbel host add NAME --command ARGV... | umbel host add NAME --url URL --box BOX | ' +
+      'umbel host add NAME --command ARGV... | umbel host add NAME --url URL | ' +
       'umbel host ls [--json] | umbel host rm NAME [--force]',
     positionals: [
       { token: 'ACTION', field: 'action', description: 'add, ls or rm.' },
@@ -537,13 +536,9 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
       {
         field: 'url',
         arg: 'URL',
-        description: "With add: a cloud host's Worker URL (https).",
-      },
-      {
-        field: 'box',
-        arg: 'BOX',
         description:
-          "With add: the cloud box's name. The pairing token is the Keychain item umbel-cloud / NAME.",
+          "With add: a cloud host's Worker URL (https). Each worker spawned there gets its own " +
+          'box. The pairing token is the Keychain item umbel-cloud / NAME.',
       },
       { flag: '--json', description: 'With ls: print the hosts as a JSON array.' },
       {

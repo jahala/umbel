@@ -1,13 +1,20 @@
 # The box: umbel, tmux and Claude Code, run as the non-root user `umbel`.
 #
-# Stage the inputs first (the Linux umbel and the spike's fake claude), then
-# build, or let `wrangler deploy` build it:
+# Stage the inputs first (the Linux umbel), then build, or let `wrangler
+# deploy` build it:
 #   bun cloud/sandbox/build.ts
 #   docker build --platform linux/amd64 cloud/sandbox
 #
-# No secret is baked in. A worker's model key is a placeholder the Worker's
-# outbound handler swaps (cloud/src/outbound.ts).
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+# The image is the stage BOX_IMAGE names: `box`, the product, by default. Only
+# the host contract run builds `box-test`, the product with the fake claude in
+# place of the real one: `bun cloud/sandbox/build.ts --test`, then the build
+# argument BOX_IMAGE=box-test (cloud/wrangler.contract.jsonc).
+#
+# No secret is baked in. A worker's key is a placeholder the Worker's outbound
+# handler swaps (cloud/src/outbound.ts).
+ARG BOX_IMAGE=box
+
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS box
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -27,12 +34,6 @@ COPY --from=cloudflare/sandbox:1.0.3@sha256:fc1740c3cba26461f0ab1771287c84018ab2
 # umbel, built for linux-x64-baseline (the plain target needs AVX2).
 COPY build/umbel /usr/local/bin/umbel
 RUN chmod 0755 /usr/local/bin/umbel
-
-# Spike only: the fake claude and the fixture its dialog scenario reads, for the
-# host contract suite. This branch's fakes still sleep through bc.
-RUN apt-get update && apt-get install -y --no-install-recommends bc && rm -rf /var/lib/apt/lists/*
-COPY build/spike/ /opt/umbel-spike/
-RUN chmod 0755 /opt/umbel-spike/fake-claude.sh
 
 USER umbel
 WORKDIR /home/umbel
@@ -61,3 +62,15 @@ RUN git init --quiet --initial-branch=main /home/umbel/work \
     commit --quiet --allow-empty -m "box start"
 
 ENTRYPOINT ["/usr/bin/tini", "--", "sleep", "infinity"]
+
+# The host contract run's image: the fake claude installed as `claude`, first on
+# the box's PATH, and the fixture its dialog scenario reads. The fakes sleep
+# through bc.
+FROM box AS box-test
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends bc && rm -rf /var/lib/apt/lists/*
+COPY build/test/ /opt/umbel-test/
+RUN install -m 0755 -o umbel -g umbel /opt/umbel-test/fake-claude.sh /home/umbel/.local/bin/claude
+USER umbel
+
+FROM ${BOX_IMAGE}

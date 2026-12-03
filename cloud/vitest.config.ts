@@ -10,7 +10,12 @@ export default defineConfig({
     cloudflareTest({
       wrangler: { configPath: './wrangler.test.jsonc' },
       miniflare: {
-        bindings: { PAIRING_TOKEN: 'test-pairing-token', DEEPSEEK_API_KEY: 'real-key' },
+        bindings: {
+          PAIRING_TOKEN: 'test-pairing-token',
+          DEEPSEEK_API_KEY: 'real-key',
+          GH_TOKEN: 'gh-real',
+          UNRELATED_SETTING: 'not-a-swap-secret',
+        },
       },
     }),
   ],

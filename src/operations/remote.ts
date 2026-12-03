@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { cloudWorkerEnv } from '../core/cloud-secrets.ts';
 import { HostUnreachableError, SessionNotFoundError, UmbelUsageError } from '../core/errors.ts';
-import { type Host, LOCAL_HOST, type RemoteHost } from '../core/host.ts';
+import { type CloudHost, type Host, LOCAL_HOST, type RemoteHost } from '../core/host.ts';
+import { generateSessionName } from '../core/id.ts';
 import type { ActionManifest } from '../core/providers/types.ts';
 import {
   type EnvValue,
@@ -31,7 +33,9 @@ import { DEFAULT_WAIT_TIMEOUT_MS, type WaitOpts, type WaitResult, waitFor } from
 // Each verb here has the signature and result of its local operation, and runs
 // as one `<prefix> <verb> ... --json` on the host. A face picks local or remote
 // by the session's record ($UMBEL_STATE/remote/<name>.json), so a caller drives
-// a worker on a host exactly as a local one.
+// a worker on a host exactly as a local one. On a cloud host each session has
+// its own box, named after it, so a call reaches one session's box; an exec
+// host is one umbel for all its sessions.
 
 type Env = Record<string, string | undefined>;
 
@@ -114,20 +118,23 @@ const PruneAnswer = z.object({
   notFound: z.array(z.string()),
 });
 
+// One verb where a session runs: on its exec host, or in its box on a cloud
+// host. A call about many sessions of one exec host names any one of them.
 async function call<S extends z.ZodTypeAny>(
   d: Deps,
-  host: RemoteHost,
+  t: RemoteTarget,
   args: readonly string[],
   schema: S,
   timeoutMs?: number,
-  envNames: readonly string[] = [],
+  cloudEnv: Readonly<Record<string, string>> = {},
 ): Promise<z.infer<S>> {
-  // An exec host inherits this process's environment whole; a cloud host is
-  // sent only the variables the caller named.
+  const host = t.host;
+  // An exec host inherits this process's environment whole; a cloud box is
+  // sent only the variables a spawn decided on.
   const { json } =
     host.kind === 'exec'
       ? await d.hostExec.callHost(host, args, timeoutMs)
-      : await d.hostCloud.callHost(host, args, timeoutMs, envNames);
+      : await d.hostCloud.callHost(host, t.session, args, timeoutMs, cloudEnv);
   const parsed = schema.safeParse(json);
   if (!parsed.success) {
     throw new HostUnreachableError(
@@ -180,12 +187,11 @@ async function refuseTakenName(name: string, host: Host, env: Env, d: Deps): Pro
   throw new UmbelUsageError(`Session name ${name} is in use on host '${LOCAL_HOST}'.`);
 }
 
-// The worker's variables travel to a host by name only: the host command's
-// environment (a cloud host's request body) carries the value, and on the host
-// it is resolved as a local
-// spawn resolves it (umbel#93). A literal, or a reference under another name,
-// could only travel on the host's command line, so it is refused.
-function envFlags(workerEnv: Record<string, EnvValue> | undefined, host: RemoteHost): string[] {
+// The worker's variables travel to an exec host by name only: the host
+// command's environment carries the value, and on the host it is resolved as a
+// local spawn resolves it (umbel#93). A literal, or a reference under another
+// name, could only travel on the host's command line, so it is refused.
+function execEnvFlags(workerEnv: Record<string, EnvValue> | undefined, host: RemoteHost): string[] {
   return Object.entries(workerEnv ?? {}).flatMap(([key, value]) => {
     if (typeof value === 'string') {
       throw new UmbelUsageError(
@@ -203,37 +209,59 @@ function envFlags(workerEnv: Record<string, EnvValue> | undefined, host: RemoteH
   });
 }
 
+// What a cloud box is sent for the worker's variables, in the request body:
+// a secret the Worker holds as its placeholder, anything else by value only
+// when it cannot be a credential (core/cloud-secrets.ts). The Worker is asked
+// for its secret names only when there is a variable to decide.
+async function cloudEnvOf(
+  workerEnv: Record<string, EnvValue> | undefined,
+  host: CloudHost,
+  d: Deps,
+): Promise<Record<string, string>> {
+  if (workerEnv === undefined || Object.keys(workerEnv).length === 0) return {};
+  const held = await d.hostCloud.secretNames(host);
+  return cloudWorkerEnv(workerEnv, held, process.env, host);
+}
+
 // ---------------------------------------------------------------------------
 // spawn
 // ---------------------------------------------------------------------------
 
-// The host's umbel reads its binary override (UMBEL_CLAUDE_BIN) from the
-// environment it inherits, as a local spawn does.
+// An exec host's umbel reads its binary override (UMBEL_CLAUDE_BIN) from the
+// environment it inherits, as a local spawn does. A cloud box runs the CLIs
+// its image carries. A worker on a cloud host is named here when the caller
+// gave no name, since its box is named after it before the box's umbel runs.
 export async function spawnOn(host: Host, opts: SpawnOpts): Promise<SpawnResult> {
   const d = depsOf(opts.deps);
   const env = opts.env ?? {};
   if (opts.name !== undefined) await refuseTakenName(opts.name, host, env, d);
   if (host.kind === 'local') return await spawn(opts);
+  const name = opts.name ?? (host.kind === 'cloud' ? generateSessionName('anon') : undefined);
+  const cloudEnv = host.kind === 'cloud' ? await cloudEnvOf(opts.workerEnv, host, d) : {};
+  const envFlags =
+    host.kind === 'cloud'
+      ? Object.keys(opts.workerEnv ?? {}).map((key) => `--env=${key}`)
+      : execEnvFlags(opts.workerEnv, host);
   const flags = [
-    ...(opts.name !== undefined ? [`--name=${opts.name}`] : []),
+    ...(name !== undefined ? [`--name=${name}`] : []),
     `--cwd=${opts.cwd}`,
     ...(opts.provider !== undefined ? [`--provider=${opts.provider}`] : []),
     ...(opts.model !== undefined ? [`--model=${opts.model}`] : []),
     ...(opts.allowedTools !== undefined ? [`--allowed-tools=${opts.allowedTools}`] : []),
     ...(opts.permissionMode !== undefined ? [`--permission-mode=${opts.permissionMode}`] : []),
     ...(opts.unattended === true ? ['--unattended'] : []),
-    ...envFlags(opts.workerEnv, host),
+    ...envFlags,
   ];
   const result = await call(
     d,
-    host,
+    { host, session: name ?? '' },
     ['spawn', ...flags],
     SpawnAnswer,
     SPAWN_CALL_TIMEOUT_MS,
-    Object.keys(opts.workerEnv ?? {}),
+    cloudEnv,
   );
-  const name = result.session.name;
-  await d.hostState.writeRemote(name, { host: host.name, session: name }, env);
+  const spawned = result.session.name;
+  await d.hostState.writeRemote(spawned, { host: host.name, session: spawned }, env);
   return result;
 }
 
@@ -244,7 +272,7 @@ export async function spawnOn(host: Host, opts: SpawnOpts): Promise<SpawnResult>
 export async function remoteSend(t: RemoteTarget, opts: SendOpts): Promise<SendResult> {
   return await call(
     depsOf(opts.deps),
-    t.host,
+    t,
     ['send', t.session, `--prompt=${opts.prompt}`],
     SendAnswer,
   );
@@ -294,7 +322,7 @@ export async function remoteWait(t: RemoteTarget, opts: WaitOpts): Promise<WaitR
     try {
       const answer = await call(
         d,
-        t.host,
+        t,
         [
           'wait',
           t.session,
@@ -331,7 +359,7 @@ function waitResultOf(answer: z.infer<typeof WaitAnswer>): WaitResult {
 }
 
 export async function remoteRead(t: RemoteTarget, opts: ReadOpts): Promise<ReadResult> {
-  const answer = await call(depsOf(opts.deps), t.host, ['read', t.session], ReadAnswer);
+  const answer = await call(depsOf(opts.deps), t, ['read', t.session], ReadAnswer);
   return answer as ReadResult;
 }
 
@@ -339,7 +367,7 @@ export async function remoteActionsManifest(
   t: RemoteTarget,
   opts: ActionsOpts,
 ): Promise<ActionManifest> {
-  return await call(depsOf(opts.deps), t.host, ['actions', t.session], ManifestAnswer);
+  return await call(depsOf(opts.deps), t, ['actions', t.session], ManifestAnswer);
 }
 
 export async function remoteDiff(t: RemoteTarget, opts: DiffOpts): Promise<string> {
@@ -347,20 +375,20 @@ export async function remoteDiff(t: RemoteTarget, opts: DiffOpts): Promise<strin
     ...(opts.from !== undefined ? [`--from=${opts.from}`] : []),
     ...(opts.to !== undefined ? [`--to=${opts.to}`] : []),
   ];
-  return (await call(depsOf(opts.deps), t.host, ['diff', t.session, ...range], TextAnswer)).text;
+  return (await call(depsOf(opts.deps), t, ['diff', t.session, ...range], TextAnswer)).text;
 }
 
 export async function remoteCapture(t: RemoteTarget, opts: CaptureOpts): Promise<CaptureResult> {
   const lines = opts.lines !== undefined ? [`--lines=${opts.lines}`] : [];
-  return await call(depsOf(opts.deps), t.host, ['capture', t.session, ...lines], CaptureAnswer);
+  return await call(depsOf(opts.deps), t, ['capture', t.session, ...lines], CaptureAnswer);
 }
 
 export async function remoteLogs(t: RemoteTarget, opts: LogsOpts): Promise<string> {
-  return (await call(depsOf(opts.deps), t.host, ['logs', t.session], TextAnswer)).text;
+  return (await call(depsOf(opts.deps), t, ['logs', t.session], TextAnswer)).text;
 }
 
 export async function remoteStatus(t: RemoteTarget, opts: StatusOpts): Promise<StatusEntry[]> {
-  const entries = await call(depsOf(opts.deps), t.host, ['status', t.session], StatusAnswer);
+  const entries = await call(depsOf(opts.deps), t, ['status', t.session], StatusAnswer);
   return entries as unknown as StatusEntry[];
 }
 
@@ -439,13 +467,11 @@ export async function statusEverywhere(opts: StatusOpts): Promise<Listing> {
     return { entries, unreachable: [] };
   }
   const local = (await status(opts)).map((e) => ({ ...e, host: LOCAL_HOST }));
-  const byHost = groupByHost(await d.hostState.listRemote(env));
-  const hosts = await d.hostState.readHosts(env);
   const remote: HostedStatusEntry[] = [];
   const unreachable: HostUnreachableError[] = [];
-  for (const [hostName, sessions] of byHost) {
-    const host = hosts.find((h) => h.name === hostName);
-    if (host === undefined) continue;
+  for (const targets of byPlace(await recordedTargets(env, d)).values()) {
+    const first = targets[0]?.[1];
+    if (first === undefined) continue;
     const listing = [
       'status',
       ...(opts.all === true ? ['--all'] : []),
@@ -453,54 +479,65 @@ export async function statusEverywhere(opts: StatusOpts): Promise<Listing> {
     ];
     let entries: StatusEntry[];
     try {
-      entries = (await call(d, host, listing, StatusAnswer)) as unknown as StatusEntry[];
+      entries = (await call(d, first, listing, StatusAnswer)) as unknown as StatusEntry[];
     } catch (err) {
       if (!(err instanceof HostUnreachableError)) throw err;
       unreachable.push(err);
       continue;
     }
-    const localNameOf = new Map(sessions.map(([local, session]) => [session, local]));
+    const localNameOf = new Map(targets.map(([local, t]) => [t.session, local]));
     for (const entry of entries) {
       const localName = localNameOf.get(entry.name);
       if (localName === undefined) continue;
-      remote.push({ ...entry, name: SessionNameSchema.parse(localName), host: hostName });
+      remote.push({ ...entry, name: SessionNameSchema.parse(localName), host: first.host.name });
     }
   }
   return { entries: [...local, ...remote], unreachable };
 }
 
-// [local name, session on host] pairs, per host name.
-function groupByHost(
-  records: ReadonlyArray<readonly [string, { host: string; session: string }]>,
-): Map<string, Array<[string, string]>> {
-  const out = new Map<string, Array<[string, string]>>();
-  for (const [name, record] of records) {
-    const list = out.get(record.host) ?? [];
-    list.push([name, record.session]);
-    out.set(record.host, list);
+// Where one call can reach a group of sessions: an exec host answers for all
+// its sessions at once, and each session on a cloud host is its own box.
+function placeOf(t: RemoteTarget): string {
+  return t.host.kind === 'cloud' ? `${t.host.name}/${t.session}` : t.host.name;
+}
+
+// [local name, target] pairs, grouped by where one call reaches them.
+function byPlace(
+  targets: ReadonlyArray<readonly [string, RemoteTarget]>,
+): Map<string, Array<[string, RemoteTarget]>> {
+  const out = new Map<string, Array<[string, RemoteTarget]>>();
+  for (const [name, t] of targets) {
+    const list = out.get(placeOf(t)) ?? [];
+    list.push([name, t]);
+    out.set(placeOf(t), list);
   }
   return out;
 }
 
-// Names split by where they run: local names, and per host the targets.
+// Every session this state root recorded on a host it still has, by local
+// name. A record whose host was removed is passed over.
+async function recordedTargets(env: Env, d: Deps): Promise<Array<[string, RemoteTarget]>> {
+  const hosts = await d.hostState.readHosts(env);
+  return (await d.hostState.listRemote(env)).flatMap(([name, record]) => {
+    const host = hosts.find((h) => h.name === record.host);
+    return host === undefined ? [] : [[name, { host, session: record.session }]];
+  });
+}
+
+// Names split by where they run: local names, and the targets by place.
 async function splitByHost(
   names: readonly string[],
   env: Env,
   deps: Partial<Deps> | undefined,
 ): Promise<{ local: string[]; remote: Map<string, Array<[string, RemoteTarget]>> }> {
   const local: string[] = [];
-  const remote = new Map<string, Array<[string, RemoteTarget]>>();
+  const targets: Array<[string, RemoteTarget]> = [];
   for (const name of names) {
     const t = await remoteTargetOf(name, env, deps);
-    if (t === undefined) {
-      local.push(name);
-      continue;
-    }
-    const list = remote.get(t.host.name) ?? [];
-    list.push([name, t]);
-    remote.set(t.host.name, list);
+    if (t === undefined) local.push(name);
+    else targets.push([name, t]);
   }
-  return { local, remote };
+  return { local, remote: byPlace(targets) };
 }
 
 // kill by name reaches every host; a selector picks local sessions only. A
@@ -517,11 +554,12 @@ export async function killEverywhere(opts: KillManyOpts): Promise<KillResult[]> 
     for (const r of await killMany({ ...opts, names: local })) results.set(r.name, r);
   }
   for (const targets of remote.values()) {
-    const host = targets[0]?.[1].host;
-    if (host === undefined) continue;
+    const first = targets[0]?.[1];
+    if (first === undefined) continue;
+    const host = first.host;
     const answer = (await call(
       d,
-      host,
+      first,
       [
         'kill',
         ...targets.map(([, t]) => t.session),
@@ -564,16 +602,7 @@ export async function pruneEverywhere(opts: PruneOpts): Promise<SweepResult> {
   if (names.length === 0) {
     const out = await prune(opts);
     if (opts.prefix !== undefined || opts.repo !== undefined) return { ...out, unreachable: [] };
-    const hosts = await d.hostState.readHosts(env);
-    const remote = new Map<string, Array<[string, RemoteTarget]>>();
-    for (const [hostName, sessions] of groupByHost(await d.hostState.listRemote(env))) {
-      const host = hosts.find((h) => h.name === hostName);
-      if (host === undefined) continue;
-      remote.set(
-        hostName,
-        sessions.map(([local, session]) => [local, { host, session }]),
-      );
-    }
+    const remote = byPlace(await recordedTargets(env, d));
     const unreachable = await pruneOnHosts(remote, opts, out, 'sweep', d, env);
     return { ...out, unreachable };
   }
@@ -601,13 +630,13 @@ async function pruneOnHosts(
 ): Promise<HostUnreachableError[]> {
   const unreachable: HostUnreachableError[] = [];
   for (const targets of remote.values()) {
-    const host = targets[0]?.[1].host;
-    if (host === undefined) continue;
+    const first = targets[0]?.[1];
+    if (first === undefined) continue;
     let answer: z.infer<typeof PruneAnswer>;
     try {
       answer = await call(
         d,
-        host,
+        first,
         [
           'prune',
           ...targets.map(([, t]) => t.session),

@@ -5,6 +5,7 @@ import {
   CloudExecAnswerSchema,
   type CloudExecRequest,
   type CloudHost,
+  CloudSecretsSchema,
   CloudVersionSchema,
   type HostAnswer,
 } from '../core/host.ts';
@@ -14,8 +15,9 @@ import { execute } from './exec.ts';
 // host-cloud: one verb on a cloud host
 // ---------------------------------------------------------------------------
 //
-// Each verb is one POST of `umbel <verb> ... --json` to the box's exec route on
-// the user's own Worker, with the pairing token from the Keychain. The box runs
+// Each verb is one POST of `umbel <verb> ... --json` to a box's exec route on
+// the user's own Worker, with the pairing token from the Keychain. One Worker
+// serves many boxes, one per worker, so every call names its box. The box runs
 // it as its non-root user and answers what it printed; that answer is read as
 // an exec host's is (answerOf). Every call is bounded (umbel#98).
 
@@ -24,13 +26,12 @@ export const HOST_CALL_TIMEOUT_MS = 60_000;
 // plan's cold-start limit is two minutes, so a call may take that much longer.
 const START_ALLOWANCE_MS = 120_000;
 const VERSION_TIMEOUT_MS = 30_000;
+const SECRETS_TIMEOUT_MS = 30_000;
 const BODY_SHOWN = 300;
 
 export const KEYCHAIN_SERVICE = 'umbel-cloud';
 
 export interface CloudIo {
-  // The caller's environment, where a variable passed by name is read.
-  env: Record<string, string | undefined>;
   // The pairing token for a host, or undefined when none is stored.
   token(hostName: string): Promise<string | undefined>;
   fetch(input: string, init: RequestInit): Promise<Response>;
@@ -55,7 +56,6 @@ async function keychainToken(hostName: string): Promise<string | undefined> {
 }
 
 export const defaultCloudIo: CloudIo = {
-  env: process.env,
   token: keychainToken,
   fetch: (input, init) => fetch(input, init),
 };
@@ -104,26 +104,21 @@ async function request(
   }
 }
 
-// `envNames` are the worker variables the caller passes by name (--env NAME).
-// Their values travel in the request body, read from the caller's environment
-// as an exec host's command inherits them; nothing else of the caller's
-// environment leaves this machine.
+// `env` is what the box's run gets beside its own variables: the worker
+// variables a spawn passes by name, already decided (core/cloud-secrets.ts).
+// Nothing else of the caller's environment leaves this machine.
 export async function callHost(
   host: CloudHost,
+  box: string,
   args: readonly string[],
   timeoutMs: number = HOST_CALL_TIMEOUT_MS,
-  envNames: readonly string[] = [],
+  env: Readonly<Record<string, string>> = {},
   io: CloudIo = defaultCloudIo,
 ): Promise<HostAnswer> {
-  const env: Record<string, string> = {};
-  for (const name of envNames) {
-    const value = io.env[name];
-    if (value !== undefined) env[name] = value;
-  }
-  const body: CloudExecRequest = { argv: ['umbel', ...args, '--json'], env, timeoutMs };
+  const body: CloudExecRequest = { argv: ['umbel', ...args, '--json'], env: { ...env }, timeoutMs };
   const answer = await request(
     host,
-    `/box/${host.box}/exec`,
+    `/box/${box}/exec`,
     { method: 'POST', body: JSON.stringify(body) },
     timeoutMs + START_ALLOWANCE_MS,
     io,
@@ -136,6 +131,21 @@ export async function callHost(
     );
   }
   return answerOf(host.name, run.data);
+}
+
+// The names of the secrets the Worker holds. A worker variable of one of these
+// names travels as its placeholder.
+export async function secretNames(
+  host: CloudHost,
+  io: CloudIo = defaultCloudIo,
+): Promise<Set<string>> {
+  const answer = CloudSecretsSchema.safeParse(
+    await request(host, '/secrets', { method: 'GET' }, SECRETS_TIMEOUT_MS, io),
+  );
+  if (!answer.success) {
+    throw new HostUnreachableError(host.name, 'the Worker answered /secrets with something else');
+  }
+  return new Set(answer.data.names);
 }
 
 // The Worker's contract must be this umbel's, so a box is never driven by an

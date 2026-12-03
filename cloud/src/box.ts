@@ -26,8 +26,8 @@ export const BOX_CLAUDE = `${BOX_HOME}/.claude`;
 // The CA the Worker's outbound handler terminates TLS with.
 const CA_PATH = '/etc/cloudflare/certs/cloudflare-containers-ca.crt';
 
-// The environment every exec runs with. No secret is in it: a worker's model
-// key is a placeholder the outbound handler swaps (outbound.ts).
+// The environment every exec runs with. No secret is in it: a worker's key is
+// a placeholder the outbound handler swaps (outbound.ts).
 const BOX_ENV: Readonly<Record<string, string>> = Object.freeze({
   HOME: BOX_HOME,
   USER: BOX_USER,
@@ -125,13 +125,9 @@ export class Box extends DurableObject<Env> {
   }
 
   private execEnv(extra: Record<string, string>): Record<string, string> {
-    const spike: Record<string, string> =
-      this.env.UMBEL_CLAUDE_BIN !== undefined && this.env.UMBEL_CLAUDE_BIN !== ''
-        ? { UMBEL_CLAUDE_BIN: this.env.UMBEL_CLAUDE_BIN }
-        : {};
     // The box's own variables win: a caller's --env cannot move HOME or the
     // state root.
-    return { ...extra, ...BOX_ENV, ...spike };
+    return { ...extra, ...BOX_ENV };
   }
 
   // Starts a stopped container and restores its backups; on a running one

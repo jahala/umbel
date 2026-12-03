@@ -1,0 +1,29 @@
+// The host contract run's Worker: the product Worker on the box-test image,
+// whose `claude` is the fake (sandbox/Dockerfile). Only that run builds and
+// deploys it, under a throwaway name it sets for the Worker, the container
+// application and the bucket, and deletes all of them after.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "umbel-contract",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-06",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "workers_dev": true,
+  "containers": [
+    {
+      "name": "umbel-contract",
+      "class_name": "Box",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "box": {
+          "dockerfile": "./sandbox/Dockerfile",
+          "build_vars": { "BOX_IMAGE": "box-test" }
+        }
+      }
+    }
+  ],
+  "durable_objects": { "bindings": [{ "class_name": "Box", "name": "BOX" }] },
+  "exports": { "Box": { "type": "durable-object", "storage": "sqlite" } },
+  "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "umbel-contract" }]
+}

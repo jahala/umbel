@@ -272,8 +272,8 @@ billing, so don't export keys you don't want used.
 │     ├─ worker-session            # NEW (umbel#118): the session id bound at startup
 │     └─ log
 ├─ hooks/stop.sh
-├─ hosts.json                      # hosts a caller added: {kind: exec, name, command} or {kind: cloud, name, url, box}
-├─ remote/<name>.json              # a session on a host: {host, session}
+├─ hosts.json                      # hosts a caller added: {kind: exec, name, command} or {kind: cloud, name, url}
+├─ remote/<name>.json              # a session on a host: {host, session}; on a cloud host the session names its box
 └─ workflows/<run-id>/
 ```
 
@@ -359,7 +359,7 @@ These get answered when we build each provider.
 
 ## 15. What v3 does NOT do
 
-- No distributed sessions: one worker runs on one host, and the caller still owns the graph. A worker can run on a host other than this machine: `spawn --host NAME` runs it on an exec host (a command prefix that runs another umbel), and every verb follows the session there with the same results and exit codes (`operations/remote.ts`, `docs/cli-reference.md#host`). A cloud host is planned as the next variant of the same seam. `attach` stays local, and a prefix that re-splits its arguments through a shell (ssh) is not a host yet.
+- No distributed sessions: one worker runs on one host, and the caller still owns the graph. A worker can run on a host other than this machine: `spawn --host NAME` runs it on an exec host (a command prefix that runs another umbel), and every verb follows the session there with the same results and exit codes (`operations/remote.ts`, `docs/cli-reference.md#host`). A cloud host is the second variant of the same seam: the user's own Cloudflare Worker, one box per worker, with secrets passed as placeholders the Worker swaps on the hosts its table allows (`src/core/cloud-secrets.ts`, docs/plans/cloud-host.md). `attach` stays local, and a prefix that re-splits its arguments through a shell (ssh) is not a host yet.
 - No web UI; `umbel status` / `umbel logs` are the UI
 - No automatic worktree management
 - No keystone retry/circuit-breaker primitives

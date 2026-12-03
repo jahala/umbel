@@ -24,7 +24,7 @@ Verbs are short-lived. Per-session state lives in $UMBEL_STATE/sessions/<name>/ 
 
   umbel_spawn { cwd, name, host: "box" } → the worker runs on host "box", a host the user added with \`umbel host add\` (CLI). An unknown host is refused with the list of hosts there are.
 
-Every other tool follows the session to its host and answers as for a local worker. Pass worker variables to a host by name only ({ KEY: { fromEnv: "KEY" } }); a literal value is refused, since it could only travel on a command line. A host that cannot be reached is an error naming the host (CLI exit 69). umbel_wait on a host runs in rounds of up to 50s; one dropped round costs only that round.
+Every other tool follows the session to its host and answers as for a local worker. Pass worker variables to a host by name only ({ KEY: { fromEnv: "KEY" } }); a literal value is refused, since it could only travel on a command line. On a cloud host each worker gets its own box, and a secret travels by name: a name the user's Worker holds reaches the box as the placeholder umbel-secret:NAME (KEY may read another held name, { ANTHROPIC_AUTH_TOKEN: { fromEnv: "DEEPSEEK_API_KEY" } }), and a credential the Worker does not hold is refused with the wrangler command that stores it there. A host that cannot be reached is an error naming the host (CLI exit 69). umbel_wait on a host runs in rounds of up to 50s; one dropped round costs only that round.
 
 ## Anonymous vs named
 

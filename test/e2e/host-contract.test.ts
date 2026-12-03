@@ -7,11 +7,11 @@
  * that must differ (names, paths, timestamps, the host) are set aside.
  *
  * The exec host is the seam's permanent test (docs/plans/cloud-host.md, check
- * 2). With UMBEL_CONTRACT_CLOUD_HOST, _URL and _BOX set, the host side is that
- * cloud box instead (check 3): its pairing token is the Keychain item
- * umbel-cloud / <host>, and the box's umbel runs the fake claude its image
- * carries (the Worker's UMBEL_CLAUDE_BIN). The tests about exec hosts in
- * particular still run on exec hosts.
+ * 2). With UMBEL_CONTRACT_CLOUD_HOST and _URL set, the host side is that cloud
+ * host instead (check 3), each worker in its own box: its pairing token is the
+ * Keychain item umbel-cloud / <host>, and the Worker runs the contract image,
+ * whose `claude` is the fake (cloud/wrangler.contract.jsonc). The tests about
+ * exec hosts in particular still run on exec hosts.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
@@ -32,17 +32,15 @@ const HOST_UNREACHABLE_EXIT = 69;
 const RUN_ID = randomBytes(3).toString('hex');
 const CREATED: string[] = [];
 
-// The cloud box the host side runs on, when one is named.
+// The cloud host the host side runs on, when one is named.
 const CLOUD = (() => {
   const name = process.env.UMBEL_CONTRACT_CLOUD_HOST;
   const url = process.env.UMBEL_CONTRACT_CLOUD_URL;
-  const box = process.env.UMBEL_CONTRACT_CLOUD_BOX;
-  return name !== undefined && url !== undefined && box !== undefined
-    ? { name, url, box }
-    : undefined;
+  return name !== undefined && url !== undefined ? { name, url } : undefined;
 })();
 // The box image's paths (cloud/src/box.ts, cloud/sandbox/Dockerfile).
 const BOX_HOME = '/home/umbel';
+const BOX_WORK = `${BOX_HOME}/work`;
 const HOST = CLOUD?.name ?? 't';
 
 let root = '';
@@ -53,10 +51,11 @@ let home = '';
 // under the box's home on a cloud host.
 let hostRoot = '';
 
-// One argv run in the cloud box, as its user, for the files a scenario needs
-// there. The token is read from the Keychain and never printed.
-async function onBox(argv: string[]): Promise<{ code: number; stdout: string }> {
-  if (CLOUD === undefined) throw new Error('no cloud box is named');
+// One argv run in a worker's cloud box, as its user, for the files a scenario
+// needs there. The box is named after the session that will run in it. The
+// token is read from the Keychain and never printed.
+async function onBox(box: string, argv: string[]): Promise<{ code: number; stdout: string }> {
+  if (CLOUD === undefined) throw new Error('no cloud host is named');
   const token = Bun.spawnSync([
     'security',
     'find-generic-password',
@@ -69,7 +68,7 @@ async function onBox(argv: string[]): Promise<{ code: number; stdout: string }> 
     .stdout.toString()
     .trim();
   const body: CloudExecRequest = { argv, env: {}, timeoutMs: 30_000 };
-  const response = await fetch(new URL(`/box/${CLOUD.box}/exec`, CLOUD.url), {
+  const response = await fetch(new URL(`/box/${box}/exec`, CLOUD.url), {
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
     body: JSON.stringify(body),
@@ -78,13 +77,14 @@ async function onBox(argv: string[]): Promise<{ code: number; stdout: string }> 
   return { code: run.code, stdout: run.stdout };
 }
 
-// A directory where the host side's worker runs, made there.
-async function makeHostDir(dir: string): Promise<void> {
+// A directory where the host side's worker runs, made there: in the box the
+// named session will run in, on a cloud host.
+async function makeHostDir(session: string, dir: string): Promise<void> {
   if (CLOUD === undefined) {
     await mkdir(dir, { recursive: true });
     return;
   }
-  expect((await onBox(['mkdir', '-p', dir])).code).toBe(0);
+  expect((await onBox(session, ['mkdir', '-p', dir])).code).toBe(0);
 }
 
 interface RunResult {
@@ -153,17 +153,19 @@ function execTarget(cwd: string, host: string): Target {
   };
 }
 
-// The host side: the exec host 't', or the cloud box.
-function hostTarget(dir: string): Target {
+// The host side: the exec host 't', or the cloud host. A worker whose name is
+// made where it runs (a workflow's) cannot have a directory made for it in its
+// box first, so on a cloud host it takes the box's own work tree.
+function hostTarget(dir: string, named = true): Target {
   const cwd = join(hostRoot, dir);
   if (CLOUD === undefined) return execTarget(cwd, HOST);
   return {
     label: 'host',
     state: join(BOX_HOME, '.umbel'),
     home: BOX_HOME,
-    cwd,
+    cwd: named ? cwd : BOX_WORK,
     spawnFlags: ['--host', HOST],
-    limitPane: '/opt/umbel-spike/claude-session-limit.txt',
+    limitPane: '/opt/umbel-test/claude-session-limit.txt',
   };
 }
 
@@ -194,7 +196,7 @@ async function spawnWorker(
   if (target.label === 'local' || target.state === hostState) {
     await mkdir(target.cwd, { recursive: true });
   } else {
-    await makeHostDir(target.cwd);
+    await makeHostDir(name, target.cwd);
   }
   const env = callerEnv(target, fake);
   CREATED.push(name);
@@ -296,7 +298,7 @@ beforeAll(async () => {
   const added = await runCli(
     CLOUD === undefined
       ? ['host', 'add', 't', '--command', 'env', `UMBEL_STATE=${hostState}`, 'bun', 'run', MAIN]
-      : ['host', 'add', CLOUD.name, '--url', CLOUD.url, '--box', CLOUD.box],
+      : ['host', 'add', CLOUD.name, '--url', CLOUD.url],
     { UMBEL_STATE: localState, HOME: home },
   );
   expect(added.stderr).toBe('');
@@ -446,9 +448,9 @@ describe('the MCP face and workflows follow a session to its host', () => {
 
   test('umbel_spawn with host, then send, wait, read, ls and kill over MCP', async () => {
     const target = hostTarget('cwd-r-mcp');
-    await makeHostDir(target.cwd);
-    const vars = callerEnv(target);
     const name = `r${RUN_ID}mcp`;
+    await makeHostDir(name, target.cwd);
+    const vars = callerEnv(target);
     CREATED.push(name);
     await withEnv(vars, async () => {
       const tools = createMcpTools({ env: { UMBEL_STATE: localState } });
@@ -483,8 +485,8 @@ describe('the MCP face and workflows follow a session to its host', () => {
   }, 60_000);
 
   test('a workflow worker with host runs there and hands back its answer', async () => {
-    const target = hostTarget('cwd-r-wf');
-    await makeHostDir(target.cwd);
+    const target = hostTarget('cwd-r-wf', false);
+    if (CLOUD === undefined) await mkdir(target.cwd, { recursive: true });
     const env = callerEnv(target);
     const fakeEnv = Object.keys(env)
       .filter((k) => k.startsWith('FAKE_'))
@@ -647,6 +649,6 @@ describe('a plain prune', () => {
     expect(existsSync(join(localState, 'remote', `${name}.json`))).toBe(false);
     const sessionDir = join(host.state, 'sessions', name);
     if (CLOUD === undefined) expect(existsSync(sessionDir)).toBe(false);
-    else expect((await onBox(['test', '-e', sessionDir])).code).toBe(1);
+    else expect((await onBox(name, ['test', '-e', sessionDir])).code).toBe(1);
   }, 60_000);
 });

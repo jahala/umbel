@@ -12,9 +12,10 @@ import { errorFromWire, HostUnreachableError, UmbelUsageError } from './errors.t
 //   `env UMBEL_STATE=/tmp/x umbel`, every argument passed as given. A prefix
 //   that hands them to a shell (ssh) would split them, and needs a transport
 //   of its own.
-// - `cloud`: a box (one container) behind the user's own Cloudflare Worker.
-//   Each verb is one request to the box's exec route, carrying the pairing
-//   token kept in the Keychain (docs/plans/cloud-host.md).
+// - `cloud`: the user's own Cloudflare Worker, paired once. Each worker spawned
+//   there gets its own box (one Durable Object and one container) named after
+//   its session, and each verb is one request to that box's exec route,
+//   carrying the pairing token kept in the Keychain (docs/plans/cloud-host.md).
 
 // The name `local` always means this machine, so no host may take it.
 export const LOCAL_HOST = 'local';
@@ -47,8 +48,6 @@ export const CloudHostSchema = z.object({
     .string()
     .url()
     .refine((u) => u.startsWith('https://'), 'a Worker is reached over https only'),
-  // The box's name: one Durable Object and one container in the Worker.
-  box: HostNameSchema,
 });
 
 export const RemoteHostSchema = z.discriminatedUnion('kind', [ExecHostSchema, CloudHostSchema]);
@@ -72,7 +71,8 @@ export const HostsFileSchema = z.object({ hosts: z.array(RemoteHostSchema) });
 // walks it ever meets a remote one.
 export const RemoteRecordSchema = z.object({
   host: HostNameSchema,
-  // The session's name on the host.
+  // The session's name on the host. On a cloud host it names the session's box
+  // too: one box per worker.
   session: z.string().min(1),
 });
 
@@ -148,7 +148,7 @@ export function answerOf(hostName: string, run: HostRun): HostAnswer {
 
 // Bumped whenever a route or a body below changes shape. A client refuses a
 // Worker that answers another number: the box must run the umbel it expects.
-export const CLOUD_CONTRACT = 1;
+export const CLOUD_CONTRACT = 2;
 export const CLOUD_SERVICE = 'umbel-cloud';
 
 export const CloudVersionSchema = z.object({
@@ -156,8 +156,13 @@ export const CloudVersionSchema = z.object({
   contract: z.number().int(),
 });
 
+// The secret names the Worker holds (GET /secrets): names only, never values.
+export const CloudSecretsSchema = z.object({ names: z.array(z.string()) });
+export type CloudSecrets = z.infer<typeof CloudSecretsSchema>;
+
 // One run in the box, as the box's user. `env` holds the worker variables the
-// caller passes by name (umbel#93): a request body, never a command line.
+// caller passes by name (umbel#93): a request body, never a command line. A
+// secret the Worker holds is its placeholder (core/cloud-secrets.ts).
 export const CloudExecRequestSchema = z.object({
   argv: z.array(z.string()).min(1),
   env: z.record(z.string(), z.string()).default({}),

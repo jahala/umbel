@@ -21,6 +21,7 @@ describe("the Worker's front door", () => {
   it('refuses every route without the pairing token, before any box is touched', async () => {
     for (const [method, path] of [
       ['GET', '/version'],
+      ['GET', '/secrets'],
       ['POST', '/box/w1/start'],
       ['POST', '/box/w1/exec'],
       ['POST', '/box/w1/stop'],
@@ -36,6 +37,19 @@ describe("the Worker's front door", () => {
     const response = await call('GET', '/version');
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ service: 'umbel-cloud', contract: CLOUD_CONTRACT });
+  });
+
+  it('answers the names of the secrets it holds, and never a value', async () => {
+    const response = await call('GET', '/secrets');
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    // The test Worker holds DEEPSEEK_API_KEY and GH_TOKEN (vitest.config.ts), and
+    // a binding no swap row carries, which is not a secret a box can use.
+    expect(JSON.parse(text)).toEqual({ names: ['DEEPSEEK_API_KEY', 'GH_TOKEN'] });
+    for (const value of ['real-key', 'gh-real', 'not-a-swap-secret', 'test-pairing-token']) {
+      expect(text).not.toContain(value);
+    }
+    expect((await call('POST', '/secrets')).status).toBe(405);
   });
 
   it('refuses an unknown route, a bad box name, a wrong method and a bad body', async () => {

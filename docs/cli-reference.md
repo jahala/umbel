@@ -692,12 +692,20 @@ Name the hosts a worker can run on. A host is a command prefix that runs another
 
 ```
 umbel host add NAME --command ARGV...
-umbel host add NAME --url URL --box BOX
+umbel host add NAME --url URL
 umbel host ls [--json]
 umbel host rm NAME [--force]
 ```
 
-A cloud host (`--url`, `--box`) is a box in an umbel Worker on your own Cloudflare account (`cloud/`, still a spike: docs/plans/cloud-host.md). Each verb is one HTTPS request to the box, with the pairing token from the Keychain item `umbel-cloud` / NAME; `host add` checks the Worker's contract with it first. Only the variables a spawn names with `--env KEY` travel, in the request body.
+A cloud host (`--url`) is an umbel Worker on your own Cloudflare account (`cloud/`, being built: docs/plans/cloud-host.md). You pair it once: its pairing token is the Keychain item `umbel-cloud` / NAME, and `host add` checks the Worker's contract with it first. Each worker spawned on the host gets its own box (one container), named after the session, so two spawns make two boxes. A spawn with no name is named on this machine, `anon-XXXXXX`, before its box starts. Each verb is one HTTPS request to the session's box. Only the variables a spawn names with `--env` travel, in the request body.
+
+Secrets travel to a cloud host by name, never by value. The Worker holds each credential as a Worker secret and reports the names it holds, never the values. A variable whose name the Worker holds reaches the box as the placeholder `umbel-secret:NAME`, and the Worker writes the real value into a request only on the hosts and headers its swap table allows for that name (`src/core/cloud-secrets.ts`): the model APIs of Anthropic, OpenAI, Google, DeepSeek and OpenRouter, and GitHub for git and `gh`. Every other host is refused from the box, and so is a placeholder sent anywhere its name may not go. A name the Worker does not hold is sent by value, unless it may be a credential: a name a swap row carries, or one containing `KEY`, `TOKEN`, `SECRET` or `PASSWORD`. That spawn is refused (exit 2) with the command that gives the secret to the Worker:
+
+```bash
+printenv DEEPSEEK_API_KEY | wrangler secret put DEEPSEEK_API_KEY --name <worker>
+```
+
+Over MCP and in a workflow, `{"fromEnv": "DEEPSEEK_API_KEY"}` under `ANTHROPIC_AUTH_TOKEN` gives the box `ANTHROPIC_AUTH_TOKEN=umbel-secret:DEEPSEEK_API_KEY`, so the DeepSeek key can only reach DeepSeek.
 
 Everything after `--command` is the host's command, kept as given; its own flags are not umbel's. Hosts live in `$UMBEL_STATE/hosts.json`. The name `local` is this machine and cannot be added. `host rm` refuses a host that still holds sessions; remove them first with `kill --purge` or `prune`. For a host that is gone for good, `host rm --force` drops those sessions' records here and leaves the host alone, since it cannot be reached.
 
@@ -708,10 +716,10 @@ Everything after `--command` is the host's command, kept as given; its own flags
 What differs on a host:
 
 - `wait` runs as rounds of at most 50 s on the host, each carrying the caller's `--since`, until the caller's `--timeout`. A round with `--idle-timeout` runs for the idle timeout plus 10 s, so the idle net can settle. A round the host drops costs one round; three in a row end the wait with exit 69. Each round passes the next the prompt baseline it ended with (`--notified-since`), so a prompt that appears between two rounds still settles `input`.
-- `--env KEY` passes the name. The host command inherits umbel's environment, so the host resolves `KEY` from there, as a local spawn does; a transport that does not carry the environment leaves the host to its own. `--env KEY=VALUE` is refused for a host.
+- `--env KEY` passes the name. An exec host's command inherits umbel's environment, so the host resolves `KEY` from there, as a local spawn does. A cloud host gets the values in the request body, a secret as its placeholder (above). `--env KEY=VALUE` is refused for a host.
 - `--cwd` is a path on the host.
 - `attach` is refused. `kill` and `prune` selectors (`--prefix`, `--repo`) act on local sessions only. A plain `prune` also sweeps the dead sessions this state root spawned on each host, and their records; a record whose host no longer knows the session is removed too. A host that does not answer keeps its sessions, is named on stderr, and the exit code is 69.
-- The host's binary override (`UMBEL_CLAUDE_BIN`) is read from the environment the host command inherits.
+- An exec host's binary override (`UMBEL_CLAUDE_BIN`) is read from the environment its command inherits. A cloud box runs the CLIs its image carries.
 
 Exit 69 means the host's command could not run, did not answer in time, or printed something that is not umbel's JSON.
 

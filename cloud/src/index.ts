@@ -3,12 +3,13 @@ import {
   CLOUD_CONTRACT,
   CLOUD_SERVICE,
   CloudExecRequestSchema,
+  type CloudSecrets,
   HostNameSchema,
 } from '../../src/core/host.ts';
 import { isAuthorized } from './auth.ts';
 import { Box } from './box.ts';
 import type { Env } from './env.ts';
-import { Outbound } from './outbound.ts';
+import { heldSecretNames, Outbound, type Secrets } from './outbound.ts';
 import { streamed } from './streamed.ts';
 
 export { Box, DirectoryBackupGateway, Outbound };
@@ -19,6 +20,7 @@ export { Box, DirectoryBackupGateway, Outbound };
 //
 // Every route checks the pairing token before any Durable Object is touched.
 //   GET  /version            the service and its contract number
+//   GET  /secrets            the names of the secrets the Worker holds, never values
 //   POST /box/<name>/start   start the box, restoring its latest backup
 //   POST /box/<name>/exec    run one argv as the box's user
 //   POST /box/<name>/stop    back up, then stop the container
@@ -64,6 +66,11 @@ export default {
     if (url.pathname === '/version') {
       if (request.method !== 'GET') return text('Method not allowed', 405, { allow: 'GET' });
       return Response.json({ service: CLOUD_SERVICE, contract: CLOUD_CONTRACT });
+    }
+    if (url.pathname === '/secrets') {
+      if (request.method !== 'GET') return text('Method not allowed', 405, { allow: 'GET' });
+      const body: CloudSecrets = { names: heldSecretNames(env as unknown as Secrets) };
+      return Response.json(body);
     }
     const match = BOX_ROUTE.exec(url.pathname);
     if (match === null) return text('Not found', 404);

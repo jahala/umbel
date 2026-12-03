@@ -349,7 +349,7 @@ function printError(err: unknown, json = false): void {
 // (see src/operations/spawn.ts for why).
 // Where a host runs umbel, as `host ls` shows it.
 function whereOf(host: RemoteHost): string {
-  return host.kind === 'exec' ? host.command.join(' ') : `${host.url} box ${host.box}`;
+  return host.kind === 'exec' ? host.command.join(' ') : host.url;
 }
 
 function getCliEnv(): Record<string, string | undefined> {
@@ -1081,15 +1081,14 @@ async function verbHost(
     name: positionals[1],
     ...(command !== undefined ? { command } : {}),
     ...(flagStr(flags, 'url') !== undefined ? { url: flagStr(flags, 'url') } : {}),
-    ...(flagStr(flags, 'box') !== undefined ? { box: flagStr(flags, 'box') } : {}),
   });
   if (!args.success) {
     const why = args.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
     throw new UmbelUsageError(
-      `host: use host add NAME --command ARGV..., host add NAME --url URL --box BOX, host ls, or host rm NAME (${why}).`,
+      `host: use host add NAME --command ARGV..., host add NAME --url URL, host ls, or host rm NAME (${why}).`,
     );
   }
-  const { action, name, url, box } = args.data;
+  const { action, name, url } = args.data;
   const env = getCliEnv();
   const store = defaultDeps.hostState;
   const hosts = await store.readHosts(env);
@@ -1109,13 +1108,13 @@ async function verbHost(
   }
   if (action === 'add') {
     const parsed =
-      url !== undefined || box !== undefined
-        ? CloudHostSchema.safeParse({ kind: 'cloud', name, url, box })
+      url !== undefined
+        ? CloudHostSchema.safeParse({ kind: 'cloud', name, url })
         : ExecHostSchema.safeParse({ kind: 'exec', name, command: command ?? [] });
     if (!parsed.success) {
       const why = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
       throw new UmbelUsageError(
-        `host add NAME --command ARGV... or host add NAME --url URL --box BOX: ${why}`,
+        `host add NAME --command ARGV... or host add NAME --url URL: ${why}`,
       );
     }
     if (hosts.some((h) => h.name === parsed.data.name)) {

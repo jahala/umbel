@@ -42,7 +42,6 @@ describe('a cloud host', () => {
     kind: 'cloud',
     name: 'box1',
     url: 'https://umbel-spike.example.workers.dev',
-    box: 'w1',
   };
 
   test('is a host beside exec hosts in hosts.json', () => {
@@ -59,8 +58,8 @@ describe('a cloud host', () => {
     );
   });
 
-  test('cannot be called local, and names its box as a host names itself', () => {
+  test('cannot be called local, and its Worker URL must be a URL', () => {
     expect(CloudHostSchema.safeParse({ ...cloud, name: 'local' }).success).toBe(false);
-    expect(CloudHostSchema.safeParse({ ...cloud, box: 'Box One' }).success).toBe(false);
+    expect(CloudHostSchema.safeParse({ ...cloud, url: 'https://' }).success).toBe(false);
   });
 });
