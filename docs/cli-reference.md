@@ -468,7 +468,7 @@ umbel attach reviewer
 
 ### read
 
-Write the last assistant message from the session's transcript to stdout. The transcript is the path the newest Stop hook recorded (`events/transcript-path`), else the one cached in `meta.json`, else the provider's own transcript found by search. Does not interact with the tmux pane.
+Write the last assistant message from the session's transcript to stdout. The transcript is the path the newest Stop hook recorded (`events/transcript-path`), else the one cached in `meta.json`, else the file named by the session id the worker's start event bound (`events/worker-session`). It never falls back to another file: workers in one cwd share a transcript folder, so a guess can return another worker's answer. Does not interact with the tmux pane.
 
 ```
 umbel read [--json] <name>

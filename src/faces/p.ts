@@ -57,8 +57,8 @@ export async function runP(opts: PModeOpts): Promise<PModeResult> {
   // sessionCwd is the cwd of the running claude process — used later to resolve
   // the transcript path when it isn't already cached in meta.
   let sessionCwd: string;
-  // spawnSinceMs is the timestamp captured before tmux launched claude. Used
-  // by the discoverSessionJsonl fallback when transcript-path isn't available.
+  // spawnSinceMs is the timestamp captured before tmux launched the worker. It
+  // bounds codex's rollout search when transcript-path isn't available.
   let spawnSinceMs: number;
 
   if (opts.resume !== undefined) {

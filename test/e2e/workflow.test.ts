@@ -43,17 +43,16 @@ afterEach(async () => {
 // Helpers
 // ---------------------------------------------------------------------------
 
-// A session-name-aware discoverSessionJsonl: since fake-claude writes
-// ${FAKE_CLAUDE_JSONL_DIR}/${UMBEL_SESSION_ID}.jsonl, and UMBEL_SESSION_ID is
-// the umbel session name, we can look up the file directly by name.
+// discoverSessionJsonl over the flat dir: fake-claude writes
+// ${FAKE_CLAUDE_JSONL_DIR}/<its session id>.jsonl, with no per-cwd folder.
 async function sessionAwareDiscover(opts: {
   sessionName: string;
   cwd: string;
-  sinceMs: number;
+  workerSession: string;
   projectsRoot?: string;
   timeoutMs?: number;
 }): Promise<string> {
-  const path = join(jsonlDir, `${opts.sessionName}.jsonl`);
+  const path = join(jsonlDir, `${opts.workerSession}.jsonl`);
   const deadline = Date.now() + (opts.timeoutMs ?? 5000);
   let delay = 50;
 

@@ -310,7 +310,9 @@ describe('actions operation', () => {
 // ---------------------------------------------------------------------------
 // Regression (umbel#68): a codex worker has no transcript-path before its
 // first Stop hook fires. Its rollout is created when the first turn starts,
-// under $CODEX_HOME/sessions/<yyyy>/<mm>/<dd>/, and discovery must find it.
+// under $CODEX_HOME/sessions/<yyyy>/<mm>/<dd>/, and discovery must find it by
+// the session id SessionStart bound, past a newer rollout of another worker in
+// the same cwd.
 // ---------------------------------------------------------------------------
 
 describe('actions operation — codex rollout discovery', () => {
@@ -371,6 +373,21 @@ describe('actions operation — codex rollout discovery', () => {
       }),
     ].join('\n');
     await writeFile(join(rolloutDir, 'rollout-2026-10-22T10-00-00-r1.jsonl'), rollout, 'utf8');
+    await writeFile(join(sessionDir, 'events', 'worker-session'), 'r1', 'utf8');
+    await Bun.sleep(20);
+    const otherWorker = [
+      JSON.stringify({
+        timestamp: '2026-10-22T10:00:04.000Z',
+        type: 'session_meta',
+        payload: { id: 'r2', cwd: realCwd, originator: 'codex-tui', cli_version: '0.154.0' },
+      }),
+      JSON.stringify({
+        timestamp: '2026-10-22T10:00:05.000Z',
+        type: 'event_msg',
+        payload: { type: 'task_complete', turn_id: 't9', last_agent_message: 'other worker' },
+      }),
+    ].join('\n');
+    await writeFile(join(rolloutDir, 'rollout-2026-10-22T10-00-04-r2.jsonl'), otherWorker, 'utf8');
 
     const out = await actions({ name, env });
 
@@ -378,6 +395,7 @@ describe('actions operation — codex rollout discovery', () => {
     expect(out).toContain('exec_command×1');
     expect(out).toContain('bun test');
     expect(out).toContain('tests pass');
+    expect(out).not.toContain('other worker');
   });
 });
 

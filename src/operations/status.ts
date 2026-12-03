@@ -257,9 +257,7 @@ async function readFileSafe(path: string): Promise<string> {
 // stop hook captured, then the one meta already holds, then a single discovery
 // scan. No waiting: a status call must answer now, and a session with no
 // transcript yet simply has no request in flight. Discovery is for a live worker
-// only, and only where a scan can name the worker's own file: codex's rollout
-// search, or claude's project directory. Every other provider's transcript is
-// unnamed or export-only, and a guess would read another worker's.
+// only; discoverTranscriptPath decides which workers a scan can name.
 async function transcriptPath(
   session: Session,
   provider: AgentProvider | undefined,
@@ -270,7 +268,6 @@ async function transcriptPath(
   const known = await knownTranscriptPath(session.name, session.jsonlPath, env, d);
   if (known !== '') return known;
   if (!discover || provider === undefined) return undefined;
-  if (provider.transcriptSearch === undefined && provider.name !== 'claude') return undefined;
   try {
     return await discoverTranscriptPath({
       name: session.name,
