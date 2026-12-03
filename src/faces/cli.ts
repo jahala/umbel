@@ -984,7 +984,15 @@ async function verbLogs(
 async function verbRun(positionals: string[]): Promise<number> {
   const file = positionals[0];
   if (file === undefined) throw new UmbelUsageError('run: <file> is required');
-  const result = await runWorkflow({ file });
+  // The same environment every other verb runs with. Started with none, a
+  // workflow wrote its run and its workers under ~/.umbel whatever UMBEL_STATE
+  // said.
+  const claudeBin = process.env.UMBEL_CLAUDE_BIN;
+  const result = await runWorkflow({
+    file,
+    env: getCliEnv(),
+    ...(claudeBin !== undefined ? { claudeBin } : {}),
+  });
   if (result.status === 'failed') {
     const step = result.failedStep;
     process.stderr.write(
