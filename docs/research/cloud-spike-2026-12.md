@@ -150,3 +150,18 @@ GitHub is suspended, so these are listed here instead of filed.
 - **Sandbox/Containers docs:** "`user` does not restrict a process in a deployed container with the `durable_object` scheduling policy" reads as if `user` were ignored; it is honoured (`id` printed uid 1000 through `exec` with `user: "umbel"`). The page means it is not a security boundary.
 - **weeder (pre-commit), false positives with text:** S4 "`sameToken` / `outboundRequest` / `PLACEHOLDER` / `SwapRule` was exported by this change, and only tests reach it from outside its own file": each runs in the product path inside its own file and is exported so its test can reach it. (The same warning on `CloudExecRequestSchema` was right when given: `cloud/` used it from the next commit.) S3 "production code was added that prints for a person to read: `console.log`" in `cloud/src/outbound.ts`: in a Worker, `console` is the log channel (`observability.enabled`). T12 "passes "Bearer the-box-own-key" in and checks only that the same string comes back out": pass-through untouched is the behaviour under test. D1 fires on every `package.json` edit, including the `lint` script.
 - **tilth was not used.** The session searched and read with shell tools, so it has no findings on tilth.
+
+## Build step 1, hosts and secrets (branch `feat/cloud-hosts-secrets`)
+
+Code and tests landed on 2026-12-03 in commit `9561bee`. The live proof on a throwaway Worker has not run yet: the code was finished after 21:30, and quiet mode (22:00 to 08:00) rules out a deploy and a Docker build. What it must show, and nothing below claims: two DeepSeek workers on one host in two boxes, both answering; only `umbel-secret:<NAME>` placeholders in a box's environment; a placeholder refused on an allowed host whose row does not carry its name; the contract suite through the cloud host on the `box-test` image; every resource deleted and proven gone.
+
+**Which header each CLI writes its key in**, seen by pointing the installed binary at a listener on 127.0.0.1 that answered 401, with a placeholder key and a home under /tmp:
+
+| CLI | Variable | Header seen |
+| --- | --- | --- |
+| Claude Code 2.1.335 | `ANTHROPIC_API_KEY` | `x-api-key: umbel-secret:ANTHROPIC_API_KEY` |
+| Claude Code 2.1.335 | `ANTHROPIC_AUTH_TOKEN` | `authorization: Bearer umbel-secret:ANTHROPIC_AUTH_TOKEN` |
+| codex 0.154.0, a provider with `env_key = "OPENAI_API_KEY"` | `OPENAI_API_KEY` | `authorization: Bearer umbel-secret:OPENAI_API_KEY` |
+| git 2.53.0, a credential helper giving the placeholder as password | `GH_TOKEN` | `authorization: Basic <base64 of x-access-token:umbel-secret:GH_TOKEN>`, after a 401 |
+
+Not seen: gemini (the Homebrew node it runs on fails to load `libsimdjson.33.dylib` on this Mac), opencode (not run), gh (only its binary's `token %s` string). codex's default OpenAI provider ignored `OPENAI_BASE_URL` and opened `wss://api.openai.com/v1/responses`, a WebSocket, with the placeholder; OpenAI answered 401, so nothing was spent. Whether the Worker's outbound handler carries a WebSocket upgrade is not known yet, and it decides whether codex works in a box.
