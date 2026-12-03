@@ -76,7 +76,7 @@ export async function discoverSessionJsonl(opts: {
 // the provider's `belongs` says its first line names the worker's session id.
 
 // A session_meta line carries the instruction body; only its head is needed to
-// read the cwd, and a full rollout can be hundreds of megabytes.
+// read the session id, and a full rollout can be hundreds of megabytes.
 const FIRST_LINE_MAX_BYTES = 256 * 1024;
 
 function isTranscriptName(name: string, search: TranscriptSearch): boolean {
