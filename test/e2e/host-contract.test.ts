@@ -162,13 +162,15 @@ const VARYING_KEYS = new Set([
 
 function normalize(value: unknown, target: Target, name: string): unknown {
   if (typeof value === 'string') {
-    return value
-      .replaceAll(target.cwd, '<cwd>')
-      .replaceAll(target.state, '<state>')
-      .replaceAll(name, '<name>')
-      .replace(/^\d{19} /gm, '<ns> ')
-      // tmux stamps a dead pane with the wall-clock time of the death.
-      .replace(/^(Pane is dead \(status \d+), [^)]*\)/gm, '$1, <time>)');
+    return (
+      value
+        .replaceAll(target.cwd, '<cwd>')
+        .replaceAll(target.state, '<state>')
+        .replaceAll(name, '<name>')
+        .replace(/^\d{19} /gm, '<ns> ')
+        // tmux stamps a dead pane with the wall-clock time of the death.
+        .replace(/^(Pane is dead \(status \d+), [^)]*\)/gm, '$1, <time>)')
+    );
   }
   if (Array.isArray(value)) return value.map((v) => normalize(v, target, name));
   if (value !== null && typeof value === 'object') {
