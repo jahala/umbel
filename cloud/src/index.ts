@@ -9,6 +9,7 @@ import { isAuthorized } from './auth.ts';
 import { Box } from './box.ts';
 import type { Env } from './env.ts';
 import { Outbound } from './outbound.ts';
+import { streamed } from './streamed.ts';
 
 export { Box, DirectoryBackupGateway, Outbound };
 
@@ -43,12 +44,12 @@ async function boxRoute(request: Request, env: Env, name: string, action: string
       }
       const body = CloudExecRequestSchema.safeParse(parsed);
       if (!body.success) return text('The body is not an exec request', 400);
-      return Response.json(await box.exec(body.data));
+      return streamed(() => box.exec(body.data));
     }
     case 'start':
-      return Response.json(await box.start());
+      return streamed(() => box.start());
     case 'stop':
-      return Response.json(await box.stop());
+      return streamed(() => box.stop());
     case 'destroy':
       return Response.json(await box.destroy());
     default:

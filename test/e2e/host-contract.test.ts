@@ -7,8 +7,11 @@
  * that must differ (names, paths, timestamps, the host) are set aside.
  *
  * The exec host is the seam's permanent test (docs/plans/cloud-host.md, check
- * 2): a cloud host later plugs in behind the same seam and must pass the same
- * suite.
+ * 2). With UMBEL_CONTRACT_CLOUD_HOST, _URL and _BOX set, the host side is that
+ * cloud box instead (check 3): its pairing token is the Keychain item
+ * umbel-cloud / <host>, and the box's umbel runs the fake claude its image
+ * carries (the Worker's UMBEL_CLAUDE_BIN). The tests about exec hosts in
+ * particular still run on exec hosts.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
@@ -18,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { encodeCwd } from '../../src/adapters/jsonl.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
+import { CloudExecAnswerSchema, type CloudExecRequest } from '../../src/core/host.ts';
 import { createMcpTools } from '../../src/faces/mcp.ts';
 
 const MAIN = join(import.meta.dir, '../../src/main.ts');
@@ -28,10 +32,60 @@ const HOST_UNREACHABLE_EXIT = 69;
 const RUN_ID = randomBytes(3).toString('hex');
 const CREATED: string[] = [];
 
+// The cloud box the host side runs on, when one is named.
+const CLOUD = (() => {
+  const name = process.env.UMBEL_CONTRACT_CLOUD_HOST;
+  const url = process.env.UMBEL_CONTRACT_CLOUD_URL;
+  const box = process.env.UMBEL_CONTRACT_CLOUD_BOX;
+  return name !== undefined && url !== undefined && box !== undefined
+    ? { name, url, box }
+    : undefined;
+})();
+// The box image's paths (cloud/src/box.ts, cloud/sandbox/Dockerfile).
+const BOX_HOME = '/home/umbel';
+const HOST = CLOUD?.name ?? 't';
+
 let root = '';
 let localState = '';
 let hostState = '';
 let home = '';
+// Where the host side's worker directories go: under root on an exec host,
+// under the box's home on a cloud host.
+let hostRoot = '';
+
+// One argv run in the cloud box, as its user, for the files a scenario needs
+// there. The token is read from the Keychain and never printed.
+async function onBox(argv: string[]): Promise<{ code: number; stdout: string }> {
+  if (CLOUD === undefined) throw new Error('no cloud box is named');
+  const token = Bun.spawnSync([
+    'security',
+    'find-generic-password',
+    '-s',
+    'umbel-cloud',
+    '-a',
+    CLOUD.name,
+    '-w',
+  ])
+    .stdout.toString()
+    .trim();
+  const body: CloudExecRequest = { argv, env: {}, timeoutMs: 30_000 };
+  const response = await fetch(new URL(`/box/${CLOUD.box}/exec`, CLOUD.url), {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const run = CloudExecAnswerSchema.parse(await response.json());
+  return { code: run.code, stdout: run.stdout };
+}
+
+// A directory where the host side's worker runs, made there.
+async function makeHostDir(dir: string): Promise<void> {
+  if (CLOUD === undefined) {
+    await mkdir(dir, { recursive: true });
+    return;
+  }
+  expect((await onBox(['mkdir', '-p', dir])).code).toBe(0);
+}
 
 interface RunResult {
   code: number;
@@ -74,18 +128,43 @@ function stepOf(r: RunResult): Step {
 
 interface Target {
   label: 'local' | 'host';
-  // The state root the worker lives in.
+  // The state root the worker lives in, and the HOME its fake writes under.
   state: string;
+  home: string;
   cwd: string;
   spawnFlags: string[];
+  // The dialog fixture, as a path where the worker runs.
+  limitPane: string;
 }
 
 function localTarget(cwd: string): Target {
-  return { label: 'local', state: localState, cwd, spawnFlags: [] };
+  return { label: 'local', state: localState, home, cwd, spawnFlags: [], limitPane: LIMIT_PANE };
 }
 
-function hostTarget(cwd: string, host = 't'): Target {
-  return { label: 'host', state: hostState, cwd, spawnFlags: ['--host', host] };
+// An exec host on this machine, whatever host the suite drives.
+function execTarget(cwd: string, host: string): Target {
+  return {
+    label: 'host',
+    state: hostState,
+    home,
+    cwd,
+    spawnFlags: ['--host', host],
+    limitPane: LIMIT_PANE,
+  };
+}
+
+// The host side: the exec host 't', or the cloud box.
+function hostTarget(dir: string): Target {
+  const cwd = join(hostRoot, dir);
+  if (CLOUD === undefined) return execTarget(cwd, HOST);
+  return {
+    label: 'host',
+    state: join(BOX_HOME, '.umbel'),
+    home: BOX_HOME,
+    cwd,
+    spawnFlags: ['--host', HOST],
+    limitPane: '/opt/umbel-spike/claude-session-limit.txt',
+  };
 }
 
 // The caller always runs on the local state root. The fake's settings reach the
@@ -95,7 +174,7 @@ function callerEnv(target: Target, fake: Record<string, string> = {}): Record<st
     UMBEL_STATE: localState,
     HOME: home,
     UMBEL_CLAUDE_BIN: FAKE_CLAUDE,
-    FAKE_CLAUDE_JSONL_DIR: join(home, '.claude', 'projects', encodeCwd(target.cwd)),
+    FAKE_CLAUDE_JSONL_DIR: join(target.home, '.claude', 'projects', encodeCwd(target.cwd)),
     FAKE_CLAUDE_HOOK: join(target.state, 'hooks', 'stop.sh'),
     FAKE_CLAUDE_NOTIFY_HOOK: join(target.state, 'hooks', 'notify.sh'),
     ...fake,
@@ -112,7 +191,11 @@ async function spawnWorker(
   name: string,
   fake: Record<string, string> = {},
 ): Promise<{ env: Record<string, string>; spawned: Step }> {
-  await mkdir(target.cwd, { recursive: true });
+  if (target.label === 'local' || target.state === hostState) {
+    await mkdir(target.cwd, { recursive: true });
+  } else {
+    await makeHostDir(target.cwd);
+  }
   const env = callerEnv(target, fake);
   CREATED.push(name);
   const r = await runCli(
@@ -166,6 +249,7 @@ function normalize(value: unknown, target: Target, name: string): unknown {
       value
         .replaceAll(target.cwd, '<cwd>')
         .replaceAll(target.state, '<state>')
+        .replaceAll(target.home, '<home>')
         .replaceAll(name, '<name>')
         .replace(/^\d{19} /gm, '<ns> ')
         // tmux stamps a dead pane with the wall-clock time of the death.
@@ -194,7 +278,7 @@ async function onBoth(
   const localName = `l${RUN_ID}${tag}`;
   const hostName = `r${RUN_ID}${tag}`;
   const local = localTarget(join(root, `cwd-l-${tag}`));
-  const host = hostTarget(join(root, `cwd-r-${tag}`));
+  const host = hostTarget(`cwd-r-${tag}`);
   const [l, r] = await Promise.all([scenario(local, localName), scenario(host, hostName)]);
   return {
     local: normalize(l, local, localName) as Record<string, unknown>,
@@ -208,8 +292,11 @@ beforeAll(async () => {
   hostState = join(root, 'host');
   home = join(root, 'home');
   await Promise.all([mkdir(localState), mkdir(hostState), mkdir(home)]);
+  hostRoot = CLOUD === undefined ? root : join(BOX_HOME, `contract-${RUN_ID}`);
   const added = await runCli(
-    ['host', 'add', 't', '--command', 'env', `UMBEL_STATE=${hostState}`, 'bun', 'run', MAIN],
+    CLOUD === undefined
+      ? ['host', 'add', 't', '--command', 'env', `UMBEL_STATE=${hostState}`, 'bun', 'run', MAIN]
+      : ['host', 'add', CLOUD.name, '--url', CLOUD.url, '--box', CLOUD.box],
     { UMBEL_STATE: localState, HOME: home },
   );
   expect(added.stderr).toBe('');
@@ -226,11 +313,13 @@ describe('a worker on an exec host answers as a local worker does', () => {
     const r = await runCli(['host', 'ls', '--json'], { UMBEL_STATE: localState, HOME: home });
     expect(r.code).toBe(0);
     expect(JSON.parse(r.stdout)).toEqual([
-      {
-        kind: 'exec',
-        name: 't',
-        command: ['env', `UMBEL_STATE=${hostState}`, 'bun', 'run', MAIN],
-      },
+      CLOUD === undefined
+        ? {
+            kind: 'exec',
+            name: 't',
+            command: ['env', `UMBEL_STATE=${hostState}`, 'bun', 'run', MAIN],
+          }
+        : { kind: 'cloud', ...CLOUD },
     ]);
   });
 
@@ -277,7 +366,7 @@ describe('a worker on an exec host answers as a local worker does', () => {
   test('wait settles input when the worker blocks on a dialog', async () => {
     const { local, host } = await onBoth('input', async (target, name) => {
       const { env } = await spawnWorker(target, name, {
-        FAKE_CLAUDE_LIMIT_FILE: LIMIT_PANE,
+        FAKE_CLAUDE_LIMIT_FILE: target.limitPane,
         FAKE_CLAUDE_LIMIT_MS: '1500',
       });
       const { waited } = await sendAndWait(name, 'go', env);
@@ -321,7 +410,7 @@ describe('a worker on an exec host answers as a local worker does', () => {
     const localName = `l${RUN_ID}ls`;
     const hostName = `r${RUN_ID}ls`;
     const l = await spawnWorker(localTarget(join(root, 'cwd-l-ls')), localName);
-    await spawnWorker(hostTarget(join(root, 'cwd-r-ls')), hostName);
+    await spawnWorker(hostTarget('cwd-r-ls'), hostName);
     const listed = await runCli(['ls', '--json'], l.env);
     expect(listed.code).toBe(0);
     const entries = JSON.parse(listed.stdout) as Array<{ name: string; host: string }>;
@@ -330,11 +419,11 @@ describe('a worker on an exec host answers as a local worker does', () => {
       .map((e) => ({ name: e.name, host: e.host }));
     expect(ours).toEqual([
       { name: localName, host: 'local' },
-      { name: hostName, host: 't' },
+      { name: hostName, host: HOST },
     ]);
     const table = await runCli(['ls'], l.env);
     expect(table.stdout.split('\n')[0]).toMatch(/^NAME\s+HOST\s+STATUS/);
-    expect(table.stdout).toMatch(new RegExp(`${hostName}\\s+t\\s+`));
+    expect(table.stdout).toMatch(new RegExp(`${hostName}\\s+${HOST}\\s+`));
     await runCli(['kill', localName, hostName], l.env);
   }, 60_000);
 });
@@ -356,8 +445,8 @@ describe('the MCP face and workflows follow a session to its host', () => {
   }
 
   test('umbel_spawn with host, then send, wait, read, ls and kill over MCP', async () => {
-    const target = hostTarget(join(root, 'cwd-r-mcp'));
-    await mkdir(target.cwd, { recursive: true });
+    const target = hostTarget('cwd-r-mcp');
+    await makeHostDir(target.cwd);
     const vars = callerEnv(target);
     const name = `r${RUN_ID}mcp`;
     CREATED.push(name);
@@ -369,7 +458,7 @@ describe('the MCP face and workflows follow a session to its host', () => {
           .map((k) => [k, { fromEnv: k }]),
       );
       const text = (r: { content: Array<{ text: string }> }): string => r.content[0]?.text ?? '';
-      const spawned = await tools.umbel_spawn({ name, cwd: target.cwd, host: 't', env: fake });
+      const spawned = await tools.umbel_spawn({ name, cwd: target.cwd, host: HOST, env: fake });
       expect(JSON.parse(text(spawned))).toEqual({ name });
       const sent = JSON.parse(text(await tools.umbel_send({ name, prompt: 'hello' })));
       const waited = await tools.umbel_wait({
@@ -384,7 +473,7 @@ describe('the MCP face and workflows follow a session to its host', () => {
         name: string;
         host: string;
       }>;
-      expect(listed.find((e) => e.name === name)?.host).toBe('t');
+      expect(listed.find((e) => e.name === name)?.host).toBe(HOST);
       const killed = JSON.parse(
         text(await tools.umbel_kill({ names: [name], dryRun: false, purge: true })),
       );
@@ -394,8 +483,8 @@ describe('the MCP face and workflows follow a session to its host', () => {
   }, 60_000);
 
   test('a workflow worker with host runs there and hands back its answer', async () => {
-    const target = hostTarget(join(root, 'cwd-r-wf'));
-    await mkdir(target.cwd, { recursive: true });
+    const target = hostTarget('cwd-r-wf');
+    await makeHostDir(target.cwd);
     const env = callerEnv(target);
     const fakeEnv = Object.keys(env)
       .filter((k) => k.startsWith('FAKE_'))
@@ -407,7 +496,7 @@ describe('the MCP face and workflows follow a session to its host', () => {
         'workers:',
         '  reviewer:',
         `    cwd: ${target.cwd}`,
-        '    host: t',
+        `    host: ${HOST}`,
         '    env:',
         ...fakeEnv,
         'steps:',
@@ -434,10 +523,10 @@ describe('one name, one host', () => {
     const localName = `l${RUN_ID}own`;
     const hostName = `r${RUN_ID}own`;
     const l = await spawnWorker(localTarget(join(root, 'cwd-l-own')), localName);
-    const h = await spawnWorker(hostTarget(join(root, 'cwd-r-own')), hostName);
+    const h = await spawnWorker(hostTarget('cwd-r-own'), hostName);
 
     const onHost = await runCli(
-      ['spawn', '--name', localName, '--host', 't', '--cwd', root],
+      ['spawn', '--name', localName, '--host', HOST, '--cwd', root],
       l.env,
     );
     expect(onHost.code).toBe(2);
@@ -449,15 +538,15 @@ describe('one name, one host', () => {
 
     const attached = await runCli(['attach', hostName], h.env);
     expect(attached.code).toBe(2);
-    expect(attached.stderr).toContain("host 't'");
+    expect(attached.stderr).toContain(`host '${HOST}'`);
 
     await runCli(['kill', localName, hostName], l.env);
   }, 60_000);
 
   test('a literal --env value is refused for a host spawn; it would travel on a command line', async () => {
-    const env = callerEnv(hostTarget(root));
+    const env = callerEnv(hostTarget(''));
     const r = await runCli(
-      ['spawn', '--name', `r${RUN_ID}lit`, '--host', 't', '--cwd', root, '--env', 'K=secret'],
+      ['spawn', '--name', `r${RUN_ID}lit`, '--host', HOST, '--cwd', root, '--env', 'K=secret'],
       env,
     );
     expect(r.code).toBe(2);
@@ -504,7 +593,7 @@ describe('an unreachable host', () => {
     );
 
     const name = `r${RUN_ID}flaky`;
-    const target = hostTarget(join(root, 'cwd-flaky'), 'flaky');
+    const target = execTarget(join(root, 'cwd-flaky'), 'flaky');
     const { env } = await spawnWorker(target, name, { FAKE_CLAUDE_DELAY: '2000' });
 
     const sent = stepOf(await runCli(['send', '--json', name, 'hello'], env));
@@ -545,7 +634,7 @@ describe('an unreachable host', () => {
 // knows, so it runs after the scenarios that keep theirs.
 describe('a plain prune', () => {
   test('sweeps a dead session on a host and its record, as it sweeps a local one', async () => {
-    const host = hostTarget(join(root, 'cwd-r-sweep'));
+    const host = hostTarget('cwd-r-sweep');
     const name = `r${RUN_ID}sweep`;
     const { env } = await spawnWorker(host, name);
     expect((await runCli(['kill', '--json', name], env)).code).toBe(0);
@@ -556,6 +645,8 @@ describe('a plain prune', () => {
     expect(pruned.code).toBe(0);
     expect((stepOf(pruned).json as { removed: string[] }).removed).toContain(name);
     expect(existsSync(join(localState, 'remote', `${name}.json`))).toBe(false);
-    expect(existsSync(join(hostState, 'sessions', name))).toBe(false);
+    const sessionDir = join(host.state, 'sessions', name);
+    if (CLOUD === undefined) expect(existsSync(sessionDir)).toBe(false);
+    else expect((await onBox(['test', '-e', sessionDir])).code).toBe(1);
   }, 60_000);
 });

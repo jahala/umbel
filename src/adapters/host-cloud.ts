@@ -37,11 +37,18 @@ export interface CloudIo {
 }
 
 // The macOS Keychain item `umbel-cloud` / <host name>. The value is read from
-// the command's stdout and never printed.
+// the command's stdout and never printed. The Keychain belongs to the user
+// account, not to $HOME: security finds the login keychain through HOME, so a
+// caller that moved HOME (a test, a sandboxed tool) would find no token. The
+// account's home comes from its passwd entry; Bun's os.userInfo() answers
+// $HOME instead.
 async function keychainToken(hostName: string): Promise<string | undefined> {
+  const account = await execute(['/usr/bin/id', '-P'], { timeoutMs: 10_000 });
+  const home = account.stdout.trim().split(':')[8];
+  if (account.code !== 0 || home === undefined || home === '') return undefined;
   const found = await execute(
-    ['security', 'find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', hostName, '-w'],
-    { timeoutMs: 10_000 },
+    ['/usr/bin/security', 'find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', hostName, '-w'],
+    { timeoutMs: 10_000, env: { HOME: home } },
   );
   const token = found.stdout.trim();
   return found.code === 0 && token !== '' ? token : undefined;

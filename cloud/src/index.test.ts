@@ -45,6 +45,18 @@ describe("the Worker's front door", () => {
     expect((await call('POST', '/box/w1/exec', AUTH, { argv: [] })).status).toBe(400);
   });
 
+  it('answers a long route at once and its result when it is done, so the edge never cuts it', async () => {
+    // The edge drops a request whose answer has not begun after about 60 s, and a
+    // wait round or a cold start can take that long. The answer's status and
+    // headers go out at once; a failure arrives as the body.
+    const response = await call('POST', '/box/w1/exec', AUTH, {
+      argv: ['umbel', 'status'],
+      timeoutMs: 1000,
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ error: 'This box has no container configured' });
+  });
+
   it("reads a box's state without starting it", async () => {
     const response = await call('GET', '/box/w1/state');
     expect(response.status).toBe(200);

@@ -18,8 +18,8 @@
     "test:smoke:claude": "bun test ./test/smoke/claude/*.smoke.ts",
     "test:smoke:codex": "bun test ./test/smoke/codex/*.smoke.ts",
     "test:smoke:gemini": "bun test ./test/smoke/gemini/*.smoke.ts",
-    "lint": "biome check src test",
-    "lint:fix": "biome check --write src test",
+    "lint": "biome check src test cloud",
+    "lint:fix": "biome check --write src test cloud",
     "typecheck": "tsc --noEmit",
     "check": "bun run typecheck && bun run lint && bun run test"
   },

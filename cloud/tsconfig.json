@@ -15,5 +15,5 @@
     "allowImportingTsExtensions": true,
     "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types"]
   },
-  "include": ["src", "sandbox/build.ts"]
+  "include": ["src"]
 }

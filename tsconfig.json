@@ -21,6 +21,6 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src/**/*", "test/**/*", "scripts/**/*"],
+  "include": ["src/**/*", "test/**/*", "scripts/**/*", "cloud/sandbox/build.ts"],
   "exclude": ["node_modules", "dist"]
 }
