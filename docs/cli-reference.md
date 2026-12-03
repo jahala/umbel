@@ -282,7 +282,7 @@ umbel status [name] [--all] [--repo PATH] [--json]
 
 Each entry adds `state`, `needsInput`, `needsInputReason` (`permission` \| `idle` \| `question`), and `pendingTool` to the persisted session fields.
 
-`state` is one word for what the worker is doing. `busy` means a turn is open: the worker's newest turn-start is newer than its newest stop. `idle` means no turn is open, including a worker whose only notification is the done-and-idle prompt (`needsInputReason: idle`). `input` means it is waiting on a person: a permission prompt or a question. `dead` means it is gone. Providers that signal no turn start (codex, gemini, agy) answer `alive`, since busy and idle cannot be told apart. The same word drives the table's STATUS column.
+`state` is one word for what the worker is doing. `busy` means a turn is open: the newer of the worker's turn-start and `events/sent` (written by every `send` that opens a turn) is newer than its newest stop. `idle` means no turn is open, including a worker whose only notification is the done-and-idle prompt (`needsInputReason: idle`). `input` means it is waiting on a person: a permission prompt or a question. `dead` means it is gone. A worker umbel has sent no prompt to, on a provider that signals no turn start (codex, gemini, agy), answers `alive`, since busy and idle cannot be told apart yet. The same word drives the table's STATUS column.
 
 `reportedModel` is the model the provider reports for itself, shown in the MODEL column when the spawn named no `--model`: claude's statusline payload, else the newest turn's usage record in the transcript. It is absent when the spawn named a model, or when the provider reports none.
 
@@ -595,7 +595,7 @@ umbel capture reviewer --lines 50
 
 ### logs
 
-Print the session event log (`~/.umbel/sessions/<name>/events/log`). Each hook appends one line, `<nanosecond timestamp> <event>`, where the event is `bind`, `turn-start`, `stop` or `notify`. The lines print as recorded, in order, so the log reads as the worker's timeline. A line written by an older umbel holds only the timestamp and still prints.
+Print the session event log (`~/.umbel/sessions/<name>/events/log`). Each hook appends one line, `<nanosecond timestamp> <event>`, where the event is `bind`, `turn-start`, `stop`, `notify`, or `sent` (written by `send` itself when it opens a turn). The lines print as recorded, in order, so the log reads as the worker's timeline. A line written by an older umbel holds only the timestamp and still prints.
 
 ```
 umbel logs <name> [--follow]

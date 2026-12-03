@@ -403,6 +403,43 @@ describe('status — state', () => {
 
     expect((await entryOf(name, env))?.state).toBe('alive');
   });
+
+  // codex, gemini and agy report no turn start, so umbel's own send is the
+  // signal: a turn is open from the prompt umbel typed until the next stop. A
+  // cloud box stays awake only while a worker is busy, so without this a codex
+  // box would sleep in the middle of a turn.
+  test('busy from send to stop for a provider with no turn-start signal', async () => {
+    const env = await setup();
+    const name = sessionName('statesn');
+    const { session } = await spawn(claudeSpawnOpts(env, name, { FAKE_CLAUDE_HANG_MS: '6000' }));
+    CREATED.push(session.name);
+
+    const metaPath = join(tmpDir, 'sessions', name, 'meta.json');
+    const meta = JSON.parse(await readFile(metaPath, 'utf8')) as Record<string, unknown>;
+    delete meta.turnStartEvent;
+    await writeFile(metaPath, JSON.stringify(meta));
+
+    await send({ name, prompt: 'work', env });
+
+    expect((await entryOf(name, env))?.state).toBe('busy');
+    expect(await waitForState(name, env, 'idle', 15_000)).toBe('idle');
+  }, 30_000);
+
+  test('a slash command opens no turn', async () => {
+    const env = await setup();
+    const name = sessionName('stateslash');
+    const { session } = await spawn(claudeSpawnOpts(env, name));
+    CREATED.push(session.name);
+
+    const metaPath = join(tmpDir, 'sessions', name, 'meta.json');
+    const meta = JSON.parse(await readFile(metaPath, 'utf8')) as Record<string, unknown>;
+    delete meta.turnStartEvent;
+    await writeFile(metaPath, JSON.stringify(meta));
+
+    await send({ name, prompt: '/clear', env });
+
+    expect((await entryOf(name, env))?.state).toBe('alive');
+  });
 });
 
 // ---------------------------------------------------------------------------
