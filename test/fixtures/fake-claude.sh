@@ -79,6 +79,12 @@
 
 set -euo pipefail
 
+# Sleep for a whole number of milliseconds. Plain bash arithmetic: bc is not in
+# every image the suite runs in (Debian slim lacks it).
+sleep_ms() {
+  sleep "$(printf '%d.%03d' "$(($1 / 1000))" "$(($1 % 1000))")"
+}
+
 # JSON-encode one string for a transcript line. jq ships with what umbel
 # already requires; an interpreter is not, and may be missing (umbel#81).
 json_str() {
@@ -269,7 +275,7 @@ write_turn() {
   # idle worker unless the pane is read (umbel#129).
   if [[ -n "$ERROR_LINE" ]]; then
     if [[ "$ERROR_MS" -gt 0 ]]; then
-      sleep "$(echo "scale=3; $ERROR_MS / 1000" | bc)"
+      sleep_ms "$ERROR_MS"
     fi
     echo "$ERROR_LINE"
     if [[ -n "$ERROR_IDLE" ]]; then
@@ -285,7 +291,7 @@ write_turn() {
   # the Notification hook it uses for any other input wait (umbel#75).
   if [[ -n "$LIMIT_FILE" ]]; then
     if [[ "$LIMIT_MS" -gt 0 ]]; then
-      sleep "$(echo "scale=3; $LIMIT_MS / 1000" | bc)"
+      sleep_ms "$LIMIT_MS"
     fi
     cat "$LIMIT_FILE"
     if [[ -n "$NOTIFY_HOOK" && -x "$NOTIFY_HOOK" ]]; then
@@ -300,7 +306,7 @@ write_turn() {
   if [[ "$INFLIGHT_MS" -gt 0 ]]; then
     printf '{"type":"api-request","timestamp":"%s","querySource":"repl_main_thread","params":{"model":"fake"}}\n' \
       "$now" >> "$JSONL_FILE"
-    sleep "$(echo "scale=3; $INFLIGHT_MS / 1000" | bc)"
+    sleep_ms "$INFLIGHT_MS"
   fi
 
   # Dies mid-turn: nothing more on the transcript, no hook, so the only record
@@ -308,7 +314,7 @@ write_turn() {
   # printed at the moment of death, after the sleep, so a snapshot taken from
   # the dead pane can be told apart from one sampled earlier while it was alive.
   if [[ "$DIE_MS" -gt 0 && ( -z "$DIE_ON" || "$prompt" == *"$DIE_ON"* ) ]]; then
-    sleep "$(echo "scale=3; $DIE_MS / 1000" | bc)"
+    sleep_ms "$DIE_MS"
     echo "dying now"
     if [[ -n "$DIE_SIGNAL" ]]; then
       kill -s "$DIE_SIGNAL" $$
@@ -326,11 +332,11 @@ write_turn() {
       subagent_writer "$subagent_dir" &
       SUBAGENT_WRITER_PID=$!
     fi
-    sleep "$(echo "scale=3; $SUBAGENT_MS / 1000" | bc)"
+    sleep_ms "$SUBAGENT_MS"
   fi
 
   if [[ "$HANG_MS" -gt 0 ]]; then
-    sleep "$(echo "scale=3; $HANG_MS / 1000" | bc)"
+    sleep_ms "$HANG_MS"
   fi
 
   if [[ "$PANE_MS" -gt 0 ]]; then
@@ -338,17 +344,17 @@ write_turn() {
       pane_painter &
       PANE_PAINTER_PID=$!
     fi
-    sleep "$(echo "scale=3; $PANE_MS / 1000" | bc)"
+    sleep_ms "$PANE_MS"
   fi
 
   # Sleep if requested
   if [[ "$DELAY" -gt 0 ]]; then
-    sleep "$(echo "scale=3; $DELAY / 1000" | bc)"
+    sleep_ms "$DELAY"
   fi
 
   if [[ "$LATE_FINAL_MS" -gt 0 && -n "$LATE_NO_TOOL" ]]; then
     fire_hook
-    sleep "$(echo "scale=3; $LATE_FINAL_MS / 1000" | bc)"
+    sleep_ms "$LATE_FINAL_MS"
     printf '{"type":"assistant","message":{"id":"m-final-%s","role":"assistant","content":[{"type":"thinking","thinking":"done"}],"stop_reason":"end_turn"},"timestamp":"%s"}\n' \
       "$$" "$now" >> "$JSONL_FILE"
     printf '{"type":"assistant","message":{"id":"m-final-%s","role":"assistant","content":[{"type":"text","text":%s}],"stop_reason":"end_turn"},"timestamp":"%s"}\n' \
@@ -364,7 +370,7 @@ write_turn() {
     printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]},"timestamp":"%s"}\n' \
       "$now" >> "$JSONL_FILE"
     fire_hook
-    sleep "$(echo "scale=3; $LATE_FINAL_MS / 1000" | bc)"
+    sleep_ms "$LATE_FINAL_MS"
     printf '{"type":"assistant","message":{"id":"m-final-%s","role":"assistant","content":[{"type":"thinking","thinking":"done"}],"stop_reason":"end_turn"},"timestamp":"%s"}\n' \
       "$$" "$now" >> "$JSONL_FILE"
     printf '{"type":"assistant","message":{"id":"m-final-%s","role":"assistant","content":[{"type":"text","text":%s}],"stop_reason":"end_turn"},"timestamp":"%s"}\n' \
@@ -382,7 +388,7 @@ write_turn() {
     printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","hook_event_name":"Stop"}' \
       "${NESTED_SESSION_ID}" "${NESTED_TRANSCRIPT}" "$(pwd)" | bash "$NESTED_HOOK"
     if [[ "$POST_NESTED_MS" -gt 0 ]]; then
-      sleep "$(echo "scale=3; $POST_NESTED_MS / 1000" | bc)"
+      sleep_ms "$POST_NESTED_MS"
     fi
   fi
 

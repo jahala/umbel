@@ -7,7 +7,9 @@ import { join } from 'node:path';
 // bash, jq, bun and the usual coreutils. python3 is not one of them. On a Mac
 // whose only python3 is the Xcode shim with the licence unaccepted it refuses
 // to run: the fakes wrote no transcript and about fifteen tests failed
-// (umbel#81).
+// (umbel#81). bc is not one either. Debian's slim images lack it, so a fake
+// that slept through bc failed its sleep and exited 1, and 32 tests failed in
+// the Linux image a cloud box runs.
 // ---------------------------------------------------------------------------
 
 const ROOT = join(import.meta.dir, '../..');
@@ -16,7 +18,7 @@ const TREES = ['test/fixtures', 'scripts'];
 // A python command at a command position. Records that merely mention the
 // word, as agy's denial message does ("e.g. python, sh, curl"), are not
 // invocations and must not be flagged.
-const PYTHON_COMMAND = /(?:^|[\s|&;(`$])python3?(?=$|[\s)"';&|])/;
+const UNDECLARED_COMMAND = /(?:^|[\s|&;(`$])(?:python3?|bc)(?=$|[\s)"';&|])/;
 
 function withoutComments(source: string): string {
   return source
@@ -31,7 +33,7 @@ function filesUnder(tree: string): string[] {
   );
 }
 
-describe('no file under test/fixtures or scripts invokes python', () => {
+describe('no file under test/fixtures or scripts invokes an undeclared tool', () => {
   test('finds none', () => {
     const offenders = TREES.flatMap((tree) =>
       filesUnder(tree).filter((rel) => {
@@ -41,7 +43,7 @@ describe('no file under test/fixtures or scripts invokes python', () => {
         } catch {
           return false; // the glob also lists directories
         }
-        return PYTHON_COMMAND.test(withoutComments(source));
+        return UNDECLARED_COMMAND.test(withoutComments(source));
       }),
     );
     expect(offenders).toEqual([]);
@@ -49,8 +51,10 @@ describe('no file under test/fixtures or scripts invokes python', () => {
 
   test('the check finds an invocation where one is made', () => {
     // Guards the guard: the pattern must match the shape it forbids.
-    expect(PYTHON_COMMAND.test('echo "$x" | python3 -c \'print(1)\'')).toBe(true);
-    expect(PYTHON_COMMAND.test('  $(python -m json.tool)')).toBe(true);
-    expect(PYTHON_COMMAND.test('(e.g. python, sh, curl)')).toBe(false);
+    expect(UNDECLARED_COMMAND.test('echo "$x" | python3 -c \'print(1)\'')).toBe(true);
+    expect(UNDECLARED_COMMAND.test('  $(python -m json.tool)')).toBe(true);
+    expect(UNDECLARED_COMMAND.test('(e.g. python, sh, curl)')).toBe(false);
+    expect(UNDECLARED_COMMAND.test('sleep "$(echo "scale=3; 5 / 1000" | bc)"')).toBe(true);
+    expect(UNDECLARED_COMMAND.test('abc def')).toBe(false);
   });
 });
