@@ -246,7 +246,7 @@ describe('status output', () => {
     const human = await cli(['status', name]);
     expect(human.code).toBe(0);
     const row = human.stdout.split('\n').find((line) => line.startsWith(name));
-    const summary = row?.split(/\s{2,}/)[4] ?? '';
+    const summary = row?.split(/\s{2,}/)[5] ?? '';
     expect(summary).toContain((await git('rev-parse', '--abbrev-ref', 'HEAD')).trim());
     expect(summary).toContain('1 commit');
     expect(summary).toContain('1 untracked');
