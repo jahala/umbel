@@ -23,6 +23,7 @@ const VERB_HANDLERS: Record<string, readonly string[]> = {
   logs: ['verbLogs'],
   run: ['verbRun'],
   mcp: ['verbMcp'],
+  host: ['verbHost'],
 };
 
 function functionBody(name: string): string {

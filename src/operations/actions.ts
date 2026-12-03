@@ -46,9 +46,15 @@ export async function actionsManifest(opts: ActionsOpts): Promise<ActionManifest
 }
 
 export async function actions(opts: ActionsOpts): Promise<string> {
+  return await describeActions(() => actionsManifest(opts));
+}
+
+// The prose digest of a manifest, wherever it was read: a missing transcript
+// or a provider with no extractor is said in words, not thrown.
+export async function describeActions(read: () => Promise<ActionManifest>): Promise<string> {
   let manifest: ActionManifest;
   try {
-    manifest = await actionsManifest(opts);
+    manifest = await read();
   } catch (err) {
     if (err instanceof SessionDeadError) return '(no transcript yet)';
     if (err instanceof UmbelUsageError) return `(${err.message})`;

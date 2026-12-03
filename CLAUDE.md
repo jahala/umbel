@@ -27,13 +27,16 @@
 
 ```
 faces/             cli  |  mcp  |  workflow  |  -p                ← side-effecty user surfaces
-operations/        spawn  send  wait  status  kill                ← composition of adapters
+operations/        spawn  send  wait  status  kill  remote        ← composition of adapters
 adapters/          tmux  fs-state  hooks  fs-watch  jsonl  procs  ← thin I/O wrappers
-core/              types  errors  wait  workflow  id              ← pure
+                   host-exec  host-state
+core/              types  errors  wait  workflow  id  host        ← pure
 core/providers/    types  claude  codex  gemini  registry         ← pure provider abstraction
 ```
 
 Adapters are injected into operations. Operations are called by faces. Providers are looked up by `name` from `core/providers/registry.ts`. **Nothing reaches across layers.** `weeder.toml` at the root declares these layers, and weeder's D2 rule refuses a commit that crosses one.
+
+**The host seam.** A worker runs locally or on a host (`core/host.ts`: `local`, or `exec` with a name and a command prefix that runs another umbel). `operations/remote.ts` holds every verb over a host with the local operation's signature and result; each is one `<prefix> <verb> ... --json` through `adapters/host-exec.ts`, bounded in time, and a host's error comes back as the same error class (`errorFromWire`). Faces pick local or remote through `verbsFor(name)`, `spawnOn(host)`, `statusEverywhere`, `killEverywhere` and `pruneEverywhere`, so a face never branches on where a session runs. Nothing below `operations/` knows about hosts: providers, tmux, fs-state and the hooks are unchanged, and a host runs the same umbel. A remote session's record lives in `remote/`, never in `sessions/`, so no code that walks `sessions/` meets one. Full reference: `docs/cli-reference.md#host`.
 
 ## Stack
 
@@ -59,6 +62,8 @@ Adapters are injected into operations. Operations are called by faces. Providers
 ├─ hooks/bind.sh                   # global: records the worker's session id once
 ├─ hooks/launch.sh                 # pane wrapper: takes the env buffer, records the exit
 ├─ hooks/stream.sh                 # line-protocol wrapper (agy): transcript + stop per turn
+├─ hosts.json                      # hosts added with `umbel host add`: name + command prefix
+├─ remote/<name>.json              # a session on a host: {host, session}; gone with purge/prune
 └─ workflows/<run-id>/             # workflow run state
 ```
 

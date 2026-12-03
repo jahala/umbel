@@ -123,6 +123,9 @@ const DEAD_RECORD_POLL_MS = 100;
 // (umbel#98).
 export const DEADLINE_GRACE_MS = 2000;
 
+// The deadline of a wait that names none.
+export const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1000;
+
 // Transcript discovery scans a directory, so the idle net retries it only every
 // few polls while the hook has not yet told us where the transcript lives.
 const TRANSCRIPT_DISCOVERY_EVERY_POLLS = 4;
@@ -158,7 +161,7 @@ export async function waitFor(opts: WaitOpts): Promise<WaitResult> {
   const d = { ...defaultDeps, ...opts.deps };
   const env = opts.env ?? {};
   const name = opts.name;
-  const defaultTimeoutMs = opts.defaultTimeoutMs ?? 30 * 60 * 1000;
+  const defaultTimeoutMs = opts.defaultTimeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS;
 
   // Build condition — default: stop with default timeout
   const rawCondition: WaitCondition = opts.condition ?? {

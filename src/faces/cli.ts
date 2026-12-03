@@ -1,9 +1,10 @@
-import { readFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename } from 'node:path';
 import {
   AllowedToolsUnsupportedError,
   EnvRefUnresolvedError,
+  HOST_UNREACHABLE_EXIT_CODE,
   HookTimeoutError,
+  HostUnreachableError,
   ModelListUnavailableError,
   ModelUnknownError,
   OpencodeConfigUnparsableError,
@@ -20,30 +21,32 @@ import {
   WaitTimeoutError,
   WorkerBlockedError,
 } from '../core/errors.ts';
+import { ExecHostSchema, resolveHost } from '../core/host.ts';
 import { isValidSessionName } from '../core/id.ts';
 import type { RunningCommand } from '../core/procs.ts';
-import { getProvider } from '../core/providers/registry.ts';
 import type { Usage } from '../core/providers/types.ts';
 import { SPAWN_EXIT_CODES } from '../core/spawn-refusals.ts';
 import type { EnvValue } from '../core/types.ts';
 import { WAIT_EXIT_CODES } from '../core/wait-reasons.ts';
-import { actions, actionsManifest } from '../operations/actions.ts';
-import { capture } from '../operations/capture.ts';
 import { defaultDeps } from '../operations/deps.ts';
-import { diff } from '../operations/diff.ts';
-import { type KillResult, killMany } from '../operations/kill.ts';
-import { prune } from '../operations/prune.ts';
-import { resolveTranscriptContent } from '../operations/resolve-transcript.ts';
-import { send } from '../operations/send.ts';
-import { spawn } from '../operations/spawn.ts';
-import { status } from '../operations/status.ts';
-import { waitFor } from '../operations/wait.ts';
+import type { KillResult } from '../operations/kill.ts';
+import {
+  type HostedStatusEntry,
+  killEverywhere,
+  type Listing,
+  pruneEverywhere,
+  remoteTargetOf,
+  spawnOn,
+  statusEverywhere,
+  verbsFor,
+} from '../operations/remote.ts';
 import { runMcpServer } from './mcp.ts';
 import { runP } from './p.ts';
 import {
   type KillRequest,
   killRequest,
   parseDuration,
+  VerbSchemas,
   verbHelpText,
   verbListLines,
   waitRequest,
@@ -74,6 +77,7 @@ Exit codes:
   123  wait idle — pane, events and transcript still for --idle-timeout
   124  wait timeout — hard deadline hit
   125  wait dead — worker exited before finishing its turn
+  69   Host unreachable — a host's command could not run or did not answer
   126  wait input — worker is blocked waiting for input (permission / prompt /
        usage limit); spawn refused: the CLI needs a person to sign in first
   130  Aborted (SIGINT)
@@ -101,6 +105,7 @@ const BOOLEAN_FLAGS = new Set([
   'dry-run',
   'unattended',
   'all',
+  'force',
 ]);
 
 function parseArgv(argv: readonly string[]): ParsedArgs {
@@ -219,7 +224,7 @@ function truncateCwd(cwd: string, max = 30): string {
   return `…${cwd.slice(-(max - 1))}`;
 }
 
-type StatusEntry = Awaited<ReturnType<typeof status>>[0];
+type StatusEntry = HostedStatusEntry;
 
 // One line for the table: the branch, then what the worker has done since
 // spawn. The HEAD and every count are in --json; a row is read at a glance and
@@ -252,6 +257,7 @@ function statusWord(e: StatusEntry): string {
 function printStatusTable(entries: StatusEntry[]): void {
   const rows = entries.map((e) => ({
     name: e.name,
+    host: e.host,
     status: statusWord(e),
     running: String(e.runningCommands.length),
     // The folder name, not the path: a row is read at a glance and the full
@@ -271,6 +277,7 @@ function printStatusTable(entries: StatusEntry[]): void {
   type RowKey = keyof (typeof rows)[0];
   const cols: Array<{ key: RowKey; header: string }> = [
     { key: 'name', header: 'NAME' },
+    { key: 'host', header: 'HOST' },
     { key: 'status', header: 'STATUS' },
     { key: 'running', header: 'RUNNING' },
     { key: 'repo', header: 'REPO' },
@@ -306,6 +313,7 @@ function errorExitCode(err: unknown): number {
     return 2;
   }
   if (err instanceof ProviderNotSignedInError) return SPAWN_EXIT_CODES['not-signed-in'];
+  if (err instanceof HostUnreachableError) return HOST_UNREACHABLE_EXIT_CODE;
   if (
     err instanceof SessionDeadError ||
     err instanceof SendNotSubmittedError ||
@@ -324,8 +332,16 @@ function errorExitCode(err: unknown): number {
   return 1;
 }
 
-function printError(err: unknown): void {
-  process.stderr.write(`umbel: ${err instanceof Error ? err.message : String(err)}\n`);
+// With --json the error is data too: its class and message on one line, which
+// is how another umbel driving this one as a host reads it back.
+function printError(err: unknown, json = false): void {
+  const message = err instanceof Error ? err.message : String(err);
+  if (json) {
+    const error = err instanceof Error ? err.name : 'Error';
+    process.stderr.write(`${JSON.stringify({ error, message })}\n`);
+    return;
+  }
+  process.stderr.write(`umbel: ${message}\n`);
 }
 
 // Forward env vars the user may set in their shell that affect umbel's
@@ -338,7 +354,13 @@ function getCliEnv(): Record<string, string | undefined> {
 }
 
 export async function runCli(argv: readonly string[]): Promise<number> {
-  const { flags, positionals, repeated } = parseArgv(argv);
+  // Everything after --command is a host's command line, kept whole: its own
+  // flags (`ssh -p 22`) are not umbel's.
+  const commandAt = argv.indexOf('--command');
+  const hostCommand = commandAt === -1 ? undefined : argv.slice(commandAt + 1);
+  const { flags, positionals, repeated } = parseArgv(
+    commandAt === -1 ? argv : argv.slice(0, commandAt),
+  );
 
   if (flagBool(flags, 'help', 'h')) {
     // `umbel <verb> --help` answers for that verb; anything else falls back to
@@ -398,13 +420,15 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         return await verbRun(rest);
       case 'mcp':
         return await verbMcp();
+      case 'host':
+        return await verbHost(flags, rest, hostCommand);
       default:
         process.stderr.write(`umbel: unknown verb '${verb}'\n`);
         process.stderr.write(HELP);
         return 2;
     }
   } catch (err) {
-    printError(err);
+    printError(err, flagBool(flags, 'json'));
     return errorExitCode(err);
   }
 }
@@ -519,7 +543,12 @@ async function verbSpawn(
     ...(workerEnv !== undefined ? { workerEnv } : {}),
     ...(claudeBin !== undefined ? { claudeBin } : {}),
   };
-  const result = await spawn(spawnOpts);
+  const hosts = await defaultDeps.hostState.readHosts(spawnOpts.env);
+  const result = await spawnOn(resolveHost(flagStr(flags, 'host'), hosts), spawnOpts);
+  if (flagBool(flags, 'json')) {
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return 0;
+  }
   process.stdout.write(`spawned: ${result.session.name}\n`);
   return 0;
 }
@@ -536,7 +565,8 @@ async function verbSend(
   const prompt = flagStr(flags, 'prompt') ?? positionals[1];
   if (name === undefined) throw new UmbelUsageError('send: <name> is required');
   if (prompt === undefined) throw new UmbelUsageError('send: <prompt> is required');
-  const result = await send({ name, prompt, env: getCliEnv() });
+  const env = getCliEnv();
+  const result = await (await verbsFor(name, env)).send({ name, prompt, env });
   if (flagBool(flags, 'json')) {
     process.stdout.write(`${JSON.stringify({ sinceMtime: result.sinceMtime })}\n`);
   }
@@ -587,7 +617,7 @@ async function verbWait(
     }),
   };
 
-  const result = await waitFor(waitOpts);
+  const result = await (await verbsFor(name, waitOpts.env)).wait(waitOpts);
 
   // JSON mode: emit a single JSON object on stdout, no human-readable output on
   // stderr. The exit code still carries the reason, so a caller can branch on
@@ -677,23 +707,28 @@ async function verbStatus(
   positionals: string[],
 ): Promise<number> {
   const name = flagStr(flags, 'name') ?? positionals[0];
-  const entries = await status({
+  const listing = await statusEverywhere({
     ...(name !== undefined ? { name } : {}),
     ...listFilter(flags),
     env: getCliEnv(),
   });
   // --json: machine-readable for shell/CI watchers (no MCP needed). With no name
   // it lists live sessions; each entry carries needsInput/needsInputReason/pendingTool.
-  if (flagBool(flags, 'json')) {
-    process.stdout.write(`${JSON.stringify(entries)}\n`);
-    return 0;
+  return printListing(listing, flagBool(flags, 'json'));
+}
+
+// A host that did not answer is said on stderr, and the exit code says the
+// listing is short; the sessions that did answer are still printed.
+function printListing(listing: Listing, json: boolean): number {
+  const { entries, unreachable } = listing;
+  if (json) process.stdout.write(`${JSON.stringify(entries)}\n`);
+  else if (entries.length === 0) process.stdout.write('No sessions found.\n');
+  else printStatusTable(entries);
+  for (const err of unreachable) {
+    const note = `${err.detail}; its sessions are not listed`;
+    printError(new HostUnreachableError(err.hostName, note), json);
   }
-  if (entries.length === 0) {
-    process.stdout.write('No sessions found.\n');
-    return 0;
-  }
-  printStatusTable(entries);
-  return 0;
+  return unreachable.length > 0 ? HOST_UNREACHABLE_EXIT_CODE : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -701,17 +736,8 @@ async function verbStatus(
 // ---------------------------------------------------------------------------
 
 async function verbLs(flags: Map<string, string | boolean>): Promise<number> {
-  const entries = await status({ ...listFilter(flags), env: getCliEnv() });
-  if (flagBool(flags, 'json')) {
-    process.stdout.write(`${JSON.stringify(entries)}\n`);
-    return 0;
-  }
-  if (entries.length === 0) {
-    process.stdout.write('No sessions found.\n');
-    return 0;
-  }
-  printStatusTable(entries);
-  return 0;
+  const listing = await statusEverywhere({ ...listFilter(flags), env: getCliEnv() });
+  return printListing(listing, flagBool(flags, 'json'));
 }
 
 // ---------------------------------------------------------------------------
@@ -739,14 +765,22 @@ async function verbKill(
     dryRun: flagBool(flags, 'dry-run'),
     purge: flagBool(flags, 'purge'),
   });
-  const results = await killMany({ ...request, env: getCliEnv() });
+  const results = await killEverywhere({ ...request, env: getCliEnv() });
+  if (flagBool(flags, 'json')) {
+    process.stdout.write(`${JSON.stringify(results)}\n`);
+    return killExitCode(results);
+  }
   if (results.length === 0) {
     process.stdout.write(`no live sessions matched ${selectorLabel(request)}\n`);
     return 0;
   }
   for (const result of results) process.stdout.write(`${resultLine(result, request.dryRun)}\n`);
-  // A name that was never a session is as much a miss as one that failed: the
-  // caller asked for a fleet and did not get all of it.
+  return killExitCode(results);
+}
+
+// A name that was never a session is as much a miss as one that failed: the
+// caller asked for a fleet and did not get all of it.
+function killExitCode(results: readonly KillResult[]): number {
   return results.some((r) => r.outcome === 'not-found' || r.outcome === 'failed') ? 1 : 0;
 }
 
@@ -793,7 +827,7 @@ async function verbPrune(
     throw new UmbelUsageError('--repo needs a path: --repo PATH');
   }
   const dryRun = flagBool(flags, 'dry-run');
-  const result = await prune({
+  const result = await pruneEverywhere({
     names: positionals,
     ...(prefix !== undefined ? { prefix } : {}),
     ...(repo !== undefined ? { repo } : {}),
@@ -801,6 +835,13 @@ async function verbPrune(
     ...(olderThan !== undefined ? { olderThanMs: parseDuration(olderThan) } : {}),
     env: getCliEnv(),
   });
+  // A name that was never a session is a miss: the caller asked for it and it
+  // was not there to sweep.
+  const code = result.notFound.length > 0 ? 1 : 0;
+  if (flagBool(flags, 'json')) {
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return code;
+  }
   for (const name of result.removed) {
     process.stdout.write(`${dryRun ? 'would remove' : 'removed'} ${name}\n`);
   }
@@ -813,9 +854,7 @@ async function verbPrune(
     ...(result.notFound.length > 0 ? [`${result.notFound.length} not found`] : []),
   ].join(', ');
   process.stdout.write(`${summary}\n`);
-  // A name that was never a session is a miss: the caller asked for it and it
-  // was not there to sweep.
-  return result.notFound.length > 0 ? 1 : 0;
+  return code;
 }
 
 // ---------------------------------------------------------------------------
@@ -828,7 +867,15 @@ async function verbAttach(
 ): Promise<number> {
   const name = flagStr(flags, 'name') ?? positionals[0];
   if (name === undefined) throw new UmbelUsageError('attach: <name> is required');
-  return await defaultDeps.tmux.attach(name, getCliEnv());
+  const env = getCliEnv();
+  const remote = await remoteTargetOf(name, env);
+  if (remote !== undefined) {
+    throw new UmbelUsageError(
+      `attach: ${name} runs on host '${remote.host.name}', and attach reaches local workers only. ` +
+        `Watch it with umbel capture ${name}.`,
+    );
+  }
+  return await defaultDeps.tmux.attach(name, env);
 }
 
 // ---------------------------------------------------------------------------
@@ -841,25 +888,13 @@ async function verbRead(
 ): Promise<number> {
   const name = flagStr(flags, 'name') ?? positionals[0];
   if (name === undefined) throw new UmbelUsageError('read: <name> is required');
-  const cliEnv = getCliEnv();
-  const session = await defaultDeps.fs.readMeta(name, cliEnv);
-  const provider = getProvider(session.provider);
-  const content = await resolveTranscriptContent({
-    name,
-    cwd: session.cwd,
-    sinceMs: session.createdAt,
-    provider,
-    env: cliEnv,
-  });
-  const text = provider.parseTranscript(content);
+  const env = getCliEnv();
+  const result = await (await verbsFor(name, env)).read({ name, env });
   if (flagBool(flags, 'json')) {
-    const usage = provider.extractUsage?.(content);
-    process.stdout.write(
-      `${JSON.stringify({ text, ...(usage !== undefined ? { usage } : {}) })}\n`,
-    );
+    process.stdout.write(`${JSON.stringify(result)}\n`);
     return 0;
   }
-  process.stdout.write(`${text}\n`);
+  process.stdout.write(`${result.text}\n`);
   return 0;
 }
 
@@ -873,12 +908,14 @@ async function verbActions(
 ): Promise<number> {
   const name = flagStr(flags, 'name') ?? positionals[0];
   if (name === undefined) throw new UmbelUsageError('actions: <name> is required');
+  const env = getCliEnv();
+  const verbs = await verbsFor(name, env);
   if (flagBool(flags, 'json')) {
-    const manifest = await actionsManifest({ name, env: getCliEnv() });
+    const manifest = await verbs.actionsManifest({ name, env });
     process.stdout.write(`${JSON.stringify(manifest)}\n`);
     return 0;
   }
-  const text = await actions({ name, env: getCliEnv() });
+  const text = await verbs.actions({ name, env });
   process.stdout.write(`${text}\n`);
   return 0;
 }
@@ -895,12 +932,17 @@ async function verbDiff(
   if (name === undefined) throw new UmbelUsageError('diff: <name> is required');
   const fromStr = flagStr(flags, 'from');
   const toStr = flagStr(flags, 'to');
-  const text = await diff({
+  const env = getCliEnv();
+  const text = await (await verbsFor(name, env)).diff({
     name,
-    env: getCliEnv(),
+    env,
     ...(fromStr !== undefined ? { from: Number.parseInt(fromStr, 10) } : {}),
     ...(toStr !== undefined ? { to: Number.parseInt(toStr, 10) } : {}),
   });
+  if (flagBool(flags, 'json')) {
+    process.stdout.write(`${JSON.stringify({ text })}\n`);
+    return 0;
+  }
   process.stdout.write(`${text}\n`);
   return 0;
 }
@@ -916,23 +958,33 @@ async function verbCapture(
   const name = flagStr(flags, 'name') ?? positionals[0];
   if (name === undefined) throw new UmbelUsageError('capture: <name> is required');
   const linesStr = flagStr(flags, 'lines');
-  const { text, source } = await capture({
+  const env = getCliEnv();
+  const result = await (await verbsFor(name, env)).capture({
     name,
-    env: getCliEnv(),
+    env,
     ...(linesStr !== undefined ? { lines: Number.parseInt(linesStr, 10) } : {}),
   });
+  if (flagBool(flags, 'json')) {
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return 0;
+  }
   // The pane is gone, so this is the screen as it was when the session was
   // torn down — said on stderr so a pipe still gets only the screen.
-  if (source === 'dead') {
+  if (result.source === 'dead') {
     process.stderr.write(`umbel: ${name} has no pane; last screen from events/dead\n`);
   }
-  process.stdout.write(text);
+  process.stdout.write(result.text);
   return 0;
 }
 
 // ---------------------------------------------------------------------------
 // logs
 // ---------------------------------------------------------------------------
+
+// How often --follow reads the log again: a local file is cheap, a host costs a
+// command per read.
+const FOLLOW_LOCAL_MS = 200;
+const FOLLOW_HOST_MS = 2000;
 
 async function verbLogs(
   flags: Map<string, string | boolean>,
@@ -941,13 +993,14 @@ async function verbLogs(
   const name = flagStr(flags, 'name') ?? positionals[0];
   if (name === undefined) throw new UmbelUsageError('logs: <name> is required');
   const follow = flagBool(flags, 'follow', 'f');
-  const logPath = join(defaultDeps.fs.eventsDir(name, getCliEnv()), 'log');
-
-  let content = '';
-  try {
-    content = await readFile(logPath, 'utf8');
-  } catch {
-    // file absent is fine
+  const json = flagBool(flags, 'json');
+  if (follow && json) throw new UmbelUsageError('logs: --json prints the log once; drop --follow');
+  const env = getCliEnv();
+  const verbs = await verbsFor(name, env);
+  const content = await verbs.logs({ name, env });
+  if (json) {
+    process.stdout.write(`${JSON.stringify({ text: content })}\n`);
+    return 0;
   }
   process.stdout.write(content);
 
@@ -958,23 +1011,107 @@ async function verbLogs(
 
   return await new Promise<number>((resolve) => {
     let seen = content;
-    const interval = setInterval(async () => {
-      if (ac.signal.aborted) {
-        clearInterval(interval);
-        resolve(0);
-        return;
-      }
-      try {
-        const fresh = await readFile(logPath, 'utf8');
-        if (fresh.length > seen.length) {
-          process.stdout.write(fresh.slice(seen.length));
-          seen = fresh;
+    const interval = setInterval(
+      async () => {
+        if (ac.signal.aborted) {
+          clearInterval(interval);
+          resolve(0);
+          return;
         }
-      } catch {
-        // ignore
-      }
-    }, 200);
+        try {
+          const fresh = await verbs.logs({ name, env });
+          if (fresh.length > seen.length) {
+            process.stdout.write(fresh.slice(seen.length));
+            seen = fresh;
+          }
+        } catch {
+          // ignore
+        }
+      },
+      verbs.host === 'local' ? FOLLOW_LOCAL_MS : FOLLOW_HOST_MS,
+    );
   });
+}
+
+// ---------------------------------------------------------------------------
+// host — the hosts a worker can run on
+// ---------------------------------------------------------------------------
+
+async function verbHost(
+  flags: Map<string, string | boolean>,
+  positionals: string[],
+  command: string[] | undefined,
+): Promise<number> {
+  const args = VerbSchemas.host.safeParse({
+    action: positionals[0],
+    name: positionals[1],
+    ...(command !== undefined ? { command } : {}),
+  });
+  if (!args.success) {
+    const why = args.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+    throw new UmbelUsageError(
+      `host: use host add NAME --command ARGV..., host ls, or host rm NAME (${why}).`,
+    );
+  }
+  const { action, name } = args.data;
+  const env = getCliEnv();
+  const store = defaultDeps.hostState;
+  const hosts = await store.readHosts(env);
+  if (action === 'ls') {
+    if (flagBool(flags, 'json')) {
+      process.stdout.write(`${JSON.stringify(hosts)}\n`);
+      return 0;
+    }
+    if (hosts.length === 0) {
+      process.stdout.write('No hosts. Add one with umbel host add NAME --command ARGV...\n');
+      return 0;
+    }
+    const width = Math.max(4, ...hosts.map((h) => h.name.length));
+    process.stdout.write(`${'NAME'.padEnd(width)}  COMMAND\n`);
+    for (const h of hosts)
+      process.stdout.write(`${h.name.padEnd(width)}  ${h.command.join(' ')}\n`);
+    return 0;
+  }
+  if (action === 'add') {
+    const parsed = ExecHostSchema.safeParse({ kind: 'exec', name, command: command ?? [] });
+    if (!parsed.success) {
+      const why = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+      throw new UmbelUsageError(`host add NAME --command ARGV...: ${why}`);
+    }
+    if (hosts.some((h) => h.name === parsed.data.name)) {
+      throw new UmbelUsageError(`host ${parsed.data.name} exists; remove it first.`);
+    }
+    await store.writeHosts([...hosts, parsed.data], env);
+    process.stdout.write(`added host ${parsed.data.name}\n`);
+    return 0;
+  }
+  // rm
+  if (name === undefined || !hosts.some((h) => h.name === name)) {
+    throw new UmbelUsageError(`host rm: no host named ${name ?? '(none given)'}.`);
+  }
+  // A record outliving its host would leave a session no verb can reach.
+  const sessions = (await store.listRemote(env))
+    .filter(([, record]) => record.host === name)
+    .map(([session]) => session);
+  // --force is for a host that is gone for good: its sessions cannot be
+  // pruned through it, so only their records here are dropped.
+  if (sessions.length > 0 && !flagBool(flags, 'force')) {
+    throw new UmbelUsageError(
+      `host ${name} still holds ${sessions.join(', ')}. ` +
+        'Remove them first with umbel kill --purge or umbel prune, or, for a host that is ' +
+        'gone, drop their records with umbel host rm --force.',
+    );
+  }
+  for (const session of sessions) {
+    await store.removeRemote(session, env);
+    process.stdout.write(`dropped record ${session}\n`);
+  }
+  await store.writeHosts(
+    hosts.filter((h) => h.name !== name),
+    env,
+  );
+  process.stdout.write(`removed host ${name}\n`);
+  return 0;
 }
 
 // ---------------------------------------------------------------------------
