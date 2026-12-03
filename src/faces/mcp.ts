@@ -305,8 +305,15 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
         env,
         ...(deps !== undefined ? { deps } : {}),
       });
+      // What was swept stays the first content item; a host that did not answer
+      // is a second item naming it, as a listing reports one.
+      const { unreachable, ...swept } = result;
+      const missing = unreachable.map((err) => `${err.message}; its sessions were not pruned`);
       return {
-        content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+        content: [
+          { type: 'text' as const, text: JSON.stringify(swept) },
+          ...(missing.length > 0 ? [{ type: 'text' as const, text: missing.join('\n') }] : []),
+        ],
       };
     },
 

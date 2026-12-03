@@ -540,3 +540,22 @@ describe('an unreachable host', () => {
     expect(existsSync(join(localState, 'remote', `${name}.json`))).toBe(false);
   }, 90_000);
 });
+
+// Last in the file: a plain prune sweeps every dead session this state root
+// knows, so it runs after the scenarios that keep theirs.
+describe('a plain prune', () => {
+  test('sweeps a dead session on a host and its record, as it sweeps a local one', async () => {
+    const host = hostTarget(join(root, 'cwd-r-sweep'));
+    const name = `r${RUN_ID}sweep`;
+    const { env } = await spawnWorker(host, name);
+    expect((await runCli(['kill', '--json', name], env)).code).toBe(0);
+    expect(existsSync(join(localState, 'remote', `${name}.json`))).toBe(true);
+
+    const pruned = await runCli(['prune', '--json'], env);
+
+    expect(pruned.code).toBe(0);
+    expect((stepOf(pruned).json as { removed: string[] }).removed).toContain(name);
+    expect(existsSync(join(localState, 'remote', `${name}.json`))).toBe(false);
+    expect(existsSync(join(hostState, 'sessions', name))).toBe(false);
+  }, 60_000);
+});

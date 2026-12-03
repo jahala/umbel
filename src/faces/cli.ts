@@ -851,12 +851,25 @@ async function verbPrune(
     ...(olderThan !== undefined ? { olderThanMs: parseDuration(olderThan) } : {}),
     env: getCliEnv(),
   });
+  const { unreachable, ...swept } = result;
   // A name that was never a session is a miss: the caller asked for it and it
   // was not there to sweep.
-  const code = result.notFound.length > 0 ? 1 : 0;
-  if (flagBool(flags, 'json')) {
-    process.stdout.write(`${JSON.stringify(result)}\n`);
-    return code;
+  const code = swept.notFound.length > 0 ? 1 : 0;
+  const json = flagBool(flags, 'json');
+  // A host that did not answer is said on stderr and in the exit code; what the
+  // other hosts swept is still printed.
+  const reportUnreachable = (): number => {
+    for (const err of unreachable) {
+      printError(
+        new HostUnreachableError(err.hostName, `${err.detail}; its sessions were not pruned`),
+        json,
+      );
+    }
+    return unreachable.length > 0 ? HOST_UNREACHABLE_EXIT_CODE : code;
+  };
+  if (json) {
+    process.stdout.write(`${JSON.stringify(swept)}\n`);
+    return reportUnreachable();
   }
   for (const name of result.removed) {
     process.stdout.write(`${dryRun ? 'would remove' : 'removed'} ${name}\n`);
@@ -870,7 +883,7 @@ async function verbPrune(
     ...(result.notFound.length > 0 ? [`${result.notFound.length} not found`] : []),
   ].join(', ');
   process.stdout.write(`${summary}\n`);
-  return code;
+  return reportUnreachable();
 }
 
 // ---------------------------------------------------------------------------

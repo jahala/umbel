@@ -535,45 +535,93 @@ export async function killEverywhere(opts: KillManyOpts): Promise<KillResult[]> 
   });
 }
 
-// prune by name reaches every host; a selector or a plain sweep takes local
-// tombstones only. A pruned session's record goes too, and so does the record
-// of a session its host no longer knows.
-export async function pruneEverywhere(opts: PruneOpts): Promise<PruneResult> {
+// What a prune across hosts took, and the hosts that did not answer. Their
+// sessions are left as they were; the face says which.
+export type SweepResult = PruneResult & { unreachable: HostUnreachableError[] };
+
+// prune by name reaches every host. A plain prune sweeps local tombstones and
+// the dead sessions this state root spawned on each host, with their records;
+// a record whose host no longer knows the session goes too. A selector
+// (prefix, repo) picks local sessions only.
+export async function pruneEverywhere(opts: PruneOpts): Promise<SweepResult> {
   const names = opts.names ?? [];
-  if (names.length === 0) return await prune(opts);
-  checkSelection('prune', opts);
   const env = opts.env ?? {};
   const d = depsOf(opts.deps);
+  if (names.length === 0) {
+    const out = await prune(opts);
+    if (opts.prefix !== undefined || opts.repo !== undefined) return { ...out, unreachable: [] };
+    const hosts = await d.hostState.readHosts(env);
+    const remote = new Map<string, Array<[string, RemoteTarget]>>();
+    for (const [hostName, sessions] of groupByHost(await d.hostState.listRemote(env))) {
+      const host = hosts.find((h) => h.name === hostName);
+      if (host === undefined) continue;
+      remote.set(
+        hostName,
+        sessions.map(([local, session]) => [local, { host, session }]),
+      );
+    }
+    const unreachable = await pruneOnHosts(remote, opts, out, 'sweep', d, env);
+    return { ...out, unreachable };
+  }
+  checkSelection('prune', opts);
   const { local, remote } = await splitByHost(names, env, opts.deps);
   const out: PruneResult =
     local.length > 0
       ? await prune({ ...opts, names: local })
       : { removed: [], kept: [], live: [], notFound: [] };
+  const unreachable = await pruneOnHosts(remote, opts, out, 'named', d, env);
+  return { ...out, unreachable };
+}
+
+// Prunes the given sessions on each host, by name, and adds what each host
+// reports to `out`. A named prune reports a live or unknown session as asked;
+// a sweep passes over a live one, as the local sweep does, and counts the
+// record of a session its host no longer knows as removed.
+async function pruneOnHosts(
+  remote: Map<string, Array<[string, RemoteTarget]>>,
+  opts: PruneOpts,
+  out: PruneResult,
+  mode: 'named' | 'sweep',
+  d: Deps,
+  env: Env,
+): Promise<HostUnreachableError[]> {
+  const unreachable: HostUnreachableError[] = [];
   for (const targets of remote.values()) {
     const host = targets[0]?.[1].host;
     if (host === undefined) continue;
-    const answer = await call(
-      d,
-      host,
-      [
-        'prune',
-        ...targets.map(([, t]) => t.session),
-        ...(opts.dryRun === true ? ['--dry-run'] : []),
-        ...(opts.olderThanMs !== undefined ? [`--older-than=${opts.olderThanMs}ms`] : []),
-      ],
-      PruneAnswer,
-    );
+    let answer: z.infer<typeof PruneAnswer>;
+    try {
+      answer = await call(
+        d,
+        host,
+        [
+          'prune',
+          ...targets.map(([, t]) => t.session),
+          ...(opts.dryRun === true ? ['--dry-run'] : []),
+          ...(opts.olderThanMs !== undefined ? [`--older-than=${opts.olderThanMs}ms`] : []),
+        ],
+        PruneAnswer,
+      );
+    } catch (err) {
+      if (!(err instanceof HostUnreachableError)) throw err;
+      unreachable.push(err);
+      continue;
+    }
     const localName = new Map(targets.map(([name, t]) => [t.session, name]));
     const named = (list: string[]): string[] => list.map((s) => localName.get(s) ?? s);
     const removed = named(answer.removed);
     const notFound = named(answer.notFound);
-    out.removed.push(...removed);
     out.kept.push(...named(answer.kept));
-    out.live.push(...named(answer.live));
-    out.notFound.push(...notFound);
+    if (mode === 'named') {
+      out.removed.push(...removed);
+      out.live.push(...named(answer.live));
+      out.notFound.push(...notFound);
+    } else {
+      out.removed.push(...removed, ...notFound);
+    }
     if (opts.dryRun !== true) {
       for (const name of [...removed, ...notFound]) await d.hostState.removeRemote(name, env);
     }
   }
-  return out;
+  return unreachable;
 }

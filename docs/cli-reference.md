@@ -418,7 +418,7 @@ umbel kill a b c
 
 Sweep tombstones. Removes the state directory and the tmux remains of every dead session: the pane a dead worker leaves standing, and the directory `kill` keeps. A live session is never removed: liveness is read from the pane, because a session whose worker has exited is still a session. After the sweep, nothing answers for that session: `read`, `actions` and `status <name>` are gone with its directory.
 
-`prune` takes the same selectors as `kill`: one or more names, or `--prefix` and/or `--repo`, and a session must match every selector given. Names and selectors cannot be mixed. A live session a selector matches is reported and left alone. With no selector, every dead session is swept.
+`prune` takes the same selectors as `kill`: one or more names, or `--prefix` and/or `--repo`, and a session must match every selector given. Names and selectors cannot be mixed. A live session a selector matches is reported and left alone. With no selector, every dead session is swept, including the dead sessions this state root spawned on a host (see [host](#host)).
 
 ```
 umbel prune [<name>... | --prefix PREFIX [--repo PATH]] [--older-than DURATION] [flags...]
@@ -436,7 +436,7 @@ umbel prune [<name>... | --prefix PREFIX [--repo PATH]] [--older-than DURATION] 
 
 A name reaches a session on any host, and pruning it removes its record in `~/.umbel/remote/` too, as does a name the host no longer knows. A selector, or a plain sweep, takes local tombstones only.
 
-Prints one `removed <name>` line per swept session (`would remove <name>` with `--dry-run`), a `kept <name> (live)` line for a matched live session, and a `not found <name>` line for a named session umbel holds no record of. The summary is `N removed, M kept`, plus a count of live and not-found names when there are any. Exit code 1 means a named session was not found; 2 means names and selectors were mixed, or a flag lost its value.
+Prints one `removed <name>` line per swept session (`would remove <name>` with `--dry-run`), a `kept <name> (live)` line for a matched live session, and a `not found <name>` line for a named session umbel holds no record of. The summary is `N removed, M kept`, plus a count of live and not-found names when there are any. Exit code 1 means a named session was not found; 2 means names and selectors were mixed, or a flag lost its value; 69 means a host did not answer, and its sessions were left as they were.
 
 **Examples**
 
@@ -707,7 +707,7 @@ What differs on a host:
 - `wait` runs as rounds of at most 50 s on the host, each carrying the caller's `--since`, until the caller's `--timeout`. A round with `--idle-timeout` runs for the idle timeout plus 10 s, so the idle net can settle. A round the host drops costs one round; three in a row end the wait with exit 69. Each round passes the next the prompt baseline it ended with (`--notified-since`), so a prompt that appears between two rounds still settles `input`.
 - `--env KEY` passes the name. The host command inherits umbel's environment, so the host resolves `KEY` from there, as a local spawn does; a transport that does not carry the environment leaves the host to its own. `--env KEY=VALUE` is refused for a host.
 - `--cwd` is a path on the host.
-- `attach` is refused. `kill` and `prune` selectors (`--prefix`, `--repo`) and a plain `prune` act on local sessions only.
+- `attach` is refused. `kill` and `prune` selectors (`--prefix`, `--repo`) act on local sessions only. A plain `prune` also sweeps the dead sessions this state root spawned on each host, and their records; a record whose host no longer knows the session is removed too. A host that does not answer keeps its sessions, is named on stderr, and the exit code is 69.
 - The host's binary override (`UMBEL_CLAUDE_BIN`) is read from the environment the host command inherits.
 
 Exit 69 means the host's command could not run, did not answer in time, or printed something that is not umbel's JSON.
