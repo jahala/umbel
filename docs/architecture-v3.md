@@ -272,7 +272,7 @@ billing, so don't export keys you don't want used.
 │     ├─ worker-session            # NEW (umbel#118): the session id bound at startup
 │     └─ log
 ├─ hooks/stop.sh
-├─ hosts.json                      # hosts a caller added: {kind: exec, name, command}
+├─ hosts.json                      # hosts a caller added: {kind: exec, name, command} or {kind: cloud, name, url, box}
 ├─ remote/<name>.json              # a session on a host: {host, session}
 └─ workflows/<run-id>/
 ```

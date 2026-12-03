@@ -692,9 +692,12 @@ Name the hosts a worker can run on. A host is a command prefix that runs another
 
 ```
 umbel host add NAME --command ARGV...
+umbel host add NAME --url URL --box BOX
 umbel host ls [--json]
 umbel host rm NAME [--force]
 ```
+
+A cloud host (`--url`, `--box`) is a box in an umbel Worker on your own Cloudflare account (`cloud/`, still a spike: docs/plans/cloud-host.md). Each verb is one HTTPS request to the box, with the pairing token from the Keychain item `umbel-cloud` / NAME; `host add` checks the Worker's contract with it first. Only the variables a spawn names with `--env KEY` travel, in the request body.
 
 Everything after `--command` is the host's command, kept as given; its own flags are not umbel's. Hosts live in `$UMBEL_STATE/hosts.json`. The name `local` is this machine and cannot be added. `host rm` refuses a host that still holds sessions; remove them first with `kill --purge` or `prune`. For a host that is gone for good, `host rm --force` drops those sessions' records here and leaves the host alone, since it cannot be reached.
 
