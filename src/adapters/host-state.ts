@@ -1,8 +1,8 @@
 import { mkdir, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  type ExecHost,
   HostsFileSchema,
+  type RemoteHost,
   type RemoteRecord,
   RemoteRecordSchema,
 } from '../core/host.ts';
@@ -35,13 +35,13 @@ async function writeAtomic(path: string, dir: string, body: string): Promise<voi
   await rename(tmp, path);
 }
 
-export async function readHosts(env: Env = {}): Promise<ExecHost[]> {
+export async function readHosts(env: Env = {}): Promise<RemoteHost[]> {
   const file = Bun.file(hostsPath(env));
   if (!(await file.exists())) return [];
   return HostsFileSchema.parse(JSON.parse(await file.text())).hosts;
 }
 
-export async function writeHosts(hosts: readonly ExecHost[], env: Env = {}): Promise<void> {
+export async function writeHosts(hosts: readonly RemoteHost[], env: Env = {}): Promise<void> {
   const body = `${JSON.stringify(HostsFileSchema.parse({ hosts }), null, 2)}\n`;
   await writeAtomic(hostsPath(env), stateDir(env), body);
 }

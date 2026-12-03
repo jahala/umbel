@@ -1,16 +1,20 @@
 import { z } from 'zod';
-import { UmbelUsageError } from './errors.ts';
+import { errorFromWire, HostUnreachableError, UmbelUsageError } from './errors.ts';
 
 // ---------------------------------------------------------------------------
 // Hosts: where a worker runs
 // ---------------------------------------------------------------------------
 //
 // A worker runs on this machine (`local`) or on a host umbel reaches through a
-// transport. The first transport is `exec`: a command prefix that runs another
-// umbel, such as `env UMBEL_STATE=/tmp/x umbel`. Each verb on a host is one run
-// of `<prefix> <verb> ... --json`, every argument passed as given; a prefix that
-// hands them to a shell (ssh) would split them, and needs a transport of its
-// own. A later transport (a cloud sandbox) is one more variant of this union.
+// transport. Each verb on a host is one run of `umbel <verb> ... --json` there.
+//
+// - `exec`: a command prefix that runs another umbel, such as
+//   `env UMBEL_STATE=/tmp/x umbel`, every argument passed as given. A prefix
+//   that hands them to a shell (ssh) would split them, and needs a transport
+//   of its own.
+// - `cloud`: a box (one container) behind the user's own Cloudflare Worker.
+//   Each verb is one request to the box's exec route, carrying the pairing
+//   token kept in the Keychain (docs/plans/cloud-host.md).
 
 // The name `local` always means this machine, so no host may take it.
 export const LOCAL_HOST = 'local';
@@ -21,24 +25,47 @@ export const HostNameSchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]{0,62}$/, 'a host name is lowercase letters, digits and dashes');
 
+const RemoteHostNameSchema = HostNameSchema.refine(
+  (n) => n !== LOCAL_HOST,
+  `'${LOCAL_HOST}' is this machine`,
+);
+
 export const ExecHostSchema = z.object({
   kind: z.literal('exec'),
-  name: HostNameSchema.refine((n) => n !== LOCAL_HOST, `'${LOCAL_HOST}' is this machine`),
+  name: RemoteHostNameSchema,
   // The command prefix, one argv entry per element. Nothing passes through a
   // shell, so no entry is re-split or expanded.
   command: z.array(z.string().min(1)).min(1),
 });
 
+export const CloudHostSchema = z.object({
+  kind: z.literal('cloud'),
+  name: RemoteHostNameSchema,
+  // The Worker's base URL. Every request carries the pairing token, so plain
+  // HTTP is refused.
+  url: z
+    .string()
+    .url()
+    .refine((u) => u.startsWith('https://'), 'a Worker is reached over https only'),
+  // The box's name: one Durable Object and one container in the Worker.
+  box: HostNameSchema,
+});
+
+export const RemoteHostSchema = z.discriminatedUnion('kind', [ExecHostSchema, CloudHostSchema]);
+
 export const HostSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('local') }),
   ExecHostSchema,
+  CloudHostSchema,
 ]);
 
 export type Host = z.infer<typeof HostSchema>;
 export type ExecHost = z.infer<typeof ExecHostSchema>;
+export type CloudHost = z.infer<typeof CloudHostSchema>;
+export type RemoteHost = z.infer<typeof RemoteHostSchema>;
 
 // $UMBEL_STATE/hosts.json: the hosts a caller has named.
-export const HostsFileSchema = z.object({ hosts: z.array(ExecHostSchema) });
+export const HostsFileSchema = z.object({ hosts: z.array(RemoteHostSchema) });
 
 // $UMBEL_STATE/remote/<session>.json: where a session that runs on a host
 // lives. The local sessions/ folder holds local sessions only, so no code that
@@ -53,7 +80,7 @@ export type RemoteRecord = z.infer<typeof RemoteRecordSchema>;
 
 // PURE. The host a name picks. Omitted or `local` is this machine; any other
 // name must be one the caller added, and the refusal lists the ones there are.
-export function resolveHost(name: string | undefined, hosts: readonly ExecHost[]): Host {
+export function resolveHost(name: string | undefined, hosts: readonly RemoteHost[]): Host {
   if (name === undefined || name === LOCAL_HOST) return { kind: 'local' };
   const host = hosts.find((h) => h.name === name);
   if (host === undefined) {
@@ -64,3 +91,84 @@ export function resolveHost(name: string | undefined, hosts: readonly ExecHost[]
   }
   return host;
 }
+
+// ---------------------------------------------------------------------------
+// What a host answers
+// ---------------------------------------------------------------------------
+
+export interface HostAnswer {
+  json: unknown;
+  exitCode: number;
+}
+
+// What one run of umbel on a host printed, however it travelled.
+export interface HostRun {
+  stdout: string;
+  stderr: string;
+  code: number;
+}
+
+const WireErrorSchema = z.object({ error: z.string(), message: z.string() });
+
+function lastJson(text: string, accept: (value: unknown) => boolean): unknown {
+  const lines = text.trim().split('\n').reverse();
+  for (const line of lines) {
+    try {
+      const value: unknown = JSON.parse(line);
+      if (accept(value)) return value;
+    } catch {
+      // Not a JSON line.
+    }
+  }
+  return undefined;
+}
+
+const STDERR_SHOWN = 400;
+
+// PURE. The answer in what a host printed: the last JSON line on stdout with
+// the exit code, or the error the host reported on stderr rebuilt as its own
+// class. A run with neither is a host that did not answer.
+export function answerOf(hostName: string, run: HostRun): HostAnswer {
+  const json = lastJson(run.stdout, () => true);
+  if (json !== undefined) return { json, exitCode: run.code };
+  const reported = WireErrorSchema.safeParse(
+    lastJson(run.stderr, (v) => WireErrorSchema.safeParse(v).success),
+  );
+  if (reported.success) throw errorFromWire(reported.data.error, reported.data.message);
+  const stderr = run.stderr.trim().slice(-STDERR_SHOWN);
+  throw new HostUnreachableError(
+    hostName,
+    `its command exited ${run.code} without an answer${stderr === '' ? '' : `: ${stderr}`}`,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// The cloud box's wire: shared by umbel's transport and the Worker
+// ---------------------------------------------------------------------------
+
+// Bumped whenever a route or a body below changes shape. A client refuses a
+// Worker that answers another number: the box must run the umbel it expects.
+export const CLOUD_CONTRACT = 1;
+export const CLOUD_SERVICE = 'umbel-cloud';
+
+export const CloudVersionSchema = z.object({
+  service: z.literal(CLOUD_SERVICE),
+  contract: z.number().int(),
+});
+
+// One run in the box, as the box's user. `env` holds the worker variables the
+// caller passes by name (umbel#93): a request body, never a command line.
+export const CloudExecRequestSchema = z.object({
+  argv: z.array(z.string()).min(1),
+  env: z.record(z.string(), z.string()).default({}),
+  timeoutMs: z.number().int().positive(),
+});
+
+export const CloudExecAnswerSchema = z.object({
+  stdout: z.string(),
+  stderr: z.string(),
+  code: z.number().int(),
+});
+
+export type CloudExecRequest = z.infer<typeof CloudExecRequestSchema>;
+export type CloudExecAnswer = z.infer<typeof CloudExecAnswerSchema>;

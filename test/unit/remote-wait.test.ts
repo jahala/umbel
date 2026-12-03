@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { HostAnswer } from '../../src/adapters/host-exec.ts';
-import type { ExecHost } from '../../src/core/host.ts';
+import type { ExecHost, HostAnswer } from '../../src/core/host.ts';
 import { remoteWait } from '../../src/operations/remote.ts';
 
 // ---------------------------------------------------------------------------

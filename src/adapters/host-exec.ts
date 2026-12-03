@@ -1,6 +1,5 @@
-import { z } from 'zod';
-import { errorFromWire, HostUnreachableError } from '../core/errors.ts';
-import type { ExecHost } from '../core/host.ts';
+import { HostUnreachableError } from '../core/errors.ts';
+import { answerOf, type ExecHost, type HostAnswer } from '../core/host.ts';
 import { type Executed, execute } from './exec.ts';
 
 // ---------------------------------------------------------------------------
@@ -12,13 +11,6 @@ import { type Executed, execute } from './exec.ts';
 // the call instead of holding the caller (the rule runTmux follows, umbel#98).
 
 export const HOST_CALL_TIMEOUT_MS = 60_000;
-
-export interface HostAnswer {
-  json: unknown;
-  exitCode: number;
-}
-
-const WireErrorSchema = z.object({ error: z.string(), message: z.string() });
 
 // The host command inherits this process's environment, which is how `--env
 // NAME` reaches a host on this machine: by name, never on a command line
@@ -32,21 +24,6 @@ function hostEnv(): Record<string, string> {
   return out;
 }
 
-function lastJson(text: string, accept: (value: unknown) => boolean): unknown {
-  const lines = text.trim().split('\n').reverse();
-  for (const line of lines) {
-    try {
-      const value: unknown = JSON.parse(line);
-      if (accept(value)) return value;
-    } catch {
-      // Not a JSON line.
-    }
-  }
-  return undefined;
-}
-
-const STDERR_SHOWN = 400;
-
 export async function callHost(
   host: ExecHost,
   args: readonly string[],
@@ -58,15 +35,5 @@ export async function callHost(
   } catch (err) {
     throw new HostUnreachableError(host.name, err instanceof Error ? err.message : String(err));
   }
-  const json = lastJson(done.stdout, () => true);
-  if (json !== undefined) return { json, exitCode: done.code };
-  const reported = WireErrorSchema.safeParse(
-    lastJson(done.stderr, (v) => WireErrorSchema.safeParse(v).success),
-  );
-  if (reported.success) throw errorFromWire(reported.data.error, reported.data.message);
-  const stderr = done.stderr.trim().slice(-STDERR_SHOWN);
-  throw new HostUnreachableError(
-    host.name,
-    `its command exited ${done.code} without an answer${stderr === '' ? '' : `: ${stderr}`}`,
-  );
+  return answerOf(host.name, done);
 }

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { HostUnreachableError, SessionNotFoundError, UmbelUsageError } from '../core/errors.ts';
-import { type ExecHost, type Host, LOCAL_HOST } from '../core/host.ts';
+import { type Host, LOCAL_HOST, type RemoteHost } from '../core/host.ts';
 import type { ActionManifest } from '../core/providers/types.ts';
 import {
   type EnvValue,
@@ -36,7 +36,7 @@ import { DEFAULT_WAIT_TIMEOUT_MS, type WaitOpts, type WaitResult, waitFor } from
 type Env = Record<string, string | undefined>;
 
 export interface RemoteTarget {
-  host: ExecHost;
+  host: RemoteHost;
   // The session's name on the host.
   session: string;
 }
@@ -116,12 +116,18 @@ const PruneAnswer = z.object({
 
 async function call<S extends z.ZodTypeAny>(
   d: Deps,
-  host: ExecHost,
+  host: RemoteHost,
   args: readonly string[],
   schema: S,
   timeoutMs?: number,
+  envNames: readonly string[] = [],
 ): Promise<z.infer<S>> {
-  const { json } = await d.hostExec.callHost(host, args, timeoutMs);
+  // An exec host inherits this process's environment whole; a cloud host is
+  // sent only the variables the caller named.
+  const { json } =
+    host.kind === 'exec'
+      ? await d.hostExec.callHost(host, args, timeoutMs)
+      : await d.hostCloud.callHost(host, args, timeoutMs, envNames);
   const parsed = schema.safeParse(json);
   if (!parsed.success) {
     throw new HostUnreachableError(
@@ -175,10 +181,11 @@ async function refuseTakenName(name: string, host: Host, env: Env, d: Deps): Pro
 }
 
 // The worker's variables travel to a host by name only: the host command's
-// environment carries the value, and on the host it is resolved as a local
+// environment (a cloud host's request body) carries the value, and on the host
+// it is resolved as a local
 // spawn resolves it (umbel#93). A literal, or a reference under another name,
 // could only travel on the host's command line, so it is refused.
-function envFlags(workerEnv: Record<string, EnvValue> | undefined, host: ExecHost): string[] {
+function envFlags(workerEnv: Record<string, EnvValue> | undefined, host: RemoteHost): string[] {
   return Object.entries(workerEnv ?? {}).flatMap(([key, value]) => {
     if (typeof value === 'string') {
       throw new UmbelUsageError(
@@ -217,7 +224,14 @@ export async function spawnOn(host: Host, opts: SpawnOpts): Promise<SpawnResult>
     ...(opts.unattended === true ? ['--unattended'] : []),
     ...envFlags(opts.workerEnv, host),
   ];
-  const result = await call(d, host, ['spawn', ...flags], SpawnAnswer, SPAWN_CALL_TIMEOUT_MS);
+  const result = await call(
+    d,
+    host,
+    ['spawn', ...flags],
+    SpawnAnswer,
+    SPAWN_CALL_TIMEOUT_MS,
+    Object.keys(opts.workerEnv ?? {}),
+  );
   const name = result.session.name;
   await d.hostState.writeRemote(name, { host: host.name, session: name }, env);
   return result;

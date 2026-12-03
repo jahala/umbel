@@ -3,6 +3,7 @@ import * as fsState from '../adapters/fs-state.ts';
 import { watch } from '../adapters/fs-watch.ts';
 import * as git from '../adapters/git.ts';
 import * as hooks from '../adapters/hooks.ts';
+import * as hostCloud from '../adapters/host-cloud.ts';
 import * as hostExec from '../adapters/host-exec.ts';
 import * as hostState from '../adapters/host-state.ts';
 import * as jsonl from '../adapters/jsonl.ts';
@@ -26,6 +27,7 @@ export const defaultDeps = {
   git,
   hostState,
   hostExec,
+  hostCloud,
 };
 
 export type Deps = typeof defaultDeps;

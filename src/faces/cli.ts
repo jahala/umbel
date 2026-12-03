@@ -21,7 +21,7 @@ import {
   WaitTimeoutError,
   WorkerBlockedError,
 } from '../core/errors.ts';
-import { ExecHostSchema, resolveHost } from '../core/host.ts';
+import { CloudHostSchema, ExecHostSchema, type RemoteHost, resolveHost } from '../core/host.ts';
 import { isValidSessionName } from '../core/id.ts';
 import type { RunningCommand } from '../core/procs.ts';
 import type { Usage } from '../core/providers/types.ts';
@@ -347,6 +347,11 @@ function printError(err: unknown, json = false): void {
 // Forward env vars the user may set in their shell that affect umbel's
 // behaviour. We deliberately whitelist instead of passing process.env wholesale
 // (see src/operations/spawn.ts for why).
+// Where a host runs umbel, as `host ls` shows it.
+function whereOf(host: RemoteHost): string {
+  return host.kind === 'exec' ? host.command.join(' ') : `${host.url} box ${host.box}`;
+}
+
 function getCliEnv(): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = {};
   if (process.env.UMBEL_STATE !== undefined) out.UMBEL_STATE = process.env.UMBEL_STATE;
@@ -1075,14 +1080,16 @@ async function verbHost(
     action: positionals[0],
     name: positionals[1],
     ...(command !== undefined ? { command } : {}),
+    ...(flagStr(flags, 'url') !== undefined ? { url: flagStr(flags, 'url') } : {}),
+    ...(flagStr(flags, 'box') !== undefined ? { box: flagStr(flags, 'box') } : {}),
   });
   if (!args.success) {
     const why = args.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
     throw new UmbelUsageError(
-      `host: use host add NAME --command ARGV..., host ls, or host rm NAME (${why}).`,
+      `host: use host add NAME --command ARGV..., host add NAME --url URL --box BOX, host ls, or host rm NAME (${why}).`,
     );
   }
-  const { action, name } = args.data;
+  const { action, name, url, box } = args.data;
   const env = getCliEnv();
   const store = defaultDeps.hostState;
   const hosts = await store.readHosts(env);
@@ -1096,20 +1103,27 @@ async function verbHost(
       return 0;
     }
     const width = Math.max(4, ...hosts.map((h) => h.name.length));
-    process.stdout.write(`${'NAME'.padEnd(width)}  COMMAND\n`);
-    for (const h of hosts)
-      process.stdout.write(`${h.name.padEnd(width)}  ${h.command.join(' ')}\n`);
+    process.stdout.write(`${'NAME'.padEnd(width)}  WHERE\n`);
+    for (const h of hosts) process.stdout.write(`${h.name.padEnd(width)}  ${whereOf(h)}\n`);
     return 0;
   }
   if (action === 'add') {
-    const parsed = ExecHostSchema.safeParse({ kind: 'exec', name, command: command ?? [] });
+    const parsed =
+      url !== undefined || box !== undefined
+        ? CloudHostSchema.safeParse({ kind: 'cloud', name, url, box })
+        : ExecHostSchema.safeParse({ kind: 'exec', name, command: command ?? [] });
     if (!parsed.success) {
       const why = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
-      throw new UmbelUsageError(`host add NAME --command ARGV...: ${why}`);
+      throw new UmbelUsageError(
+        `host add NAME --command ARGV... or host add NAME --url URL --box BOX: ${why}`,
+      );
     }
     if (hosts.some((h) => h.name === parsed.data.name)) {
       throw new UmbelUsageError(`host ${parsed.data.name} exists; remove it first.`);
     }
+    // A cloud host is added only once its Worker answers this umbel's contract
+    // with the pairing token, so a wrong URL or token fails here, not mid-spawn.
+    if (parsed.data.kind === 'cloud') await defaultDeps.hostCloud.checkContract(parsed.data);
     await store.writeHosts([...hosts, parsed.data], env);
     process.stdout.write(`added host ${parsed.data.name}\n`);
     return 0;
