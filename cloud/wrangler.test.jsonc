@@ -1,0 +1,12 @@
+// The Worker's tests. No container: the box image needs Docker to build, and the
+// tests cover the front door and the Durable Object without starting one.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "umbel-cloud-test",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-06",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": { "bindings": [{ "class_name": "Box", "name": "BOX" }] },
+  "exports": { "Box": { "type": "durable-object", "storage": "sqlite" } },
+  "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "umbel-cloud-test-backups" }]
+}

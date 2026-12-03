@@ -1,0 +1,53 @@
+import { SELF } from 'cloudflare:test';
+import { describe, expect, it } from 'vitest';
+import { CLOUD_CONTRACT } from '../../src/core/host.ts';
+
+const BASE = 'https://cloud.test';
+const AUTH = { authorization: 'Bearer test-pairing-token' };
+
+const call = (
+  method: string,
+  path: string,
+  headers: Record<string, string> = AUTH,
+  body?: unknown,
+): Promise<Response> =>
+  SELF.fetch(`${BASE}${path}`, {
+    method,
+    headers: { ...headers, 'content-type': 'application/json' },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+
+describe("the Worker's front door", () => {
+  it('refuses every route without the pairing token, before any box is touched', async () => {
+    for (const [method, path] of [
+      ['GET', '/version'],
+      ['POST', '/box/w1/start'],
+      ['POST', '/box/w1/exec'],
+      ['POST', '/box/w1/stop'],
+      ['POST', '/box/w1/destroy'],
+      ['GET', '/box/w1/state'],
+    ] as const) {
+      expect((await call(method, path, {})).status).toBe(401);
+      expect((await call(method, path, { authorization: 'Bearer wrong' })).status).toBe(401);
+    }
+  });
+
+  it('answers its service name and contract number', async () => {
+    const response = await call('GET', '/version');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ service: 'umbel-cloud', contract: CLOUD_CONTRACT });
+  });
+
+  it('refuses an unknown route, a bad box name, a wrong method and a bad body', async () => {
+    expect((await call('GET', '/nope')).status).toBe(404);
+    expect((await call('POST', '/box/Bad_Name/start')).status).toBe(400);
+    expect((await call('GET', '/box/w1/exec')).status).toBe(405);
+    expect((await call('POST', '/box/w1/exec', AUTH, { argv: [] })).status).toBe(400);
+  });
+
+  it("reads a box's state without starting it", async () => {
+    const response = await call('GET', '/box/w1/state');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ running: false, alarmAt: null, backups: [] });
+  });
+});

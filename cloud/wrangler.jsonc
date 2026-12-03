@@ -1,0 +1,25 @@
+// The Worker a user deploys to their own Cloudflare account. Every resource it
+// makes lives in that account: the Worker, the box container application, its
+// image and the backup bucket. Uninstalling must delete all four, because a
+// Worker deleted alone keeps its container application billing.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "umbel-cloud",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-06",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "workers_dev": true,
+  "containers": [
+    {
+      "name": "umbel-cloud",
+      "class_name": "Box",
+      "scheduling_policy": "durable_object",
+      "images": { "box": { "dockerfile": "./sandbox/Dockerfile" } }
+    }
+  ],
+  "durable_objects": { "bindings": [{ "class_name": "Box", "name": "BOX" }] },
+  "exports": { "Box": { "type": "durable-object", "storage": "sqlite" } },
+  // Each box's latest backup of the worker's cwd, its umbel state and its Claude home.
+  "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "umbel-cloud" }]
+}

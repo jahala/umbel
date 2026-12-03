@@ -1,0 +1,23 @@
+{
+  "name": "umbel-cloud",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "The Worker and Box Durable Object a user deploys to their own Cloudflare account to run umbel workers there.",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "vitest run",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@cloudflare/sandbox": "1.0.3"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.6.1",
+    "@cloudflare/workers-types": "5.20261109.1",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.0",
+    "wrangler": "4.159.0"
+  },
+  "license": "MIT"
+}
