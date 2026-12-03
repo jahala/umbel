@@ -74,6 +74,7 @@ const WaitAnswer = z.object({
   paneSnapshot: z.string().optional(),
   runningCommands: z.array(z.object({ pid: z.number(), command: z.string() })).optional(),
   usage: z.object({}).passthrough().optional(),
+  notificationSince: z.number().optional(),
 });
 const ReadAnswer = z.object({ text: z.string(), usage: z.object({}).passthrough().optional() });
 const TextAnswer = z.object({ text: z.string() });
@@ -269,6 +270,9 @@ export async function remoteWait(t: RemoteTarget, opts: WaitOpts): Promise<WaitR
   const until = untilFlags(opts.condition, t);
   const idle = opts.idleTimeoutMs !== undefined ? [`--idle-timeout=${opts.idleTimeoutMs}ms`] : [];
   const roundMs = Math.max(WAIT_ROUND_MS, (opts.idleTimeoutMs ?? 0) + IDLE_ROUND_MARGIN_MS);
+  // The prompt baseline the last round ended with. Each round after the first
+  // passes it on, so a prompt that lands between two rounds still settles input.
+  let notified = opts.notificationSince;
   let dropped = 0;
   for (;;) {
     if (opts.signal?.aborted === true) return { stopped: false, reason: 'aborted' };
@@ -277,11 +281,20 @@ export async function remoteWait(t: RemoteTarget, opts: WaitOpts): Promise<WaitR
       const answer = await call(
         d,
         t.host,
-        ['wait', t.session, `--timeout=${round}ms`, ...since, ...until, ...idle],
+        [
+          'wait',
+          t.session,
+          `--timeout=${round}ms`,
+          ...since,
+          ...until,
+          ...idle,
+          ...(notified !== undefined ? [`--notified-since=${notified}`] : []),
+        ],
         WaitAnswer,
         round + WAIT_ROUND_SLACK_MS,
       );
       dropped = 0;
+      notified = answer.notificationSince ?? notified;
       if (answer.reason !== 'timeout' || deadline - Date.now() < MIN_ROUND_MS) {
         return waitResultOf(answer);
       }

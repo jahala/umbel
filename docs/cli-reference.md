@@ -188,7 +188,7 @@ Block until a session reaches a condition. Default: wait for the Stop hook to fi
 A `dead` result carries the evidence: `exitCode`, the status the worker's process exited with, and `paneSnapshot`, its last screen. `exitCode` comes from `events/exit`, written by umbel's launch wrapper as the process ends, with tmux's pane status as the fallback when that record is absent. The screen is read from the pane itself, which `remain-on-exit` keeps after the process is gone, so it is exactly what stood there at the death, not a sample taken shortly before it. A worker killed by a signal exits with no status: `exitCode` is absent and `message` names the signal.
 
 ```
-umbel wait [--json] [--since N] <name> [--until stop|file|pattern] [--file PATH] [--pattern REGEX] [--timeout DURATION] [--idle-timeout DURATION]
+umbel wait [--json] [--since N] [--notified-since N] <name> [--until stop|file|pattern] [--file PATH] [--pattern REGEX] [--timeout DURATION] [--idle-timeout DURATION]
 ```
 
 **Positionals**
@@ -201,8 +201,9 @@ umbel wait [--json] [--since N] <name> [--until stop|file|pattern] [--file PATH]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--json` | off | Emit one JSON object to stdout instead of the human-readable stderr output. The exit code is the same as without `--json`. `reason` is always present. `message` comes with `input` (the prompt), `idle` (the still sources), `provider-error` (the error line) and `stop` (a handback that had not landed within 5 s); `inputReason` comes with `input` (`permission`, `idle`, `question`, or `sign-in`); `exitCode` and `paneSnapshot` come with `dead`; `paneSnapshot` comes with `timeout`; `runningCommands` and `usage` come with `stop`. When the pane is showing the provider's usage-limit dialog, an `input` result's `message` is that dialog's own line instead of the hook's text; when the pane is showing the provider's own error line (a refused turn), it is that line, and a limit line wins when both show. |
+| `--json` | off | Emit one JSON object to stdout instead of the human-readable stderr output. The exit code is the same as without `--json`. `reason` is always present. `message` comes with `input` (the prompt), `idle` (the still sources), `provider-error` (the error line) and `stop` (a handback that had not landed within 5 s); `inputReason` comes with `input` (`permission`, `idle`, `question`, or `sign-in`); `exitCode` and `paneSnapshot` come with `dead`; `paneSnapshot` and `notificationSince` (the prompt baseline for `--notified-since`) come with `timeout`; `runningCommands` and `usage` come with `stop`. When the pane is showing the provider's usage-limit dialog, an `input` result's `message` is that dialog's own line instead of the hook's text; when the pane is showing the provider's own error line (a refused turn), it is that line, and a limit line wins when both show. |
 | `--since N` | 0 | Stop-mtime baseline in milliseconds (the `sinceMtime` value from `umbel send --json`). Makes stop-detection race-free when send and wait run in different processes: `wait` only resolves when the stop file's mtime exceeds N. 0 means no stop has been recorded yet, so any stop after the send resolves the wait. |
+| `--notified-since N` | the wait's start | Prompt baseline in milliseconds: the `notificationSince` a timed-out `wait --json` printed. A caller that waits in rounds (a loop of short `--timeout`s) passes it to the next round, so a permission prompt that lands between two rounds still settles `input`. Without it, each wait takes its baseline when it starts, and a prompt from the gap is missed until the worker asks again. A wait on a host passes it between its own rounds. |
 | `--until stop\|file\|pattern` | `stop` | Condition kind. |
 | `--file PATH` | — | Required when `--until=file`. Path to watch for existence. |
 | `--pattern REGEX` | — | Required when `--until=pattern`. Regex matched against tmux pane output. |
@@ -703,7 +704,7 @@ Everything after `--command` is the host's command, kept as given; its own flags
 
 What differs on a host:
 
-- `wait` runs as rounds of at most 50 s on the host, each carrying the caller's `--since`, until the caller's `--timeout`. A round with `--idle-timeout` runs for the idle timeout plus 10 s, so the idle net can settle. A round the host drops costs one round; three in a row end the wait with exit 69. A prompt that appears in the instant between two rounds is seen by the next round only as a notification older than its start, so it can be missed; until `wait` takes a notification baseline, a caller that must not miss one should keep `--timeout` within one round.
+- `wait` runs as rounds of at most 50 s on the host, each carrying the caller's `--since`, until the caller's `--timeout`. A round with `--idle-timeout` runs for the idle timeout plus 10 s, so the idle net can settle. A round the host drops costs one round; three in a row end the wait with exit 69. Each round passes the next the prompt baseline it ended with (`--notified-since`), so a prompt that appears between two rounds still settles `input`.
 - `--env KEY` passes the name. The host command inherits umbel's environment, so the host resolves `KEY` from there, as a local spawn does; a transport that does not carry the environment leaves the host to its own. `--env KEY=VALUE` is refused for a host.
 - `--cwd` is a path on the host.
 - `attach` is refused. `kill` and `prune` selectors (`--prefix`, `--repo`) and a plain `prune` act on local sessions only.

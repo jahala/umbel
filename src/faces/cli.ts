@@ -599,6 +599,17 @@ async function verbWait(
     }
   }
 
+  const rawNotified = flagStr(flags, 'notified-since');
+  let notificationSince: number | undefined;
+  if (rawNotified !== undefined) {
+    notificationSince = Number(rawNotified);
+    if (!Number.isFinite(notificationSince)) {
+      throw new UmbelUsageError(
+        `wait: --notified-since must be a numeric mtime, got '${rawNotified}'`,
+      );
+    }
+  }
+
   // The same translation the MCP face uses, so a flag and a tool argument ask
   // for the same wait (umbel#98).
   const waitOpts = {
@@ -614,6 +625,7 @@ async function verbWait(
         ? { idleTimeout: flagStr(flags, 'idle-timeout') }
         : {}),
       ...(sinceMtime !== undefined ? { sinceMtime } : {}),
+      ...(notificationSince !== undefined ? { notificationSince } : {}),
     }),
   };
 
@@ -631,6 +643,7 @@ async function verbWait(
       paneSnapshot?: string;
       runningCommands?: RunningCommand[];
       usage?: Usage;
+      notificationSince?: number;
     } = {
       reason: result.reason,
     };
@@ -648,6 +661,9 @@ async function verbWait(
     }
     if (result.usage !== undefined) {
       payload.usage = result.usage;
+    }
+    if (result.notificationSince !== undefined) {
+      payload.notificationSince = result.notificationSince;
     }
     // The last screen goes in the JSON, not only on stderr: a caller branching
     // on this object has nothing else to read, and when the worker died it is

@@ -119,6 +119,7 @@ export interface McpToolHandlers {
     timeout?: string | undefined;
     idleTimeout?: string | undefined;
     sinceMtime?: number | undefined;
+    notificationSince?: number | undefined;
   }) => Promise<ToolResult>;
   umbel_status: (args: {
     name?: string | undefined;
@@ -244,6 +245,7 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
         paneSnapshot?: string;
         runningCommands?: RunningCommand[];
         usage?: Usage;
+        notificationSince?: number;
       } = { reason: result.reason };
       if (result.inputReason !== undefined) payload.inputReason = result.inputReason;
       if (result.message !== undefined) payload.message = result.message;
@@ -254,6 +256,9 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
       }
       if (result.usage !== undefined) {
         payload.usage = result.usage;
+      }
+      if (result.notificationSince !== undefined) {
+        payload.notificationSince = result.notificationSince;
       }
       return {
         content: [{ type: 'text' as const, text: JSON.stringify(payload) }],

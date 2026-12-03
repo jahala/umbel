@@ -93,6 +93,10 @@ export const VerbSchemas = {
     // wait-in-another are race-free (without it the baseline defaults to 0,
     // which falsely resolves if the stop file pre-dates the send).
     sinceMtime: z.number().optional(),
+    // The notificationSince a previous wait printed on timeout. A caller that
+    // waits in rounds passes it on, so a prompt that lands between two rounds
+    // still settles input.
+    notificationSince: z.number().optional(),
   }),
   status: z.object({
     name: z.string().optional(),
@@ -318,6 +322,12 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
         flag: '--since',
         arg: 'MTIME',
         description: 'The sinceMtime umbel send --json printed.',
+      },
+      {
+        field: 'notificationSince',
+        flag: '--notified-since',
+        arg: 'MTIME',
+        description: 'The notificationSince a timed-out wait --json printed, for the next round.',
       },
     ],
     exitCodes: [
@@ -602,6 +612,7 @@ export interface WaitRequest {
   defaultTimeoutMs?: number;
   idleTimeoutMs?: number;
   sinceMtime?: number;
+  notificationSince?: number;
 }
 
 // PURE. Every face turns its arguments into a wait here. umbel_wait took until,
@@ -631,6 +642,7 @@ export function waitRequest(args: VerbArgs<'wait'>): WaitRequest {
   if (args.timeout !== undefined) out.defaultTimeoutMs = parseDuration(args.timeout);
   if (args.idleTimeout !== undefined) out.idleTimeoutMs = parseDuration(args.idleTimeout);
   if (args.sinceMtime !== undefined) out.sinceMtime = args.sinceMtime;
+  if (args.notificationSince !== undefined) out.notificationSince = args.notificationSince;
   return out;
 }
 // ---------------------------------------------------------------------------

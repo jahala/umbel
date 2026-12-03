@@ -41,6 +41,11 @@ export interface WaitOpts {
   // on providers without a Notification hook. Off when undefined — a worker may
   // legitimately run a long silent tool call.
   idleTimeoutMs?: number;
+  // The events/notification mtime a previous wait ended with. A caller that
+  // waits in rounds passes it on, so a prompt that lands between two rounds
+  // is newer than the baseline and settles input. Omitted, the baseline is
+  // taken when this wait starts.
+  notificationSince?: number;
   deps?: Partial<Deps>;
 }
 
@@ -73,6 +78,9 @@ export interface WaitResult {
   // moment the wait settled — so a stuck worker's cause (e.g. an unexpected
   // provider dialog) is visible. Absent for clean reasons and when capture fails.
   paneSnapshot?: string;
+  // On timeout, the events/notification mtime this wait ended with, for the
+  // next round's notificationSince.
+  notificationSince?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -290,7 +298,7 @@ export async function waitFor(opts: WaitOpts): Promise<WaitResult> {
       return 0;
     }
   };
-  let notificationSince = await readNotificationMtime();
+  let notificationSince = opts.notificationSince ?? (await readNotificationMtime());
 
   // Resolve promise that fires when the condition is met or aborted
   return new Promise<WaitResult>((resolve) => {
@@ -602,6 +610,7 @@ export async function waitFor(opts: WaitOpts): Promise<WaitResult> {
           stopped: false,
           reason,
           ...(paneSnapshot !== undefined ? { paneSnapshot } : {}),
+          notificationSince,
         });
       } else if (reason === 'stop') {
         if (stopHeld) return;
@@ -669,6 +678,7 @@ export async function waitFor(opts: WaitOpts): Promise<WaitResult> {
           stopped: false,
           reason: 'timeout',
           message: `tmux did not answer within ${DEADLINE_GRACE_MS / 1000}s of the deadline; ${pane}`,
+          notificationSince,
           ...(lastAlivePane !== undefined ? { paneSnapshot: lastAlivePane } : {}),
         });
       }, deadlineMs + DEADLINE_GRACE_MS);
