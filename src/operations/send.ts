@@ -70,6 +70,7 @@ export async function send(opts: SendOpts): Promise<SendResult> {
   if (turnStartPath !== undefined && !isCliCommand) {
     await confirmTurnStarted(d, opts.name, turnStartPath, sinceTurnStart, env);
   }
+  if (!isCliCommand) await d.fs.markSent(opts.name, env);
 
   return { sinceMtime };
 }

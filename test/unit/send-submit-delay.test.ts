@@ -35,6 +35,10 @@ async function makeDeps(provider: string, calls: SendTextCall[]) {
       // the stop and turn-start mtime snapshots.
       readMeta: async () => ({ name: 's', cwd: '/tmp', provider, jsonlPath: null }),
       eventsDir: () => eventsDir,
+      // A send that opens a turn marks it, as the real adapter does.
+      markSent: async () => {
+        await writeFile(join(eventsDir, 'sent'), '');
+      },
     },
     tmux: {
       // Liveness is read from the worker's pane, not its session.
