@@ -68,8 +68,18 @@ function isClosingText(entry: Json): boolean {
 const isPrompt = (entry: Json): boolean =>
   hasRole(entry, 'user') && !blocksOf(entry).some((block) => block.type === 'tool_result');
 
-const isTurnEnd = (entry: Json): boolean =>
-  isAssistant(entry) && stopReasonOf(entry) === 'end_turn';
+// The text of each message that ended a turn. Claude writes a message's thinking
+// and its text as entries of their own, each with the message's id and stop
+// reason, so the entries of one message are one turn.
+function turnAnswersIn(entries: readonly Json[]): string[] {
+  const answers = new Map<unknown, string>();
+  for (const entry of entries) {
+    if (!isAssistant(entry) || stopReasonOf(entry) !== 'end_turn') continue;
+    const message = str(obj(entry.message).id) ?? entry;
+    answers.set(message, (answers.get(message) ?? '') + textOf(entry));
+  }
+  return [...answers.values()];
+}
 
 function usageIn(message: Json): Usage {
   const usage = obj(message.usage);
@@ -160,16 +170,11 @@ export const claudeTranscript: TranscriptReader = {
         tally.failed(textIn(block.content));
       }
     }
-    return tally.manifest(
-      claudeTranscript.parseTranscript(content),
-      entries.filter(isTurnEnd).length,
-    );
+    return tally.manifest(claudeTranscript.parseTranscript(content), turnAnswersIn(entries).length);
   },
 
   extractTurns(content) {
-    return jsonLines(content)
-      .filter(isTurnEnd)
-      .map((entry, index) => ({ index, text: textOf(entry) }));
+    return turnAnswersIn(jsonLines(content)).map((text, index) => ({ index, text }));
   },
 
   // <dir>/<session>.jsonl keeps its subagents at <dir>/<session>/subagents/
