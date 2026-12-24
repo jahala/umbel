@@ -1,5 +1,6 @@
 import type { Env } from '../core/env.ts';
 import { getProvider } from '../core/providers/registry.ts';
+import type { TurnFailure } from '../core/providers/types.ts';
 import {
   type ConditionReason,
   deadlineOf,
@@ -12,6 +13,7 @@ import type { Deps } from './deps.ts';
 import { defaultDeps } from './deps.ts';
 import { readTranscript, TURN_END_SETTLE_MS } from './transcript.ts';
 import { deathWatch } from './wait-death.ts';
+import { failedTurn, failureWatch } from './wait-failure.ts';
 import { idleWatch } from './wait-idle.ts';
 import { inputWatch, signInResult } from './wait-input.ts';
 import type { WaitResult } from './wait-result.ts';
@@ -76,6 +78,7 @@ export async function waitFor(opts: WaitOpts): Promise<WaitResult> {
   async function look(): Promise<WaitResult> {
     const startedAt = Date.now();
     const input = await inputWatch(worker);
+    const failure = failureWatch(worker);
     const idle =
       opts.idleTimeoutMs === undefined ? undefined : idleWatch(worker, opts.idleTimeoutMs);
     const reads = readsOf(condition);
@@ -103,10 +106,12 @@ export async function waitFor(opts: WaitOpts): Promise<WaitResult> {
       }
       if (reason !== 'stop') return { stopped: true, reason };
       handingBack = true;
+      const { failure, ...turn } = await handback(worker);
+      if (failure !== undefined) return await failedTurn(worker, failure);
       return {
         stopped: true,
         reason,
-        ...(await handback(worker)),
+        ...turn,
         runningCommands: await commandsLeftRunning(worker.name, d, env),
       };
     };
@@ -131,6 +136,8 @@ export async function waitFor(opts: WaitOpts): Promise<WaitResult> {
           const last = await holds();
           return last !== undefined && last !== 'timeout' ? await settle(last) : await died();
         }
+        const failed = await failure();
+        if (failed !== undefined) return failed;
         const signIn = signInResult(worker, death.lastPane());
         if (signIn !== undefined) return signIn;
       }
@@ -177,11 +184,16 @@ export async function waitFor(opts: WaitOpts): Promise<WaitResult> {
 
 // A stop is not a promise that the transcript holds the turn yet (umbel#86). It
 // is reported once the final message is readable, or with a message saying that
-// it was not. The turn's usage comes from the same read.
-async function handback(worker: Worker): Promise<Pick<WaitResult, 'message' | 'usage'>> {
+// it was not. The turn's usage comes from the same read, and so does its failure:
+// agy and opencode fire their stop for a turn that ended in an error too.
+async function handback(
+  worker: Worker,
+): Promise<Pick<WaitResult, 'message' | 'usage'> & { failure?: TurnFailure }> {
   const { session, provider, d, env } = worker;
   if (provider.turnEnded === undefined && provider.extractUsage === undefined) return {};
   const transcript = await readTranscript(session, d, env).catch(() => undefined);
+  const failure = transcript && provider.turnFailure?.(transcript.content);
+  if (failure !== undefined) return { failure };
   if (transcript?.ended === true) return { usage: provider.extractUsage?.(transcript.content) };
   if (provider.turnEnded === undefined) return {};
   return {

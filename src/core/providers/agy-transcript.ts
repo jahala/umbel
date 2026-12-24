@@ -48,6 +48,12 @@ export const agyTranscript: TranscriptReader = {
     return true;
   },
 
+  turnFailure(content) {
+    const newest = resultsIn(content).at(-1);
+    if (newest?.status !== 'ERROR') return undefined;
+    return { message: textOf(newest) || 'agy ended the turn with an error' };
+  },
+
   extractTurns(content) {
     return resultsIn(content).map((result, index) => ({ index, text: textOf(result) }));
   },

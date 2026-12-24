@@ -82,6 +82,11 @@ fake under `test/fixtures/`, and record a real transcript to test against.
   Tool calls are recorded twice, so the normalized `item_completed` entries win over
   `response_item`. A patch that fails to verify writes no item at all.
 
+- **A turn its provider refused fires no hook**: a usage limit, a model the account
+  may not use. The rollout ends in a `task_complete` with an `error`, and `wait` reads
+  it there, so it settles `provider-error` in seconds with codex's own line. An error
+  on the screen proves nothing, because codex shows one for each try it repeats.
+
 ## gemini
 
 - The account used to build umbel is refused by the CLI, so nothing past the sign-in
@@ -106,6 +111,8 @@ fake under `test/fixtures/`, and record a real transcript to test against.
 - **An unknown `--model` falls back silently** to another provider, which could cost
   money. Spawn checks it against `opencode models` first (#53).
 - **Idle can mean an empty answer.** `turnEnded` checks the export for text (#167).
+- **It goes idle after a refused turn too.** The reply in the export then holds an
+  `error`, and `wait` settles `provider-error` with its message.
 - Its database can be locked by another opencode. Only that failure is tried again
   (#169, #172).
 - `opencode run` hangs without a terminal, so umbel uses the TUI.
@@ -122,4 +129,6 @@ fake under `test/fixtures/`, and record a real transcript to test against.
 - **It never asks.** A tool it may not use is denied, and `actions` lists the denial
   as an error. Its reply to such a turn is often empty, so run it `--unattended` or
   check `actions`.
+- **A turn that ends in an error still writes a `result`**, with status `ERROR`. `wait`
+  settles `provider-error` with its text.
 - It inherits none of the caller's variables. They include markers of a host session.

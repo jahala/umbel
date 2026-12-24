@@ -10,7 +10,7 @@ import {
   str,
 } from '../json.ts';
 import { type ActionTally, actionTally } from './action-tally.ts';
-import type { TranscriptReader, Turn, Usage } from './types.ts';
+import type { TranscriptReader, Turn, TurnFailure, Usage } from './types.ts';
 import { sumUsage } from './usage.ts';
 
 // Codex's rollout: JSONL of { type, payload }. Codex documents the format as
@@ -46,6 +46,18 @@ function agentText(event: Json): string | undefined {
 // verify, a thrown script) writes no item at all, so its output is read either
 // way.
 // ---------------------------------------------------------------------------
+
+const isFailure = (event: Json): boolean => event.type === 'task_complete' && isObject(event.error);
+
+// An API error arrives as its JSON body, with the sentence for a person inside.
+function failureText(error: Json): string {
+  const message = str(error.message) ?? '';
+  const inner = str(obj(parseObject(message)?.error).message);
+  const code = str(error.codex_error_info) ?? 'no reason given';
+  return (
+    (inner ?? message).replace(/\s+/g, ' ').trim() || `codex ended the turn with an error: ${code}`
+  );
+}
 
 const firstLine = (text: unknown): string =>
   (str(text) ?? '')
@@ -165,11 +177,31 @@ function usageIn(usage: Json): Usage {
 
 export const codexTranscript: TranscriptReader = {
   parseTranscript(content) {
+    let failed = false;
     for (const line of newestLines(content)) {
-      const text = agentText(eventIn(line));
+      const event = eventIn(line);
+      const text = agentText(event);
       if (text !== undefined) return text;
+      // A turn that failed may hold no text. What came before it answered an
+      // earlier prompt.
+      failed ||= isFailure(event);
+      if (failed && event.type === 'task_started') return '';
     }
     return '';
+  },
+
+  // codex fires no Stop hook for a turn that failed, so this record is the only
+  // sign that it is over.
+  turnFailure(content): TurnFailure | undefined {
+    for (const line of newestLines(content)) {
+      const event = eventIn(line);
+      if (event.type === 'task_started' || event.type === 'turn_aborted') return undefined;
+      if (event.type !== 'task_complete') continue;
+      if (!isFailure(event)) return undefined;
+      const at = Date.parse(str(line.timestamp) ?? '');
+      return { message: failureText(obj(event.error)), at: Number.isNaN(at) ? undefined : at };
+    }
+    return undefined;
   },
 
   // A rollout brackets each turn with task_started and task_complete, or

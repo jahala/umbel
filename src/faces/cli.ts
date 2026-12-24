@@ -59,7 +59,7 @@ Exit codes:
        worker cannot be run unattended or read-only)
   2    Usage error (bad flags, missing required argument, unknown verb, unsupported option)
   69   Host unreachable — a host's command could not run or did not answer
-  122  wait provider-error — a provider error on the pane, then stillness
+  122  wait provider-error — the provider refused the turn, or it ended in an error
   123  wait idle — pane, events and transcript still for --idle-timeout
   124  wait timeout — hard deadline hit
   125  wait dead — worker exited before finishing its turn
