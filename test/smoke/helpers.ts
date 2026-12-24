@@ -1,6 +1,5 @@
 import { describe as bunDescribe } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { kill } from '../../src/operations/kill.ts';
 
 // ---------------------------------------------------------------------------
@@ -9,27 +8,8 @@ import { kill } from '../../src/operations/kill.ts';
 
 export type Provider = 'claude' | 'codex' | 'gemini' | 'opencode';
 
-const PROVIDER_BINS: Record<Provider, string[]> = {
-  claude: ['/Users/jahala/.local/bin/claude'],
-  codex: ['/Users/jahala/Library/Application Support/com.conductor.app/bin/codex'],
-  gemini: [],
-  opencode: [],
-};
-
-const PROVIDER_WHICH: Record<Provider, string> = {
-  claude: 'claude',
-  codex: 'codex',
-  gemini: 'gemini',
-  opencode: 'opencode',
-};
-
-export function smokeEnabledFor(provider: Provider): boolean {
-  if (process.env.UMBEL_SMOKE !== '1') return false;
-  for (const bin of PROVIDER_BINS[provider]) {
-    if (existsSync(bin)) return true;
-  }
-  if (Bun.which(PROVIDER_WHICH[provider]) !== null) return true;
-  return false;
+function smokeEnabledFor(provider: Provider): boolean {
+  return process.env.UMBEL_SMOKE === '1' && Bun.which(provider) !== null;
 }
 
 function skipReasonFor(provider: Provider): string {

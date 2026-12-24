@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { OpenCodeProvider } from '../../../src/core/providers/opencode.ts';
+import { launchOptions } from '../../support/launch.ts';
 
 // ---------------------------------------------------------------------------
 // Sample opencode export JSON (as produced by `opencode export <sessionId>`)
@@ -221,42 +222,35 @@ describe('OpenCodeProvider.exportTranscript', () => {
 // ---------------------------------------------------------------------------
 
 describe('OpenCodeProvider.buildLaunch', () => {
-  const baseOpts = {
-    sessionId: 'test-session',
-    cwd: '/tmp/proj',
-    hookScriptPath: '/home/user/.umbel/hooks/opencode-stop.ts',
-  };
-
   test('bin is "opencode"', () => {
-    const spec = OpenCodeProvider.buildLaunch(baseOpts);
+    const spec = OpenCodeProvider.buildLaunch(launchOptions());
     expect(spec.bin).toBe('opencode');
   });
 
   test('files is empty array (opencode uses global plugin config, not cwd files)', () => {
-    const spec = OpenCodeProvider.buildLaunch(baseOpts);
+    const spec = OpenCodeProvider.buildLaunch(launchOptions());
     expect(spec.files).toEqual([]);
   });
 
   test('disables the autoupdate check that opens a modal over the input box', () => {
-    const spec = OpenCodeProvider.buildLaunch(baseOpts);
+    const spec = OpenCodeProvider.buildLaunch(launchOptions());
     expect(spec.env).toEqual({ OPENCODE_DISABLE_AUTOUPDATE: '1' });
   });
 
   test('without model, args is empty', () => {
-    const spec = OpenCodeProvider.buildLaunch(baseOpts);
+    const spec = OpenCodeProvider.buildLaunch(launchOptions());
     expect(spec.args).toEqual([]);
   });
 
   test('with model, args is ["-m", model]', () => {
-    const spec = OpenCodeProvider.buildLaunch({
-      ...baseOpts,
-      model: 'anthropic/claude-sonnet-4-5',
-    });
+    const spec = OpenCodeProvider.buildLaunch(
+      launchOptions({ model: 'anthropic/claude-sonnet-4-5' }),
+    );
     expect(spec.args).toEqual(['-m', 'anthropic/claude-sonnet-4-5']);
   });
 
   test('free model passes through unchanged', () => {
-    const spec = OpenCodeProvider.buildLaunch({ ...baseOpts, model: 'opencode/big-pickle' });
+    const spec = OpenCodeProvider.buildLaunch(launchOptions({ model: 'opencode/big-pickle' }));
     expect(spec.args).toEqual(['-m', 'opencode/big-pickle']);
   });
 });

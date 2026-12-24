@@ -2,6 +2,7 @@ import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Env } from '../core/env.ts';
+import type { HookScripts } from '../core/providers/types.ts';
 import { stateDir } from './fs-state.ts';
 
 // ---------------------------------------------------------------------------
@@ -262,16 +263,6 @@ done
 // ---------------------------------------------------------------------------
 // ensureGlobalHooks — install stop.sh idempotently
 // ---------------------------------------------------------------------------
-
-export interface HookScripts {
-  stopScriptPath: string;
-  notifyScriptPath: string;
-  bindScriptPath: string;
-  statusLineScriptPath: string;
-  turnStartScriptPath: string;
-  launchScriptPath: string;
-  streamScriptPath: string;
-}
 
 export async function ensureGlobalHooks(env: Env = {}): Promise<HookScripts> {
   const hooksDir = join(stateDir(env), 'hooks');

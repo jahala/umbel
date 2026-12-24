@@ -22,7 +22,7 @@ export interface VerbFlagHelp {
   readonly repeat?: true;
 }
 
-export interface VerbPositionalHelp {
+interface VerbPositionalHelp {
   // `[NAME]` may be left out; `NAME...` takes all that are left.
   readonly token: string;
   // The schema field it fills.
@@ -30,7 +30,7 @@ export interface VerbPositionalHelp {
   readonly description: string;
 }
 
-export interface VerbExitCodeHelp {
+interface VerbExitCodeHelp {
   readonly code: number;
   readonly meaning: string;
 }

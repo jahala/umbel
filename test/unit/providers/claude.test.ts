@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { ProviderUnknownError } from '../../../src/core/errors.ts';
 import { ClaudeProvider } from '../../../src/core/providers/claude.ts';
 import { getProvider, PROVIDERS } from '../../../src/core/providers/registry.ts';
+import { HOOKS, launchOptions } from '../../support/launch.ts';
 
 // ---------------------------------------------------------------------------
 // ClaudeProvider.buildLaunch
@@ -9,29 +10,17 @@ import { getProvider, PROVIDERS } from '../../../src/core/providers/registry.ts'
 
 describe('ClaudeProvider.buildLaunch', () => {
   test('returns bin=claude', () => {
-    const spec = ClaudeProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp',
-      hookScriptPath: '/tmp/stop.sh',
-    });
+    const spec = ClaudeProvider.buildLaunch(launchOptions());
     expect(spec.bin).toBe('claude');
   });
 
   test('args contain --settings flag', () => {
-    const spec = ClaudeProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp',
-      hookScriptPath: '/tmp/stop.sh',
-    });
+    const spec = ClaudeProvider.buildLaunch(launchOptions());
     expect(spec.args).toContain('--settings');
   });
 
   test('--settings value is valid JSON', () => {
-    const spec = ClaudeProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp',
-      hookScriptPath: '/tmp/stop.sh',
-    });
+    const spec = ClaudeProvider.buildLaunch(launchOptions());
     const settingsIdx = spec.args.indexOf('--settings');
     const settingsJson = spec.args[settingsIdx + 1];
     expect(settingsJson).toBeDefined();
@@ -40,11 +29,9 @@ describe('ClaudeProvider.buildLaunch', () => {
 
   test('settings JSON contains Stop hook with hookScriptPath', () => {
     const hookScriptPath = '/home/user/.umbel/hooks/stop.sh';
-    const spec = ClaudeProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp',
-      hookScriptPath,
-    });
+    const spec = ClaudeProvider.buildLaunch(
+      launchOptions({ hooks: { ...HOOKS, stopScriptPath: hookScriptPath } }),
+    );
     const settingsIdx = spec.args.indexOf('--settings');
     const settingsJson = spec.args[settingsIdx + 1] ?? '';
     expect(settingsJson).toContain(hookScriptPath);
@@ -52,32 +39,18 @@ describe('ClaudeProvider.buildLaunch', () => {
   });
 
   test('with model, --model flag is included', () => {
-    const spec = ClaudeProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp',
-      hookScriptPath: '/tmp/stop.sh',
-      model: 'sonnet',
-    });
+    const spec = ClaudeProvider.buildLaunch(launchOptions({ model: 'sonnet' }));
     expect(spec.args).toContain('--model');
     expect(spec.args).toContain('sonnet');
   });
 
   test('without model, --model flag is absent', () => {
-    const spec = ClaudeProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp',
-      hookScriptPath: '/tmp/stop.sh',
-    });
+    const spec = ClaudeProvider.buildLaunch(launchOptions());
     expect(spec.args).not.toContain('--model');
   });
 
   test('with allowedTools, settings JSON contains permissions', () => {
-    const spec = ClaudeProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp',
-      hookScriptPath: '/tmp/stop.sh',
-      allowedTools: 'Read,Write,Bash',
-    });
+    const spec = ClaudeProvider.buildLaunch(launchOptions({ allowedTools: 'Read,Write,Bash' }));
     const settingsIdx = spec.args.indexOf('--settings');
     const settingsJson = spec.args[settingsIdx + 1] ?? '';
     expect(settingsJson).toContain('Read');
@@ -86,31 +59,20 @@ describe('ClaudeProvider.buildLaunch', () => {
   });
 
   test('files is empty array (Claude uses inline --settings)', () => {
-    const spec = ClaudeProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp',
-      hookScriptPath: '/tmp/stop.sh',
-    });
+    const spec = ClaudeProvider.buildLaunch(launchOptions());
     expect(spec.files).toEqual([]);
   });
 
   test('env is empty object (Claude needs no extra env vars)', () => {
-    const spec = ClaudeProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp',
-      hookScriptPath: '/tmp/stop.sh',
-    });
+    const spec = ClaudeProvider.buildLaunch(launchOptions());
     expect(spec.env).toEqual({});
   });
 
   test('with notifyScriptPath, settings JSON registers a Notification hook', () => {
     const notify = '/home/user/.umbel/hooks/notify.sh';
-    const spec = ClaudeProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp',
-      hookScriptPath: '/tmp/stop.sh',
-      notifyScriptPath: notify,
-    });
+    const spec = ClaudeProvider.buildLaunch(
+      launchOptions({ hooks: { ...HOOKS, notifyScriptPath: notify } }),
+    );
     const settingsIdx = spec.args.indexOf('--settings');
     const settingsJson = spec.args[settingsIdx + 1] ?? '';
     expect(settingsJson).toContain('Notification');

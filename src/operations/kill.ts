@@ -68,7 +68,7 @@ export const KILL_OUTCOMES = [
   'not-found',
   'failed',
 ] as const;
-export type KillOutcome = (typeof KILL_OUTCOMES)[number];
+type KillOutcome = (typeof KILL_OUTCOMES)[number];
 
 export interface KillResult {
   name: string;

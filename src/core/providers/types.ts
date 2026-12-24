@@ -105,74 +105,47 @@ export interface Usage {
   model?: string;
 }
 
-export interface AgentProvider {
-  readonly name: string;
+// What spawn hands a provider to build its launch from.
+export interface LaunchOptions {
+  cwd: string;
+  // cwd with symlinks resolved, the path a CLI keys its directory trust on.
+  realCwd: string;
+  hooks: HookScripts;
+  // umbel's state root, for a provider that keeps its config home there (codex).
+  stateDir: string;
+  // The user's own CODEX_HOME: the source of the worker's auth and config.
+  userCodexHome: string;
+  model?: string;
+  allowedTools?: string;
+  permissionMode?: string;
+  // No human is present: suppress every prompt this provider would raise. Each
+  // adapter maps it to its own escape; safety is external (a disposable
+  // worktree, publishing through a gate), never the prompt.
+  unattended?: boolean;
+}
 
-  // Can this provider run with no human present? Declared, not inferred, so
-  // spawn can refuse at dispatch rather than accept a worker that will wedge on
-  // a prompt hours later. Required: a new provider must answer it deliberately.
-  readonly supportsUnattended: boolean;
+// Absolute paths of the scripts umbel installs (adapters/hooks.ts).
+export interface HookScripts {
+  stopScriptPath: string;
+  notifyScriptPath: string;
+  bindScriptPath: string;
+  statusLineScriptPath: string;
+  turnStartScriptPath: string;
+  launchScriptPath: string;
+  streamScriptPath: string;
+}
 
-  // Which launch options reach this CLI. spawn refuses any other, rather than
-  // drop it without a word.
-  readonly supportsAllowedTools: boolean;
-  readonly permissionModes: 'any' | readonly string[];
+// ---------------------------------------------------------------------------
+// TranscriptReader — what a provider's transcript says
+// ---------------------------------------------------------------------------
+//
+// Every method is PURE and total: it takes the transcript's text and never
+// throws on a line it cannot read. Each lives in providers/<name>-transcript.ts.
 
-  buildLaunch(opts: {
-    sessionId: string; // umbel session name (= tmux session suffix)
-    cwd: string;
-    // cwd with symlinks resolved, the path a CLI keys its directory trust on.
-    realCwd?: string;
-    hookScriptPath: string; // absolute path to our stop.sh
-    notifyScriptPath?: string; // absolute path to our notify.sh (needs-input hook)
-    // absolute path to our bind.sh — the provider's start event records its
-    // own session id there once, so a nested CLI's hook cannot fire ours.
-    bindScriptPath?: string;
-    // absolute path to our statusline.sh — captures the provider's status
-    // payload (subscription rate limits) as state instead of pane text.
-    statusLineScriptPath?: string;
-    // absolute path to our turn-start.sh — claude's UserPromptSubmit hook.
-    turnStartScriptPath?: string;
-    model?: string;
-    allowedTools?: string;
-    permissionMode?: string;
-    // No human is present: suppress every prompt this provider would raise.
-    // Each adapter maps it to its own escape; safety is external (disposable
-    // worktree, publish through a gate), never the prompt.
-    unattended?: boolean;
-    // umbel state root ($UMBEL_STATE). Providers needing an isolated config home
-    // derive it from here (codex: <stateDir>/codex-home). Injected by spawn.
-    stateDir?: string;
-    // codex: the user's real CODEX_HOME — source for the auth.json symlink and
-    // config.toml copy. Injected by spawn; falls back to ~/.codex.
-    userCodexHome?: string;
-  }): ProviderLaunchSpec;
-
-  // Optional: reconcile the fully-assembled worker env immediately before
-  // launch. PURE — returns a new env (or the input unchanged); never mutates
-  // or throws. Lets a provider resolve mutually-exclusive credential vars:
-  // claude drops an inherited ANTHROPIC_API_KEY when a custom ANTHROPIC_AUTH_TOKEN
-  // is set, so the worker neither mis-bills nor wedges on the "use this key?"
-  // prompt. Omit for providers with no such conflict.
-  reconcileEnv?(env: Record<string, string>): Record<string, string>;
-
-  // Which lifecycle event name marks end-of-turn in this provider's hook
-  // payload? umbel's stop.sh is generic — it captures transcript_path from
-  // whatever payload it gets. This field is informational + tests.
-  readonly stopEventName: string; // 'Stop' for Claude/Codex, 'AfterAgent' for Gemini
-
+export interface TranscriptReader {
   // Extract the final assistant text from the transcript file. Different
   // JSONL/JSON envelopes per provider.
   parseTranscript(content: string): string;
-
-  // Optional: the caller's environment variables this provider reads as its
-  // configuration, as exact names or prefixes written with a trailing `*`. A
-  // worker inherits these and nothing else of the caller's (umbel#93). Name
-  // configuration only. A vendor prefix such as CLAUDE_ also holds the markers
-  // a session of the same CLI sets for its children, and a worker that inherits
-  // them is not a session of its own: CLAUDE_CODE_CHILD_SESSION turns claude's
-  // transcript off.
-  readonly inheritEnv?: readonly string[];
 
   // Optional: does the transcript already hold the end of the worker's latest
   // turn? PURE and total. The stop hook can fire before the turn's final message
@@ -206,17 +179,55 @@ export interface AgentProvider {
   // total: malformed or empty input gives [].
   extractTurns(content: string): Turn[];
 
-  // Optional: providers whose transcript is NOT an on-disk file (e.g. OpenCode,
-  // SQLite-backed) declare the argv to run to export it as text. PURE — returns
-  // the command; the operations layer executes it. Such a provider's hooks name
-  // no transcript path.
-  exportTranscript?(sessionId: string): readonly string[];
-
   // Optional: the directory beside the transcript where this provider writes
   // its subagents' transcripts. PURE. A subagent can work for minutes while the
   // pane and the main transcript stay still, so wait's idle net counts writes
   // here as activity. Omit for providers without subagent transcripts.
   subagentTranscriptDir?(transcriptPath: string): string;
+}
+
+export interface AgentProvider extends TranscriptReader {
+  readonly name: string;
+
+  // Can this provider run with no human present? Declared, not inferred, so
+  // spawn can refuse at dispatch rather than accept a worker that will wedge on
+  // a prompt hours later. Required: a new provider must answer it deliberately.
+  readonly supportsUnattended: boolean;
+
+  // Which launch options reach this CLI. spawn refuses any other, rather than
+  // drop it without a word.
+  readonly supportsAllowedTools: boolean;
+  readonly permissionModes: 'any' | readonly string[];
+
+  buildLaunch(opts: LaunchOptions): ProviderLaunchSpec;
+
+  // Optional: reconcile the fully-assembled worker env immediately before
+  // launch. PURE — returns a new env (or the input unchanged); never mutates
+  // or throws. Lets a provider resolve mutually-exclusive credential vars:
+  // claude drops an inherited ANTHROPIC_API_KEY when a custom ANTHROPIC_AUTH_TOKEN
+  // is set, so the worker neither mis-bills nor wedges on the "use this key?"
+  // prompt. Omit for providers with no such conflict.
+  reconcileEnv?(env: Record<string, string>): Record<string, string>;
+
+  // Which lifecycle event name marks end-of-turn in this provider's hook
+  // payload? umbel's stop.sh is generic — it captures transcript_path from
+  // whatever payload it gets. This field is informational + tests.
+  readonly stopEventName: string; // 'Stop' for Claude/Codex, 'AfterAgent' for Gemini
+
+  // Optional: the caller's environment variables this provider reads as its
+  // configuration, as exact names or prefixes written with a trailing `*`. A
+  // worker inherits these and nothing else of the caller's (umbel#93). Name
+  // configuration only. A vendor prefix such as CLAUDE_ also holds the markers
+  // a session of the same CLI sets for its children, and a worker that inherits
+  // them is not a session of its own: CLAUDE_CODE_CHILD_SESSION turns claude's
+  // transcript off.
+  readonly inheritEnv?: readonly string[];
+
+  // Optional: providers whose transcript is NOT an on-disk file (e.g. OpenCode,
+  // SQLite-backed) declare the argv to run to export it as text. PURE — returns
+  // the command; the operations layer executes it. Such a provider's hooks name
+  // no transcript path.
+  exportTranscript?(sessionId: string): readonly string[];
 
   // Optional: pane lines that mean the provider failed the turn and is sitting
   // at its prompt (a 404 model, an overloaded API, an exhausted account). wait's

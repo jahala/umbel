@@ -1,10 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  extractCodexActionsFromContent,
-  extractCodexTurnsFromContent,
-} from '../../../src/core/providers/codex.ts';
+import { CodexProvider } from '../../../src/core/providers/codex.ts';
 
 // ---------------------------------------------------------------------------
 // Helpers — synthetic Codex rollout JSONL inline
@@ -100,9 +97,9 @@ const ROLLOUT_0154 = readFileSync(
   'utf8',
 );
 
-describe('extractCodexActionsFromContent — real 0.154.0 rollout', () => {
+describe('CodexProvider.extractActions — real 0.154.0 rollout', () => {
   test('reports the commands, the edited file, both failures and the final message', () => {
-    const m = extractCodexActionsFromContent(ROLLOUT_0154);
+    const m = CodexProvider.extractActions(ROLLOUT_0154);
 
     expect(m.toolsUsed).toEqual({ exec_command: 4, apply_patch: 1 });
     expect(m.bashCommands).toEqual([
@@ -122,7 +119,7 @@ describe('extractCodexActionsFromContent — real 0.154.0 rollout', () => {
   });
 });
 
-describe('extractCodexActionsFromContent — item_completed shapes', () => {
+describe('CodexProvider.extractActions — item_completed shapes', () => {
   test('CommandExecution with stderr reports the stderr line, not the exit code', () => {
     const content = [
       sessionMetaLine(),
@@ -137,7 +134,7 @@ describe('extractCodexActionsFromContent — item_completed shapes', () => {
       taskCompleteLine('failed'),
     ].join('\n');
 
-    expect(extractCodexActionsFromContent(content).errors).toEqual(['TypeError: boom']);
+    expect(CodexProvider.extractActions(content).errors).toEqual(['TypeError: boom']);
   });
 
   test('FileChange add goes to filesWritten, delete to filesEdited, move records both', () => {
@@ -159,7 +156,7 @@ describe('extractCodexActionsFromContent — item_completed shapes', () => {
       taskCompleteLine('done'),
     ].join('\n');
 
-    const m = extractCodexActionsFromContent(content);
+    const m = CodexProvider.extractActions(content);
     expect(m.toolsUsed).toEqual({ apply_patch: 1 });
     expect(m.filesWritten.sort()).toEqual(['/repo/new.ts', '/repo/to.ts']);
     expect(m.filesEdited.sort()).toEqual(['/repo/from.ts', '/repo/old.ts']);
@@ -178,7 +175,7 @@ describe('extractCodexActionsFromContent — item_completed shapes', () => {
       taskCompleteLine('nope'),
     ].join('\n');
 
-    const m = extractCodexActionsFromContent(content);
+    const m = CodexProvider.extractActions(content);
     expect(m.toolsUsed).toEqual({ 'github/get_issue': 1 });
     expect(m.errors).toEqual(['not found']);
   });
@@ -198,7 +195,7 @@ describe('extractCodexActionsFromContent — item_completed shapes', () => {
       taskCompleteLine('done'),
     ].join('\n');
 
-    expect(extractCodexActionsFromContent(content).errors).toEqual([
+    expect(CodexProvider.extractActions(content).errors).toEqual([
       'Script error: Error: patch target not found',
     ]);
   });
@@ -214,11 +211,11 @@ describe('extractCodexActionsFromContent — item_completed shapes', () => {
       taskCompleteLine('thinking'),
     ].join('\n');
 
-    expect(extractCodexActionsFromContent(content).toolsUsed).toEqual({});
+    expect(CodexProvider.extractActions(content).toolsUsed).toEqual({});
   });
 });
 
-describe('extractCodexActionsFromContent — pre-0.154 rollout shapes', () => {
+describe('CodexProvider.extractActions — pre-0.154 rollout shapes', () => {
   test('function_call commands, apply_patch edits and a non-zero output exit', () => {
     const content = [
       sessionMetaLine(),
@@ -247,7 +244,7 @@ describe('extractCodexActionsFromContent — pre-0.154 rollout shapes', () => {
       taskCompleteLine(),
     ].join('\n');
 
-    const m = extractCodexActionsFromContent(content);
+    const m = CodexProvider.extractActions(content);
     expect(m.toolsUsed).toEqual({ exec_command: 2, apply_patch: 1 });
     expect(m.bashCommands).toEqual(['cat a.ts', 'cat missing.ts']);
     expect(m.filesWritten).toEqual(['/repo/b.ts']);
@@ -262,9 +259,9 @@ describe('extractCodexActionsFromContent — pre-0.154 rollout shapes', () => {
 // Reliable surface (final-message + turnCount)
 // ---------------------------------------------------------------------------
 
-describe('extractCodexActionsFromContent — final message and turns', () => {
+describe('CodexProvider.extractActions — final message and turns', () => {
   test('empty content → empty manifest', () => {
-    const m = extractCodexActionsFromContent('');
+    const m = CodexProvider.extractActions('');
     expect(m.toolsUsed).toEqual({});
     expect(m.finalMessage).toBe('');
     expect(m.turnCount).toBe(0);
@@ -280,7 +277,7 @@ describe('extractCodexActionsFromContent — final message and turns', () => {
       agentMessageLine('a3'),
       taskCompleteLine(),
     ].join('\n');
-    const m = extractCodexActionsFromContent(jsonl);
+    const m = CodexProvider.extractActions(jsonl);
     expect(m.turnCount).toBe(3);
     expect(m.finalMessage).toBe('a3');
   });
@@ -295,7 +292,7 @@ describe('extractCodexActionsFromContent — final message and turns', () => {
       }),
       taskCompleteLine('from task_complete'),
     ].join('\n');
-    expect(extractCodexActionsFromContent(jsonl).finalMessage).toBe('from task_complete');
+    expect(CodexProvider.extractActions(jsonl).finalMessage).toBe('from task_complete');
   });
 
   test('malformed lines silently skipped', () => {
@@ -306,14 +303,14 @@ describe('extractCodexActionsFromContent — final message and turns', () => {
       taskCompleteLine(),
       '{partial',
     ].join('\n');
-    const m = extractCodexActionsFromContent(jsonl);
+    const m = CodexProvider.extractActions(jsonl);
     expect(m.finalMessage).toBe('still works');
     expect(m.turnCount).toBe(1);
   });
 
   test('text-only session → empty tools, valid finalMessage', () => {
     const jsonl = [sessionMetaLine(), agentMessageLine('just chat'), taskCompleteLine()].join('\n');
-    const m = extractCodexActionsFromContent(jsonl);
+    const m = CodexProvider.extractActions(jsonl);
     expect(m.toolsUsed).toEqual({});
     expect(m.filesRead).toEqual([]);
     expect(m.bashCommands).toEqual([]);
@@ -323,17 +320,17 @@ describe('extractCodexActionsFromContent — final message and turns', () => {
 });
 
 // ---------------------------------------------------------------------------
-// extractCodexTurnsFromContent
+// CodexProvider.extractTurns
 // ---------------------------------------------------------------------------
 
-describe('extractCodexTurnsFromContent', () => {
+describe('CodexProvider.extractTurns', () => {
   test('empty content → empty array', () => {
-    expect(extractCodexTurnsFromContent('')).toEqual([]);
+    expect(CodexProvider.extractTurns('')).toEqual([]);
   });
 
   test('single turn → one entry at index 0', () => {
     const jsonl = [sessionMetaLine(), agentMessageLine('A'), taskCompleteLine()].join('\n');
-    expect(extractCodexTurnsFromContent(jsonl)).toEqual([{ index: 0, text: 'A' }]);
+    expect(CodexProvider.extractTurns(jsonl)).toEqual([{ index: 0, text: 'A' }]);
   });
 
   test('three turns → indices 0,1,2 with correct text', () => {
@@ -346,7 +343,7 @@ describe('extractCodexTurnsFromContent', () => {
       agentMessageLine('a3'),
       taskCompleteLine(),
     ].join('\n');
-    expect(extractCodexTurnsFromContent(jsonl)).toEqual([
+    expect(CodexProvider.extractTurns(jsonl)).toEqual([
       { index: 0, text: 'a1' },
       { index: 1, text: 'a2' },
       { index: 2, text: 'a3' },
@@ -355,7 +352,7 @@ describe('extractCodexTurnsFromContent', () => {
 
   test('task_complete without preceding agent_message → empty text turn', () => {
     const jsonl = [sessionMetaLine(), taskCompleteLine()].join('\n');
-    expect(extractCodexTurnsFromContent(jsonl)).toEqual([{ index: 0, text: '' }]);
+    expect(CodexProvider.extractTurns(jsonl)).toEqual([{ index: 0, text: '' }]);
   });
 
   test('malformed lines silently skipped', () => {
@@ -365,6 +362,6 @@ describe('extractCodexTurnsFromContent', () => {
       agentMessageLine('still works'),
       taskCompleteLine(),
     ].join('\n');
-    expect(extractCodexTurnsFromContent(jsonl)).toEqual([{ index: 0, text: 'still works' }]);
+    expect(CodexProvider.extractTurns(jsonl)).toEqual([{ index: 0, text: 'still works' }]);
   });
 });

@@ -84,14 +84,9 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
   const hooks = await d.hooks.ensureGlobalHooks(env);
   const stateRoot = d.fs.stateDir(env);
   const launch = provider.buildLaunch({
-    sessionId: name,
     cwd,
     realCwd,
-    hookScriptPath: hooks.stopScriptPath,
-    notifyScriptPath: hooks.notifyScriptPath,
-    bindScriptPath: hooks.bindScriptPath,
-    statusLineScriptPath: hooks.statusLineScriptPath,
-    turnStartScriptPath: hooks.turnStartScriptPath,
+    hooks,
     stateDir: stateRoot,
     userCodexHome: env.CODEX_HOME ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'),
     model: opts.model,

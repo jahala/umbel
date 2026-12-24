@@ -1,8 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  extractActionsFromContent,
-  extractTurnsFromContent,
-} from '../../../src/core/providers/claude.ts';
+import { ClaudeProvider } from '../../../src/core/providers/claude.ts';
 
 // ---------------------------------------------------------------------------
 // Helpers — build synthetic Claude JSONL inline so tests are self-contained
@@ -48,12 +45,12 @@ function toolResultBlock(content: string, isError = false, id = 'toolu_x'): Cont
 }
 
 // ---------------------------------------------------------------------------
-// extractActionsFromContent
+// ClaudeProvider.extractActions
 // ---------------------------------------------------------------------------
 
-describe('extractActionsFromContent', () => {
+describe('ClaudeProvider.extractActions', () => {
   test('empty content returns empty manifest with turnCount=0', () => {
-    const m = extractActionsFromContent('');
+    const m = ClaudeProvider.extractActions('');
     expect(m.toolsUsed).toEqual({});
     expect(m.filesRead).toEqual([]);
     expect(m.filesEdited).toEqual([]);
@@ -71,7 +68,7 @@ describe('extractActionsFromContent', () => {
       userLine([toolResultBlock('file contents...')]),
       assistantLine([{ type: 'text', text: 'Done.' }]),
     ].join('\n');
-    const m = extractActionsFromContent(jsonl);
+    const m = ClaudeProvider.extractActions(jsonl);
     expect(m.toolsUsed).toEqual({ Read: 1 });
     expect(m.filesRead).toEqual(['/repo/src/foo.ts']);
     expect(m.finalMessage).toBe('Done.');
@@ -92,7 +89,7 @@ describe('extractActionsFromContent', () => {
       userLine([toolResultBlock('edit ok'), toolResultBlock('tests pass')]),
       assistantLine([{ type: 'text', text: 'All tests pass.' }]),
     ].join('\n');
-    const m = extractActionsFromContent(jsonl);
+    const m = ClaudeProvider.extractActions(jsonl);
     expect(m.toolsUsed).toEqual({ Edit: 2, Bash: 1 });
     expect(m.filesEdited).toEqual(['/repo/a.ts', '/repo/b.ts']);
     expect(m.bashCommands).toEqual(['bun test']);
@@ -112,7 +109,7 @@ describe('extractActionsFromContent', () => {
       userLine([toolResultBlock('content')]),
       assistantLine([{ type: 'text', text: 'Done' }]),
     ].join('\n');
-    const m = extractActionsFromContent(jsonl);
+    const m = ClaudeProvider.extractActions(jsonl);
     expect(m.toolsUsed.Read).toBe(2); // count includes repeats
     expect(m.filesRead).toEqual(['/repo/foo.ts']); // but files list dedupes
   });
@@ -127,7 +124,7 @@ describe('extractActionsFromContent', () => {
       userLine([toolResultBlock('written')]),
       assistantLine([{ type: 'text', text: 'Done' }]),
     ].join('\n');
-    const m = extractActionsFromContent(jsonl);
+    const m = ClaudeProvider.extractActions(jsonl);
     expect(m.filesWritten).toEqual(['/repo/new.md']);
     expect(m.toolsUsed).toEqual({ Write: 1 });
   });
@@ -142,7 +139,7 @@ describe('extractActionsFromContent', () => {
       userLine([toolResultBlock('multi-edit ok')]),
       assistantLine([{ type: 'text', text: 'Done' }]),
     ].join('\n');
-    const m = extractActionsFromContent(jsonl);
+    const m = ClaudeProvider.extractActions(jsonl);
     expect(m.filesEdited).toEqual(['/repo/multi.ts']);
     expect(m.toolsUsed).toEqual({ MultiEdit: 1 });
   });
@@ -157,7 +154,7 @@ describe('extractActionsFromContent', () => {
       userLine([toolResultBlock('File not found: /missing.ts', true)]),
       assistantLine([{ type: 'text', text: 'Failed.' }]),
     ].join('\n');
-    const m = extractActionsFromContent(jsonl);
+    const m = ClaudeProvider.extractActions(jsonl);
     expect(m.errors).toEqual(['File not found: /missing.ts']);
   });
 
@@ -184,7 +181,7 @@ describe('extractActionsFromContent', () => {
       }),
       assistantLine([{ type: 'text', text: 'OK' }]),
     ].join('\n');
-    const m = extractActionsFromContent(jsonl);
+    const m = ClaudeProvider.extractActions(jsonl);
     expect(m.errors).toEqual(['stderr line 1\nstderr line 2']);
   });
 
@@ -195,7 +192,7 @@ describe('extractActionsFromContent', () => {
       userLine([toolResultBlock('ok')]),
       assistantLine([{ type: 'text', text: 'Done' }]),
     ].join('\n');
-    const m = extractActionsFromContent(jsonl);
+    const m = ClaudeProvider.extractActions(jsonl);
     expect(m.errors).toEqual([]);
   });
 
@@ -208,7 +205,7 @@ describe('extractActionsFromContent', () => {
       humanPromptLine('q3'),
       assistantLine([{ type: 'text', text: 'a3' }]),
     ].join('\n');
-    const m = extractActionsFromContent(jsonl);
+    const m = ClaudeProvider.extractActions(jsonl);
     expect(m.turnCount).toBe(3);
     expect(m.finalMessage).toBe('a3');
   });
@@ -220,14 +217,14 @@ describe('extractActionsFromContent', () => {
       assistantLine([{ type: 'text', text: 'still works' }]),
       'definitely not json either',
     ].join('\n');
-    const m = extractActionsFromContent(jsonl);
+    const m = ClaudeProvider.extractActions(jsonl);
     expect(m.finalMessage).toBe('still works');
     expect(m.turnCount).toBe(1);
   });
 
   test('no assistant entries → finalMessage is empty, turnCount=0', () => {
     const jsonl = [humanPromptLine('hello'), humanPromptLine('still no answer')].join('\n');
-    const m = extractActionsFromContent(jsonl);
+    const m = ClaudeProvider.extractActions(jsonl);
     expect(m.finalMessage).toBe('');
     expect(m.turnCount).toBe(0);
   });
@@ -239,7 +236,7 @@ describe('extractActionsFromContent', () => {
       userLine([toolResultBlock('ok')]),
       assistantLine([{ type: 'text', text: 'Done' }]),
     ].join('\n');
-    const m = extractActionsFromContent(jsonl);
+    const m = ClaudeProvider.extractActions(jsonl);
     expect(m.toolsUsed).toEqual({ SomeFutureTool: 1 });
     expect(m.filesRead).toEqual([]);
     expect(m.filesEdited).toEqual([]);
@@ -255,24 +252,24 @@ describe('extractActionsFromContent', () => {
       ),
       assistantLine([{ type: 'text', text: 'Done' }]),
     ].join('\n');
-    const m = extractActionsFromContent(jsonl);
+    const m = ClaudeProvider.extractActions(jsonl);
     expect(m.toolsUsed).toEqual({ Read: 1 });
     expect(m.filesRead).toEqual([]); // no file_path → nothing added
   });
 });
 
 // ---------------------------------------------------------------------------
-// extractTurnsFromContent
+// ClaudeProvider.extractTurns
 // ---------------------------------------------------------------------------
 
-describe('extractTurnsFromContent', () => {
+describe('ClaudeProvider.extractTurns', () => {
   test('empty content → empty array', () => {
-    expect(extractTurnsFromContent('')).toEqual([]);
+    expect(ClaudeProvider.extractTurns('')).toEqual([]);
   });
 
   test('single turn → one entry at index 0', () => {
     const jsonl = [humanPromptLine('q'), assistantLine([{ type: 'text', text: 'A' }])].join('\n');
-    expect(extractTurnsFromContent(jsonl)).toEqual([{ index: 0, text: 'A' }]);
+    expect(ClaudeProvider.extractTurns(jsonl)).toEqual([{ index: 0, text: 'A' }]);
   });
 
   test('three turns → indices 0,1,2 in order', () => {
@@ -284,7 +281,7 @@ describe('extractTurnsFromContent', () => {
       humanPromptLine('q3'),
       assistantLine([{ type: 'text', text: 'a3' }]),
     ].join('\n');
-    expect(extractTurnsFromContent(jsonl)).toEqual([
+    expect(ClaudeProvider.extractTurns(jsonl)).toEqual([
       { index: 0, text: 'a1' },
       { index: 1, text: 'a2' },
       { index: 2, text: 'a3' },
@@ -298,7 +295,7 @@ describe('extractTurnsFromContent', () => {
       userLine([toolResultBlock('ok')]),
       assistantLine([{ type: 'text', text: 'Final' }]), // turn 0
     ].join('\n');
-    expect(extractTurnsFromContent(jsonl)).toEqual([{ index: 0, text: 'Final' }]);
+    expect(ClaudeProvider.extractTurns(jsonl)).toEqual([{ index: 0, text: 'Final' }]);
   });
 
   test('malformed lines do not throw', () => {
@@ -307,7 +304,7 @@ describe('extractTurnsFromContent', () => {
       'gibberish line',
       assistantLine([{ type: 'text', text: 'A' }]),
     ].join('\n');
-    expect(extractTurnsFromContent(jsonl)).toEqual([{ index: 0, text: 'A' }]);
+    expect(ClaudeProvider.extractTurns(jsonl)).toEqual([{ index: 0, text: 'A' }]);
   });
 
   test('empty assistant text → empty string, still a turn', () => {
@@ -315,6 +312,6 @@ describe('extractTurnsFromContent', () => {
       humanPromptLine('q'),
       assistantLine([]), // empty content array
     ].join('\n');
-    expect(extractTurnsFromContent(jsonl)).toEqual([{ index: 0, text: '' }]);
+    expect(ClaudeProvider.extractTurns(jsonl)).toEqual([{ index: 0, text: '' }]);
   });
 });

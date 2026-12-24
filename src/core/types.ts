@@ -11,15 +11,12 @@ export const SessionNameSchema = z
   .regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
   .brand<'SessionName'>();
 
-export type SessionName = z.infer<typeof SessionNameSchema>;
-
 // ---------------------------------------------------------------------------
 // Provider name
 // ---------------------------------------------------------------------------
 
 // Every provider in the registry, so argv, MCP and YAML reject a typo alike.
 export const ProviderNameSchema = z.enum(['claude', 'codex', 'gemini', 'opencode', 'agy']);
-export type ProviderName = z.infer<typeof ProviderNameSchema>;
 
 // ---------------------------------------------------------------------------
 // Session (persisted as meta.json)
@@ -125,12 +122,12 @@ export const WorkerSpecSchema = z
   })
   .strict();
 
-export const OutputSpecSchema = z.union([
+const OutputSpecSchema = z.union([
   z.string().startsWith('file:'),
   z.literal('assistant_last_message'),
 ]);
 
-export const WorkflowStepSchema = z
+const WorkflowStepSchema = z
   .object({
     run: SessionNameSchema,
     prompt: z.string(),

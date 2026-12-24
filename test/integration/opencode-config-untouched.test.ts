@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
-import { PLUGIN_SOURCE } from '../../src/core/providers/opencode.ts';
+import { PLUGIN_SOURCE } from '../../src/core/providers/opencode-plugin.ts';
 import { spawn } from '../../src/operations/spawn.ts';
 
 const RUN_ID = randomBytes(4).toString('hex');

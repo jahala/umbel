@@ -29,7 +29,7 @@ export const ExecHostSchema = z.object({
   command: z.array(z.string().min(1)).min(1),
 });
 
-export const HostSchema = z.discriminatedUnion('kind', [
+const HostSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('local') }),
   ExecHostSchema,
 ]);

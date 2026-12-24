@@ -7,7 +7,7 @@ import {
   TOOL_DESCRIPTIONS,
 } from '../../src/faces/mcp.ts';
 
-export interface ToolAnswer {
+interface ToolAnswer {
   content: { type: string; text: string }[];
   structuredContent?: Record<string, unknown>;
 }

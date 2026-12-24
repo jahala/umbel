@@ -4,7 +4,7 @@
 // than human-facing docs/). Drift against docs/ is sanity-checked by tests.
 
 export const HELP_TOPICS = ['lifecycle', 'workflow', 'providers'] as const;
-export type HelpTopic = (typeof HELP_TOPICS)[number];
+type HelpTopic = (typeof HELP_TOPICS)[number];
 
 const LIFECYCLE = `# umbel lifecycle
 

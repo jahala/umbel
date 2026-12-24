@@ -1,3 +1,5 @@
+import { num, obj, parseObject, str } from './json.ts';
+
 // ---------------------------------------------------------------------------
 // quota — subscription rate-limit usage, parsed from claude's statusLine payload
 // ---------------------------------------------------------------------------
@@ -33,62 +35,35 @@ function resetsAtOf(value: unknown): string | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
-function windowOf(value: unknown): { pct?: number; resetsAt?: string } | null {
-  if (value === null || typeof value !== 'object') return null;
-  const w = value as Record<string, unknown>;
-  const pct = typeof w.used_percentage === 'number' ? w.used_percentage : undefined;
-  const resetsAt = resetsAtOf(w.resets_at);
-  if (pct === undefined && resetsAt === undefined) return null;
-  return { pct, resetsAt };
+interface LimitWindow {
+  pct?: number;
+  resetsAt?: string;
 }
+
+function windowOf(value: unknown): LimitWindow {
+  const window = obj(value);
+  return { pct: num(window.used_percentage), resetsAt: resetsAtOf(window.resets_at) };
+}
+
+const isReported = (window: LimitWindow): boolean =>
+  window.pct !== undefined || window.resetsAt !== undefined;
 
 // The model claude names in the same statusLine payload. `model.id` is the full
 // identifier (`claude-opus-5-5`), `display_name` the short label the pane shows
-// (`Opus`); the id tells two versions apart, so it wins (umbel#69). Total, like
-// parseQuota: a payload without a readable model answers undefined.
+// (`Opus`); the id tells two versions apart, so it wins (umbel#69).
 export function parseStatuslineModel(content: string): string | undefined {
-  let payload: unknown;
-  try {
-    payload = JSON.parse(content);
-  } catch {
-    return undefined;
-  }
-  if (payload === null || typeof payload !== 'object') return undefined;
-  const model = (payload as Record<string, unknown>).model;
-  if (model === null || typeof model !== 'object') return undefined;
-  const m = model as Record<string, unknown>;
-  if (typeof m.id === 'string' && m.id.length > 0) return m.id;
-  if (typeof m.display_name === 'string' && m.display_name.length > 0) return m.display_name;
-  return undefined;
+  const model = obj(parseObject(content)?.model);
+  return str(model.id) || str(model.display_name) || undefined;
 }
 
-// Pure and total: any malformed or limit-free payload yields null rather than
-// throwing, because this runs on every status call.
+// Null for a payload that reports no limit, malformed ones included.
 export function parseQuota(content: string): Quota | null {
-  let payload: unknown;
-  try {
-    payload = JSON.parse(content);
-  } catch {
-    return null;
-  }
-  if (payload === null || typeof payload !== 'object') return null;
-  const limits = (payload as Record<string, unknown>).rate_limits;
-  if (limits === null || typeof limits !== 'object') return null;
+  const limits = obj(parseObject(content)?.rate_limits);
+  const fiveHour = windowOf(limits.five_hour);
+  const sevenDay = windowOf(limits.seven_day);
+  if (!isReported(fiveHour) && !isReported(sevenDay)) return null;
 
-  const l = limits as Record<string, unknown>;
-  const fiveHour = windowOf(l.five_hour);
-  const sevenDay = windowOf(l.seven_day);
-  if (fiveHour === null && sevenDay === null) return null;
-
-  // Report the sooner reset — it is the one that will actually stop the worker.
-  const resets = [fiveHour?.resetsAt, sevenDay?.resetsAt].filter(
-    (r): r is string => r !== undefined,
-  );
-  resets.sort();
-
-  return {
-    ...(fiveHour?.pct !== undefined ? { fiveHourPct: fiveHour.pct } : {}),
-    ...(sevenDay?.pct !== undefined ? { sevenDayPct: sevenDay.pct } : {}),
-    ...(resets[0] !== undefined ? { resetsAt: resets[0] } : {}),
-  };
+  // The sooner reset is the one that will stop the worker.
+  const [resetsAt] = [fiveHour.resetsAt, sevenDay.resetsAt].filter((at) => at !== undefined).sort();
+  return { fiveHourPct: fiveHour.pct, sevenDayPct: sevenDay.pct, resetsAt };
 }

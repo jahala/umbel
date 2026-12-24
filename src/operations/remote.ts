@@ -43,7 +43,7 @@ export interface RemoteTarget {
 const SPAWN_CALL_TIMEOUT_MS = 180_000;
 // The longest one wait round runs on the host before the caller's loop asks
 // again. A dropped round then costs at most this much.
-export const WAIT_ROUND_MS = 50_000;
+const WAIT_ROUND_MS = 50_000;
 // Room past a round's own deadline for the host's wait to settle and answer:
 // its deadline grace, the handback settle window and the command's start-up.
 const WAIT_ROUND_SLACK_MS = 15_000;
@@ -51,7 +51,7 @@ const WAIT_ROUND_SLACK_MS = 15_000;
 // idle timeout or it can never settle idle.
 const IDLE_ROUND_MARGIN_MS = 10_000;
 // Rounds the host may drop in a row before the wait reports it unreachable.
-export const MAX_DROPPED_ROUNDS = 2;
+const MAX_DROPPED_ROUNDS = 2;
 const DROPPED_ROUND_PAUSE_MS = 1000;
 // A deadline closer than this is not worth another round.
 const MIN_ROUND_MS = 1000;
@@ -223,7 +223,7 @@ export async function spawnOn(host: Host, opts: SpawnOpts): Promise<SpawnResult>
 // The verbs on one session
 // ---------------------------------------------------------------------------
 
-export async function remoteSend(t: RemoteTarget, opts: SendOpts): Promise<SendResult> {
+async function remoteSend(t: RemoteTarget, opts: SendOpts): Promise<SendResult> {
   return await call(
     depsOf(opts.deps),
     t.host,
@@ -302,19 +302,16 @@ function waitResultOf(answer: z.infer<typeof WaitAnswer>): WaitResult {
   };
 }
 
-export async function remoteRead(t: RemoteTarget, opts: ReadOpts): Promise<ReadResult> {
+async function remoteRead(t: RemoteTarget, opts: ReadOpts): Promise<ReadResult> {
   const answer = await call(depsOf(opts.deps), t.host, ['read', t.session], ReadAnswer);
   return answer as ReadResult;
 }
 
-export async function remoteActionsManifest(
-  t: RemoteTarget,
-  opts: ActionsOpts,
-): Promise<ActionManifest> {
+async function remoteActionsManifest(t: RemoteTarget, opts: ActionsOpts): Promise<ActionManifest> {
   return await call(depsOf(opts.deps), t.host, ['actions', t.session], ManifestAnswer);
 }
 
-export async function remoteDiff(t: RemoteTarget, opts: DiffOpts): Promise<string> {
+async function remoteDiff(t: RemoteTarget, opts: DiffOpts): Promise<string> {
   const range = [
     ...(opts.from !== undefined ? [`--from=${opts.from}`] : []),
     ...(opts.to !== undefined ? [`--to=${opts.to}`] : []),
@@ -322,16 +319,16 @@ export async function remoteDiff(t: RemoteTarget, opts: DiffOpts): Promise<strin
   return (await call(depsOf(opts.deps), t.host, ['diff', t.session, ...range], TextAnswer)).text;
 }
 
-export async function remoteCapture(t: RemoteTarget, opts: CaptureOpts): Promise<CaptureResult> {
+async function remoteCapture(t: RemoteTarget, opts: CaptureOpts): Promise<CaptureResult> {
   const lines = opts.lines !== undefined ? [`--lines=${opts.lines}`] : [];
   return await call(depsOf(opts.deps), t.host, ['capture', t.session, ...lines], CaptureAnswer);
 }
 
-export async function remoteLogs(t: RemoteTarget, opts: LogsOpts): Promise<string> {
+async function remoteLogs(t: RemoteTarget, opts: LogsOpts): Promise<string> {
   return (await call(depsOf(opts.deps), t.host, ['logs', t.session], TextAnswer)).text;
 }
 
-export async function remoteStatus(t: RemoteTarget, opts: StatusOpts): Promise<StatusEntry[]> {
+async function remoteStatus(t: RemoteTarget, opts: StatusOpts): Promise<StatusEntry[]> {
   const entries = await call(depsOf(opts.deps), t.host, ['status', t.session], StatusAnswer);
   return entries as unknown as StatusEntry[];
 }

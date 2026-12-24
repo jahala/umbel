@@ -23,7 +23,7 @@ import { readTurnMarks } from './turn-marks.ts';
 // What a worker is doing, in one word, for the table's STATUS column and the
 // same field in JSON (umbel#71). `alive` is the honest answer when the provider
 // offers no signal that says a turn began, so busy and idle are never guessed.
-export type WorkerState = 'busy' | 'idle' | 'input' | 'dead' | 'alive';
+type WorkerState = 'busy' | 'idle' | 'input' | 'dead' | 'alive';
 
 export interface StatusEntry extends Session {
   alive: boolean;

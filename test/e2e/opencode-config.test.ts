@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
-import { PLUGIN_SOURCE } from '../../src/core/providers/opencode.ts';
+import { PLUGIN_SOURCE } from '../../src/core/providers/opencode-plugin.ts';
 import { hasSession } from '../support/tmux.ts';
 
 const RUN_ID = randomBytes(4).toString('hex');

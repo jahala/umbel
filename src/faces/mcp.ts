@@ -125,7 +125,7 @@ export interface McpToolHandlers {
 
 // The handlers behind the tools, apart from the transport, so a test can call
 // them directly.
-export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
+function createMcpTools(opts: McpServerOpts): McpToolHandlers {
   const env = opts.env ?? {};
   const { deps, signal } = opts;
   const d = { ...defaultDeps, ...deps };

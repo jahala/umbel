@@ -1,3 +1,5 @@
+import { type Json, parseObject, str } from './json.ts';
+
 // Classify a worker's latest needs-input notification.
 //
 // events/notification is an append-only JSONL file (one line per Notification /
@@ -29,29 +31,13 @@ const NON_BLOCKING: ReadonlySet<string> = new Set([
   'elicitation_response',
 ]);
 
-// Pure + total: never throws; returns { reason: null } for empty/malformed input.
+// PURE and total: nothing readable is no reason.
 export function classifyNotification(jsonlContent: string): NotificationClassification {
-  const lines = jsonlContent
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0);
-  const last = lines[lines.length - 1];
-  if (last === undefined) return { reason: null };
+  const latest = parseObject(jsonlContent.trimEnd().split('\n').at(-1) ?? '');
+  if (latest === undefined) return { reason: null };
 
-  let obj: Record<string, unknown>;
-  try {
-    const parsed: unknown = JSON.parse(last);
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { reason: null };
-    }
-    obj = parsed as Record<string, unknown>;
-  } catch {
-    return { reason: null };
-  }
-
-  const type = typeof obj.notification_type === 'string' ? obj.notification_type : undefined;
-  const message = typeof obj.message === 'string' ? obj.message : undefined;
-  const tool = deriveTool(obj, message);
+  const type = str(latest.notification_type);
+  const message = str(latest.message);
 
   if (type !== undefined && NON_BLOCKING.has(type)) return { reason: null };
   if (type === 'idle_prompt') {
@@ -67,18 +53,13 @@ export function classifyNotification(jsonlContent: string): NotificationClassifi
   // unrecognized event, which we surface conservatively rather than hide.
   return {
     reason: 'permission',
-    tool,
+    tool: toolIn(latest, message),
     message,
   };
 }
 
-function deriveTool(obj: Record<string, unknown>, message: string | undefined): string | undefined {
-  // Codex PermissionRequest + OpenCode carry a structured tool name.
-  if (typeof obj.tool_name === 'string' && obj.tool_name.length > 0) return obj.tool_name;
-  // Claude's subagent prompt embeds it: "<agentId> needs permission for <tool>".
-  if (message !== undefined) {
-    const m = message.match(/needs permission for (\S+)/);
-    if (m?.[1] !== undefined) return m[1];
-  }
-  return undefined;
+// Codex's PermissionRequest and opencode name the tool. Claude's subagent prompt
+// holds it in its message: "<agentId> needs permission for <tool>".
+function toolIn(notification: Json, message: string | undefined): string | undefined {
+  return str(notification.tool_name) || message?.match(/needs permission for (\S+)/)?.[1];
 }
