@@ -105,7 +105,7 @@ describe('WaitConditionSchema', () => {
     ['another word', 'done', 'a wait condition is stop, {file: PATH}'],
     ['a pattern that is no regular expression', { pattern: '(' }, 'not a valid regular expression'],
     ['a timeout that is no duration', { timeout: 'soon' }, "Invalid duration 'soon'"],
-    ['two conditions in one', { file: 'x', pattern: 'y' }, "'pattern'"],
+    ['two conditions in one', { file: 'x', pattern: 'y' }, '"pattern"'],
     ['an empty list', { any: [] }, 'at least 1'],
   ])('refuses %s, and says why', (_, condition, why) => {
     const parsed = WaitConditionSchema.safeParse(condition);

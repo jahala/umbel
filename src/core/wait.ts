@@ -33,7 +33,7 @@ function isRegex(text: string): boolean {
 export const PatternSchema = z
   .string()
   .min(1)
-  .refine(isRegex, (text) => ({ message: `'${text}' is not a valid regular expression` }));
+  .refine(isRegex, { error: ({ input }) => `'${input}' is not a valid regular expression` });
 
 const DurationSchema = z.string().transform((text, ctx) => {
   try {
@@ -46,17 +46,31 @@ const DurationSchema = z.string().transform((text, ctx) => {
 
 const FORMS = 'stop, {file: PATH}, {pattern: REGEX}, {timeout: 10m}, {any: [...]} or {all: [...]}';
 
-export const WaitConditionSchema: z.ZodType<WaitCondition, z.ZodTypeDef, unknown> = z.lazy(() =>
+// Why a condition is refused. When it has the shape of one form, that form's own
+// complaint says more than the list of forms does.
+function refusal({ errors = [] }: { errors?: z.core.$ZodIssue[][] }): string {
+  const near = errors.find(
+    ([issue, ...more]) =>
+      more.length === 0 && (issue?.path.length !== 0 || issue.code === 'unrecognized_keys'),
+  );
+  return near?.[0]?.message ?? `a wait condition is ${FORMS}`;
+}
+
+const ConditionsSchema = z
+  .array(z.lazy(() => WaitConditionSchema))
+  .min(1, 'at least 1 condition is needed');
+
+export const WaitConditionSchema: z.ZodType<WaitCondition> = z.lazy(() =>
   z.union(
     [
       z.literal('stop'),
       z.object({ file: z.string().min(1) }).strict(),
       z.object({ pattern: PatternSchema }).strict(),
       z.object({ timeout: DurationSchema }).strict(),
-      z.object({ any: z.array(WaitConditionSchema).min(1) }).strict(),
-      z.object({ all: z.array(WaitConditionSchema).min(1) }).strict(),
+      z.object({ any: ConditionsSchema }).strict(),
+      z.object({ all: ConditionsSchema }).strict(),
     ],
-    { errorMap: () => ({ message: `a wait condition is ${FORMS}` }) },
+    { error: refusal },
   ),
 );
 

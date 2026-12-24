@@ -17,7 +17,7 @@ export interface Parsed<T> {
   switches: ReadonlySet<string>;
 }
 
-export function parseVerb<S extends z.AnyZodObject>(
+export function parseVerb<S extends z.ZodObject>(
   verb: string,
   help: VerbHelp,
   schema: S,
@@ -33,7 +33,7 @@ export function parseVerb<S extends z.AnyZodObject>(
     input[field] = typed(schema.shape[field], value, () => `${verb}: ${nameOf(field, help)}`);
   }
   const parsed = schema.safeParse(input);
-  if (!parsed.success) throw new UmbelUsageError(explain(verb, help, parsed.error));
+  if (!parsed.success) throw new UmbelUsageError(explain(verb, help, input, parsed.error));
   return { args: parsed.data, switches };
 }
 
@@ -122,10 +122,14 @@ function fillPositionals(
 }
 
 // The text of a flag as the type its field holds.
-function typed(schema: z.ZodTypeAny | undefined, value: FieldValue, name: () => string): unknown {
+function typed(
+  schema: z.core.$ZodType | undefined,
+  value: FieldValue,
+  name: () => string,
+): unknown {
   let inner = schema;
   while (inner instanceof z.ZodOptional || inner instanceof z.ZodDefault) {
-    inner = inner._def.innerType as z.ZodTypeAny;
+    inner = inner.unwrap();
   }
   if (inner instanceof z.ZodRecord && Array.isArray(value)) return parseEnvFlags(value);
   if (!(inner instanceof z.ZodNumber) || typeof value !== 'string') return value;
@@ -142,13 +146,19 @@ function nameOf(field: string, help: VerbHelp): string {
   return positional || flag === undefined ? `<${field}>` : flagSpelling(flag);
 }
 
-function explain(verb: string, help: VerbHelp, error: z.ZodError): string {
+function explain(
+  verb: string,
+  help: VerbHelp,
+  input: Record<string, unknown>,
+  error: z.ZodError,
+): string {
   return error.issues
     .map((issue) => {
       const field = String(issue.path[0] ?? '');
-      const missing = issue.code === 'invalid_type' && issue.received === 'undefined';
       const name = nameOf(field, help);
-      return missing ? `${verb}: ${name} is required` : `${verb}: ${name}: ${issue.message}`;
+      if (field !== '' && input[field] === undefined) return `${verb}: ${name} is required`;
+      const got = issue.code === 'invalid_value' ? `, got '${input[field]}'` : '';
+      return `${verb}: ${name}: ${issue.message}${got}`;
     })
     .join('\n');
 }

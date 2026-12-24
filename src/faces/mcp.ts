@@ -202,12 +202,12 @@ export function createMcpServer(opts: McpServerOpts): McpServer {
     { name: 'umbel', version: VERSION },
     { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
   );
-  const register = <S extends z.AnyZodObject>(
+  const register = <S extends z.ZodObject>(
     name: keyof typeof TOOL_DESCRIPTIONS,
     inputSchema: S,
     handler: (args: z.infer<S>) => Promise<ToolResult>,
   ): void => {
-    server.registerTool<z.ZodRawShape, z.AnyZodObject>(
+    server.registerTool<z.ZodObject, z.ZodObject>(
       name,
       { description: TOOL_DESCRIPTIONS[name], inputSchema },
       (args) => handler(args as z.infer<S>),

@@ -3,6 +3,7 @@
   "version": "0.0.1",
   "description": "Remote-control interactive Claude Code (and other agent CLIs) over tmux. Subscription-billed orchestration.",
   "type": "module",
+  "packageManager": "bun@1.3.14",
   "module": "src/main.ts",
   "bin": {
     "umbel": "./dist/umbel"
@@ -14,24 +15,26 @@
     "test:unit": "bun test --timeout 60000 test/unit",
     "test:integration": "bun test --timeout 60000 test/integration",
     "test:e2e": "bun test --timeout 60000 test/e2e",
-    "test:smoke": "bun test ./test/smoke/claude/*.smoke.ts ./test/smoke/codex/*.smoke.ts ./test/smoke/gemini/*.smoke.ts",
+    "test:smoke": "bun test ./test/smoke/*/*.smoke.ts",
     "test:smoke:claude": "bun test ./test/smoke/claude/*.smoke.ts",
     "test:smoke:codex": "bun test ./test/smoke/codex/*.smoke.ts",
     "test:smoke:gemini": "bun test ./test/smoke/gemini/*.smoke.ts",
-    "lint": "biome check src test",
-    "lint:fix": "biome check --write src test",
+    "test:smoke:opencode": "bun test ./test/smoke/opencode/*.smoke.ts",
+    "test:smoke:agy": "bun test ./test/smoke/agy/*.smoke.ts",
+    "lint": "biome check src test scripts",
+    "lint:fix": "biome check --write src test scripts",
     "typecheck": "tsc --noEmit",
     "check": "bun run typecheck && bun run lint && bun run test"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.0.0",
-    "yaml": "^2.6.0",
-    "zod": "^3.23.0"
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "yaml": "^2.9.1",
+    "zod": "^4"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.4.15",
-    "@types/bun": "latest",
-    "@types/node": "^25.9.1",
+    "@biomejs/biome": "^2.6.12",
+    "@types/bun": "~1.3.14",
+    "@types/node": "^25.9.13",
     "typescript": "^6.0.3"
   },
   "engines": {
