@@ -1,4 +1,4 @@
-import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { SessionNotFoundError } from '../core/errors.ts';
@@ -91,6 +91,20 @@ export async function writeDead(
   const dir = eventsDir(name, env);
   await mkdir(dir, { recursive: true });
   await writeJson(dir, 'dead', DeadEventSchema.parse(event));
+}
+
+// umbel typed a prompt that starts a turn. Every provider gets this mark, so a
+// turn reads open from the send until the next stop even where the CLI reports
+// no turn start of its own (codex, gemini, agy). The log line keeps the event
+// timeline whole.
+export async function markSent(
+  name: string,
+  env: Record<string, string | undefined> = {},
+): Promise<void> {
+  const dir = eventsDir(name, env);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, 'sent'), '');
+  await appendFile(join(dir, 'log'), `${BigInt(Date.now()) * 1_000_000n} sent\n`);
 }
 
 // null when the worker has not been found dead, or when the record on disk is

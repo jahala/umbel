@@ -639,20 +639,20 @@ const codexProvider: AgentProvider = {
     };
   },
 
-  // codex creates the rollout when the first turn starts, before any hook has
-  // fired (and, when the hooks dialog was declined, before any ever will). The
-  // shared CODEX_HOME holds every worker's rollouts, so the cwd in session_meta
-  // is what tells this worker's file apart. codex records the resolved path.
+  // codex creates the rollout when the first turn starts, before its Stop hook
+  // fires. The shared CODEX_HOME holds every worker's rollouts, and workers in
+  // one cwd share every field but the id, so session_meta's `id` (the
+  // session_id SessionStart bound, seen equal on 0.154.0) names this worker's.
   transcriptSearch({ stateDir }) {
     return {
       dirs: [join(stateDir, 'codex-home', 'sessions')],
       depth: 3,
       prefix: 'rollout-',
       suffix: '.jsonl',
-      belongs(firstLine: string, realCwd: string): boolean {
+      belongs(firstLine: string, workerSession: string): boolean {
         const record = asObject(parseLine(firstLine));
         const payload = record === null ? null : asObject(record.payload);
-        return payload !== null && payload.cwd === realCwd;
+        return payload !== null && payload.id === workerSession;
       },
     };
   },

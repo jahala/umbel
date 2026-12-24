@@ -10,7 +10,7 @@
 | v2 | v3 | Why |
 |---|---|---|
 | Claude Code only | Provider abstraction with `ClaudeProvider`, `CodexProvider`, `GeminiProvider` | Codex and Gemini have near-identical hook lifecycles to Claude; the four points of provider-specific behavior can be cleanly abstracted (see §4) |
-| Spawn-time JSONL discovery (`discoverSessionJsonl`) | Lazy resolution: `events/transcript-path` from the Stop payload, else the provider's transcript search | Real claude doesn't write the transcript until first message — discovery at spawn-time is impossible. The hook payload contains `transcript_path` for free. Codex differs: its rollout exists from the first turn start, so a worker with no stop yet is found by scanning `<CODEX_HOME>/sessions` for the cwd in `session_meta` (umbel#68). |
+| Spawn-time JSONL discovery (`discoverSessionJsonl`) | Lazy resolution: `events/transcript-path` from the Stop payload, else the provider's transcript search | Real claude doesn't write the transcript until first message — discovery at spawn-time is impossible. The hook payload contains `transcript_path` for free. Before the first stop, a worker's transcript is found only by the session id its start event bound (`events/worker-session`): claude's is `<project folder>/<id>.jsonl`, codex's is the rollout whose `session_meta` carries the id (umbel#68). Every session started in one cwd shares a claude project folder and a codex cwd, so the newest file, or the newest with the worker's cwd, can be another worker's; `read` returned one worker's answer for another that way. With no id bound, or a provider whose transcript only a hook names, the read says it cannot find the transcript. |
 | Argv parser: short flags consume next non-dash arg | Short flags are ALWAYS boolean | `umbel -p "prompt"` was eating the prompt. Caught by smoke testing; saved by root-cause investigation. |
 | spawn passes full process.env to tmux | Inherit only an allowlist: what any CLI needs to run as its user, plus the configuration variables the provider names (`ANTHROPIC_*` and `CLAUDE_CONFIG_DIR` for claude, and so on). Anything else is passed explicitly with `--env`/`env:`, a secret by name. The environment reaches the worker through a tmux buffer the launch wrapper reads and deletes. | A worker that inherited the caller's whole environment received every key in it, and `new-session -e K=V` put each value on tmux's argv for the server's whole life (umbel#93, `docs/worker-env-93.md`). The shell-init vars that race the first send-keys are outside the allowlist. |
 | `lastAssistantMessage` walks backward stopping at first non-assistant | Finds last assistant index, then walks back from there | Real claude appends `system`/`last-prompt`/`ai-title`/`permission-mode` metadata AFTER the assistant response. |
@@ -50,10 +50,12 @@ Three faces, one engine, multiple providers:
 │  faces/      cli  |  mcp  |  workflow  |  -p                 │  ← user surfaces
 ├──────────────────────────────────────────────────────────────┤
 │  operations/  spawn  send  wait  status  kill  resolve-jsonl │  ← composition
+│               remote (the verbs over a host)                 │
 ├──────────────────────────────────────────────────────────────┤
 │  adapters/   tmux  fs-state  hooks  fs-watch  jsonl  procs   │  ← I/O wrappers
+│              host-exec  host-state                           │
 ├──────────────────────────────────────────────────────────────┤
-│  core/       types  errors  wait  workflow  id               │  ← pure
+│  core/       types  errors  wait  workflow  id  host         │  ← pure
 │  core/providers/  types  claude  codex  gemini  index        │  ← NEW: provider abstraction
 └──────────────────────────────────────────────────────────────┘
 ```
@@ -127,7 +129,7 @@ A CLI with no hooks but a line protocol declares `stream: { encodePrompt, turnEn
 - `files: [{ path: '<codexHome>/hooks.json', content, shared: true }, { symlinkTo auth.json }, { copyFrom config.toml }]` — `shared` infra, set up idempotently, NOT recorded in `providerFiles` or cleaned on kill
 - `stopEventName: 'Stop'`
 - `parseTranscript`: Codex JSONL envelope (`event_msg` items; the turn text is `task_complete.last_agent_message`, an `item_completed` AgentMessage, or `agent_message` in older rollouts)
-- No equivalent of `--session-id` for transcript filename — the hook payload's `transcript_path` is the source of truth (may be `null` per Codex docs). It is not the only source: codex creates `<CODEX_HOME>/sessions/<yyyy>/<mm>/<dd>/rollout-*.jsonl` when the first turn starts, before `SessionStart`/`Stop`, and not at all when the hooks-review dialog was declined. The provider declares `transcriptSearch` for that tree; the search matches the worker cwd in the rollout's `session_meta` (the resolved path), because one `CODEX_HOME` holds every worker's rollouts (umbel#68).
+- No equivalent of `--session-id` for transcript filename — the hook payload's `transcript_path` is the source of truth (may be `null` per Codex docs). It is not the only source: codex creates `<CODEX_HOME>/sessions/<yyyy>/<mm>/<dd>/rollout-*.jsonl` when the first turn starts, before `SessionStart`/`Stop`, and not at all when the hooks-review dialog was declined. The provider declares `transcriptSearch` for that tree; the search matches the session id `SessionStart` bound against `session_meta`'s `id`, because one `CODEX_HOME` holds every worker's rollouts and workers in one cwd differ only by id (umbel#68). A worker whose hooks never ran has no bound id, so its rollout is not searched for.
 - `extractActions`: reads `event_msg/item_completed` (`CommandExecution` = command + status + exit code, `FileChange` = per-file add/update/delete, `McpToolCall` = server/tool + error). Older rollouts are read from `response_item` `function_call`/`custom_tool_call` and `event_msg/patch_apply_end`. The normalized items win when present, so a call is never counted twice. Script-level failures (a patch that does not verify, a thrown script) write no item, so `custom_tool_call_output` is checked for `Script failed`, `Script error:` and `apply_patch verification failed`.
 
 ### GeminiProvider (`src/core/providers/gemini.ts`)
@@ -182,7 +184,7 @@ touch "$state/events/stop"
 printf '%s stop\n' "$(date +%s%N)" >> "$state/events/log"
 ```
 
-`bind.sh` (`BIND_HOOK_SCRIPT`, also global) runs from each provider's start event (`SessionStart` for claude and codex, the first plugin event for opencode). It writes `session_id` to `events/worker-session` only when the file does not exist, so the binding is the session umbel launched, never a later one. Claude fires it at launch; codex's TUI fires it when the first turn starts; opencode's plugin binds its first event. `notify.sh` applies the same guard. Every hook appends `<nanosecond timestamp> <event>` to `events/log` (`bind`, `turn-start`, `stop`, `notify`), the timeline `umbel logs` prints; a line written by an older umbel holds only the timestamp and still prints. With nothing bound, or an event whose id cannot be read, hooks behave as they did before the binding existed, so a missing `jq` never silences a worker. Gemini has no start-event binding yet (it cannot be run on this account), so its hooks stay ungated: a known gap. Claude's `SessionStart` runs `bind.sh rebind`, which replaces the id: a claude the worker starts has no umbel settings, so every claude start event is the worker's own, and `/clear` gives it a new id. codex and opencode bind first-writer-wins, so a codex or opencode worker that starts a new session of its own (`/new`) stops reporting stops; respawn it instead.
+`bind.sh` (`BIND_HOOK_SCRIPT`, also global) runs from each provider's start event (`SessionStart` for claude and codex, the first plugin event for opencode). It writes `session_id` to `events/worker-session` only when the file does not exist, so the binding is the session umbel launched, never a later one. Claude fires it at launch; codex's TUI fires it when the first turn starts; opencode's plugin binds its first event. `notify.sh` applies the same guard. Every hook appends `<nanosecond timestamp> <event>` to `events/log` (`bind`, `turn-start`, `stop`, `notify`, and `sent` from `send` itself), the timeline `umbel logs` prints; a line written by an older umbel holds only the timestamp and still prints. With nothing bound, or an event whose id cannot be read, hooks behave as they did before the binding existed, so a missing `jq` never silences a worker. Gemini has no start-event binding yet (it cannot be run on this account), so its hooks stay ungated: a known gap. Claude's `SessionStart` runs `bind.sh rebind`, which replaces the id: a claude the worker starts has no umbel settings, so every claude start event is the worker's own, and `/clear` gives it a new id. codex and opencode bind first-writer-wins, so a codex or opencode worker that starts a new session of its own (`/new`) stops reporting stops; respawn it instead.
 
 ## 7. Session lifecycle
 
@@ -227,7 +229,7 @@ steps:
 
 ### MCP
 
-`umbel_spawn` tool gains `provider` and `env` fields. Same MCP server, same engine.
+`umbel_spawn` tool gains `provider`, `env` and `host` fields. Same MCP server, same engine.
 
 ### Worker environment
 
@@ -270,10 +272,12 @@ billing, so don't export keys you don't want used.
 │     ├─ worker-session            # NEW (umbel#118): the session id bound at startup
 │     └─ log
 ├─ hooks/stop.sh
+├─ hosts.json                      # hosts a caller added: {kind: exec, name, command}
+├─ remote/<name>.json              # a session on a host: {host, session}
 └─ workflows/<run-id>/
 ```
 
-`provider-files/` records what we wrote where, so kill can clean up.
+`provider-files/` records what we wrote where, so kill can clean up. A session on a host keeps its `sessions/<name>/` on that host; this state root holds only its `remote/` record, which `kill --purge` and `prune` remove with it.
 
 ## 10. Session meta.json schema
 
@@ -355,7 +359,7 @@ These get answered when we build each provider.
 
 ## 15. What v3 does NOT do
 
-- No remote/distributed sessions
+- No distributed sessions: one worker runs on one host, and the caller still owns the graph. A worker can run on a host other than this machine: `spawn --host NAME` runs it on an exec host (a command prefix that runs another umbel), and every verb follows the session there with the same results and exit codes (`operations/remote.ts`, `docs/cli-reference.md#host`). A cloud host is planned as the next variant of the same seam. `attach` stays local, and a prefix that re-splits its arguments through a shell (ssh) is not a host yet.
 - No web UI; `umbel status` / `umbel logs` are the UI
 - No automatic worktree management
 - No keystone retry/circuit-breaker primitives

@@ -113,7 +113,9 @@ export interface Usage {
 // Declared by providers whose transcript exists before the first lifecycle hook
 // names it. The adapter walks `dirs` and reads each candidate's first line;
 // the provider stays pure. `belongs` is total: an unreadable line is not a
-// match, never a throw.
+// match, never a throw. It matches on the worker's own session id, the one its
+// start event bound: workers in one cwd share every other field, so anything
+// less can hand one worker another's transcript.
 
 export interface TranscriptSearch {
   readonly dirs: readonly string[];
@@ -122,9 +124,8 @@ export interface TranscriptSearch {
   readonly depth?: number;
   readonly prefix?: string;
   readonly suffix?: string;
-  // Does the file's first line name this worker? `realCwd` is the worker's
-  // resolved cwd: CLIs record the realpath (`/private/tmp/x` for `/tmp/x`).
-  belongs?(firstLine: string, realCwd: string): boolean;
+  // Does the file's first line name this worker's session id?
+  belongs(firstLine: string, workerSession: string): boolean;
 }
 
 export interface AgentProvider {
@@ -236,8 +237,9 @@ export interface AgentProvider {
   // Optional: where this provider writes transcripts before a hook names one
   // (codex: <stateDir>/codex-home/sessions/<yyyy>/<mm>/<dd>/rollout-*.jsonl).
   // The operations layer scans it when neither meta.jsonlPath nor the hook's
-  // transcript-path is set, so `actions`/`read` answer mid-turn (umbel#68).
-  // PURE. Omit when only a hook can name the transcript.
+  // transcript-path is set and the worker's session id is bound, so
+  // `actions`/`read` answer mid-turn (umbel#68). PURE. Omit when only a hook
+  // can name the transcript.
   transcriptSearch?(opts: { stateDir: string; cwd: string }): TranscriptSearch;
 
   // Optional: the directory beside the transcript where this provider writes

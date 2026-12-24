@@ -8,12 +8,20 @@ export interface RunOpts {
   timeoutMs?: number;
 }
 
-// Run a command, capture stdout. Throws on non-zero exit or a timeout.
+export interface Executed {
+  stdout: string;
+  stderr: string;
+  code: number;
+}
+
+// Run a command and return what it printed and its exit code, whatever the
+// code. Throws when the command cannot start or does not answer in time.
 // Side-effect at the edge.
-export async function run(argv: readonly string[], opts?: RunOpts): Promise<string> {
+export async function execute(argv: readonly string[], opts?: RunOpts): Promise<Executed> {
   const proc = Bun.spawn([...argv], {
     ...(opts?.cwd !== undefined ? { cwd: opts.cwd } : {}),
     ...(opts?.env !== undefined ? { env: opts.env } : {}),
+    stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -40,10 +48,16 @@ export async function run(argv: readonly string[], opts?: RunOpts): Promise<stri
       }
       output = raced;
     }
-    const [out, err, code] = output;
-    if (code !== 0) throw new Error(`command failed (exit ${code}): ${argv.join(' ')}\n${err}`);
-    return out;
+    const [stdout, stderr, code] = output;
+    return { stdout, stderr, code };
   } finally {
     clearTimeout(timer);
   }
+}
+
+// Run a command, capture stdout. Throws on non-zero exit or a timeout.
+export async function run(argv: readonly string[], opts?: RunOpts): Promise<string> {
+  const { stdout, stderr, code } = await execute(argv, opts);
+  if (code !== 0) throw new Error(`command failed (exit ${code}): ${argv.join(' ')}\n${stderr}`);
+  return stdout;
 }

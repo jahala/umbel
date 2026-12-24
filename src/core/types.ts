@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { HostNameSchema } from './host.ts';
 
 // ---------------------------------------------------------------------------
 // Branded session name
@@ -167,6 +168,8 @@ export const WorkerSpecSchema = z.object({
   // Per-worker environment overrides, merged over the inherited environment.
   // Values may be literals or {fromEnv} references (resolved at spawn time).
   env: z.record(z.string(), EnvValueSchema).optional(),
+  // Where the worker runs: a host added with `umbel host add`, or `local`.
+  host: HostNameSchema.optional(),
 });
 
 export const OutputSpecSchema = z.union([

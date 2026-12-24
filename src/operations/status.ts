@@ -118,14 +118,16 @@ async function enrich(
     : paneRead.then((p) =>
         p.exists && !p.dead ? d.git.workspace(session.cwd, session.baseHead) : null,
       );
-  const [pane, dead, logMtime, notifMtime, stopMtime, turnStartMtime] = await Promise.all([
-    paneRead,
-    d.fs.readDead(session.name, env),
-    fileMtime(join(eventsDir, 'log')),
-    fileMtime(join(eventsDir, 'notification')),
-    fileMtime(join(eventsDir, 'stop')),
-    session.turnStartEvent === undefined ? 0 : fileMtime(join(eventsDir, session.turnStartEvent)),
-  ]);
+  const [pane, dead, logMtime, notifMtime, stopMtime, turnStartMtime, sentMtime] =
+    await Promise.all([
+      paneRead,
+      d.fs.readDead(session.name, env),
+      fileMtime(join(eventsDir, 'log')),
+      fileMtime(join(eventsDir, 'notification')),
+      fileMtime(join(eventsDir, 'stop')),
+      session.turnStartEvent === undefined ? 0 : fileMtime(join(eventsDir, session.turnStartEvent)),
+      fileMtime(join(eventsDir, 'sent')),
+    ]);
 
   // Alive is the pane, not the session: remain-on-exit keeps a dead worker's
   // session standing, and has-session would call that running.
@@ -217,8 +219,8 @@ async function enrich(
     entry.alive,
     entry.needsInput,
     entry.needsInputReason,
-    session.turnStartEvent !== undefined,
-    turnStartMtime,
+    session.turnStartEvent !== undefined || sentMtime > 0,
+    Math.max(turnStartMtime, sentMtime),
     stopMtime,
   );
   return entry;
@@ -228,9 +230,10 @@ async function enrich(
 // a person (a permission, a question) is input even mid-turn. claude's
 // done-and-idle prompt is a notification too, but it means the worker finished
 // and waits for its next prompt, so it reads idle. Only a provider that signals
-// turn starts can tell a turn in progress from an idle prompt, so the rest
-// answer `alive`. A stop landing in the same millisecond as its turn start wins
-// the tie: the turn has ended.
+// turn start, or a worker umbel has sent a prompt to (events/sent, written by
+// every send that opens a turn), can tell a turn in progress from an idle
+// prompt; a worker with neither answers `alive`. A stop landing in the same
+// millisecond as its turn start wins the tie: the turn has ended.
 function workerState(
   alive: boolean,
   needsInput: boolean,
@@ -257,9 +260,7 @@ async function readFileSafe(path: string): Promise<string> {
 // stop hook captured, then the one meta already holds, then a single discovery
 // scan. No waiting: a status call must answer now, and a session with no
 // transcript yet simply has no request in flight. Discovery is for a live worker
-// only, and only where a scan can name the worker's own file: codex's rollout
-// search, or claude's project directory. Every other provider's transcript is
-// unnamed or export-only, and a guess would read another worker's.
+// only; discoverTranscriptPath decides which workers a scan can name.
 async function transcriptPath(
   session: Session,
   provider: AgentProvider | undefined,
@@ -270,7 +271,6 @@ async function transcriptPath(
   const known = await knownTranscriptPath(session.name, session.jsonlPath, env, d);
   if (known !== '') return known;
   if (!discover || provider === undefined) return undefined;
-  if (provider.transcriptSearch === undefined && provider.name !== 'claude') return undefined;
   try {
     return await discoverTranscriptPath({
       name: session.name,

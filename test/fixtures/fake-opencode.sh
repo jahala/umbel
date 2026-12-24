@@ -33,6 +33,12 @@
 
 set -euo pipefail
 
+# Sleep for a whole number of milliseconds. Plain bash arithmetic: bc is not in
+# every image the suite runs in (Debian slim lacks it).
+sleep_ms() {
+  sleep "$(printf '%d.%03d' "$(($1 / 1000))" "$(($1 % 1000))")"
+}
+
 DELAY="${FAKE_OPENCODE_DELAY:-0}"
 SESSION_ID="${UMBEL_SESSION_ID:-fake-opencode-session}"
 FAKE_SESSION_ID="ses_fake123"
@@ -131,13 +137,13 @@ process_turn() {
   fire_turn_start
   write_export "$OPEN_EXPORT"
   if [[ "$DELAY" -gt 0 ]]; then
-    sleep "$(echo "scale=3; $DELAY / 1000" | bc)"
+    sleep_ms "$DELAY"
   fi
   # The plugin's stop can land before the turn's last message does (umbel#167).
   fire_stop
   local final_after="${FAKE_OPENCODE_FINAL_AFTER_MS:-0}"
   if [[ "$final_after" -gt 0 ]]; then
-    sleep "$(echo "scale=3; $final_after / 1000" | bc)"
+    sleep_ms "$final_after"
     write_export "$FINAL_EXPORT"
     touch "$(events_dir)/final-export"
   fi

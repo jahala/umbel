@@ -57,8 +57,9 @@
 #   FAKE_CLAUDE_BACKGROUND_CMD optional, a shell command the worker starts once,
 #                         through `<shell> -c`, and leaves running across the turn
 #                         as a background Bash tool call does (e.g. `sleep 30`)
-#   FAKE_CLAUDE_BIND_HOOK optional, exec this (bind.sh) at startup with a
-#                         SessionStart payload carrying the worker's own id
+#   FAKE_CLAUDE_NO_START_EVENT optional, 1 = never run the SessionStart hook the
+#                         settings register, as when it cannot reach bind.sh (no
+#                         jq): the worker's id is never bound
 #   FAKE_CLAUDE_NESTED_HOOK optional, exec this (stop.sh) mid-turn under another
 #                         session id: a CLI the worker started, holding the same
 #                         UMBEL_* environment (jahala/umbel#118)
@@ -74,10 +75,16 @@
 #   FAKE_CLAUDE_MODEL     optional, the model recorded on that entry
 #   FAKE_CLAUDE_CLEAR_SESSION_ID optional, a session id: a /clear prompt starts a
 #                         new session, as real claude does: a new id, SessionStart
-#                         through bind.sh rebind, and a new transcript file for
+#                         through the registered hook, and a new transcript file for
 #                         every later turn (umbel#141)
 
 set -euo pipefail
+
+# Sleep for a whole number of milliseconds. Plain bash arithmetic: bc is not in
+# every image the suite runs in (Debian slim lacks it).
+sleep_ms() {
+  sleep "$(printf '%d.%03d' "$(($1 / 1000))" "$(($1 % 1000))")"
+}
 
 # JSON-encode one string for a transcript line. jq ships with what umbel
 # already requires; an interpreter is not, and may be missing (umbel#81).
@@ -157,7 +164,6 @@ stop_movers() {
 trap stop_movers EXIT
 SESSION_ID="${UMBEL_SESSION_ID:-fake-session}"
 CLEAR_SESSION_ID="${FAKE_CLAUDE_CLEAR_SESSION_ID:-}"
-BIND_HOOK="${FAKE_CLAUDE_BIND_HOOK:-}"
 NESTED_HOOK="${FAKE_CLAUDE_NESTED_HOOK:-}"
 NESTED_SESSION_ID="${FAKE_CLAUDE_NESTED_SESSION_ID:-nested-session}"
 NESTED_TRANSCRIPT="${FAKE_CLAUDE_NESTED_TRANSCRIPT:-}"
@@ -185,9 +191,23 @@ for arg in "$@"; do
   prev="$arg"
 done
 TURN_START_HOOK=''
+START_HOOK=''
 if [[ -n "$SETTINGS_JSON" ]]; then
   TURN_START_HOOK=$(printf '%s' "$SETTINGS_JSON" | jq -r '.hooks.UserPromptSubmit[0].hooks[0].command // empty' 2>/dev/null || true)
+  START_HOOK=$(printf '%s' "$SETTINGS_JSON" | jq -r '.hooks.SessionStart[0].hooks[0].command // empty')
 fi
+if [[ "${FAKE_CLAUDE_NO_START_EVENT:-}" == "1" ]]; then START_HOOK=''; fi
+
+# claude fires SessionStart at launch, before any prompt and before its
+# transcript file exists (seen on 2.1.332), and again for each new session a
+# /clear starts. The registered command carries its own arguments
+# (`bind.sh rebind`), so it runs through a shell as claude runs it.
+fire_session_start() {
+  if [[ -n "$START_HOOK" ]]; then
+    printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","hook_event_name":"SessionStart","source":"%s"}' \
+      "${SESSION_ID}" "${JSONL_FILE}" "$(pwd)" "$1" | sh -c "$START_HOOK"
+  fi
+}
 
 set_jsonl_file() {
   if [[ -n "${FAKE_CLAUDE_JSONL_DIR:-}" ]]; then
@@ -215,10 +235,7 @@ fi
 touch "${JSONL_FILE}"
 
 # The provider's start event binds the worker's own id before any turn runs.
-if [[ -n "$BIND_HOOK" && -x "$BIND_HOOK" ]]; then
-  printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","hook_event_name":"SessionStart","source":"startup"}' \
-    "${SESSION_ID}" "${JSONL_FILE}" "$(pwd)" | bash "$BIND_HOOK"
-fi
+fire_session_start startup
 
 fire_hook() {
   if [[ -n "${FAKE_CLAUDE_HOOK:-}" && -x "${FAKE_CLAUDE_HOOK}" ]]; then
@@ -269,7 +286,7 @@ write_turn() {
   # idle worker unless the pane is read (umbel#129).
   if [[ -n "$ERROR_LINE" ]]; then
     if [[ "$ERROR_MS" -gt 0 ]]; then
-      sleep "$(echo "scale=3; $ERROR_MS / 1000" | bc)"
+      sleep_ms "$ERROR_MS"
     fi
     echo "$ERROR_LINE"
     if [[ -n "$ERROR_IDLE" ]]; then
@@ -285,7 +302,7 @@ write_turn() {
   # the Notification hook it uses for any other input wait (umbel#75).
   if [[ -n "$LIMIT_FILE" ]]; then
     if [[ "$LIMIT_MS" -gt 0 ]]; then
-      sleep "$(echo "scale=3; $LIMIT_MS / 1000" | bc)"
+      sleep_ms "$LIMIT_MS"
     fi
     cat "$LIMIT_FILE"
     if [[ -n "$NOTIFY_HOOK" && -x "$NOTIFY_HOOK" ]]; then
@@ -300,7 +317,7 @@ write_turn() {
   if [[ "$INFLIGHT_MS" -gt 0 ]]; then
     printf '{"type":"api-request","timestamp":"%s","querySource":"repl_main_thread","params":{"model":"fake"}}\n' \
       "$now" >> "$JSONL_FILE"
-    sleep "$(echo "scale=3; $INFLIGHT_MS / 1000" | bc)"
+    sleep_ms "$INFLIGHT_MS"
   fi
 
   # Dies mid-turn: nothing more on the transcript, no hook, so the only record
@@ -308,7 +325,7 @@ write_turn() {
   # printed at the moment of death, after the sleep, so a snapshot taken from
   # the dead pane can be told apart from one sampled earlier while it was alive.
   if [[ "$DIE_MS" -gt 0 && ( -z "$DIE_ON" || "$prompt" == *"$DIE_ON"* ) ]]; then
-    sleep "$(echo "scale=3; $DIE_MS / 1000" | bc)"
+    sleep_ms "$DIE_MS"
     echo "dying now"
     if [[ -n "$DIE_SIGNAL" ]]; then
       kill -s "$DIE_SIGNAL" $$
@@ -326,11 +343,11 @@ write_turn() {
       subagent_writer "$subagent_dir" &
       SUBAGENT_WRITER_PID=$!
     fi
-    sleep "$(echo "scale=3; $SUBAGENT_MS / 1000" | bc)"
+    sleep_ms "$SUBAGENT_MS"
   fi
 
   if [[ "$HANG_MS" -gt 0 ]]; then
-    sleep "$(echo "scale=3; $HANG_MS / 1000" | bc)"
+    sleep_ms "$HANG_MS"
   fi
 
   if [[ "$PANE_MS" -gt 0 ]]; then
@@ -338,17 +355,17 @@ write_turn() {
       pane_painter &
       PANE_PAINTER_PID=$!
     fi
-    sleep "$(echo "scale=3; $PANE_MS / 1000" | bc)"
+    sleep_ms "$PANE_MS"
   fi
 
   # Sleep if requested
   if [[ "$DELAY" -gt 0 ]]; then
-    sleep "$(echo "scale=3; $DELAY / 1000" | bc)"
+    sleep_ms "$DELAY"
   fi
 
   if [[ "$LATE_FINAL_MS" -gt 0 && -n "$LATE_NO_TOOL" ]]; then
     fire_hook
-    sleep "$(echo "scale=3; $LATE_FINAL_MS / 1000" | bc)"
+    sleep_ms "$LATE_FINAL_MS"
     printf '{"type":"assistant","message":{"id":"m-final-%s","role":"assistant","content":[{"type":"thinking","thinking":"done"}],"stop_reason":"end_turn"},"timestamp":"%s"}\n' \
       "$$" "$now" >> "$JSONL_FILE"
     printf '{"type":"assistant","message":{"id":"m-final-%s","role":"assistant","content":[{"type":"text","text":%s}],"stop_reason":"end_turn"},"timestamp":"%s"}\n' \
@@ -364,7 +381,7 @@ write_turn() {
     printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]},"timestamp":"%s"}\n' \
       "$now" >> "$JSONL_FILE"
     fire_hook
-    sleep "$(echo "scale=3; $LATE_FINAL_MS / 1000" | bc)"
+    sleep_ms "$LATE_FINAL_MS"
     printf '{"type":"assistant","message":{"id":"m-final-%s","role":"assistant","content":[{"type":"thinking","thinking":"done"}],"stop_reason":"end_turn"},"timestamp":"%s"}\n' \
       "$$" "$now" >> "$JSONL_FILE"
     printf '{"type":"assistant","message":{"id":"m-final-%s","role":"assistant","content":[{"type":"text","text":%s}],"stop_reason":"end_turn"},"timestamp":"%s"}\n' \
@@ -382,7 +399,7 @@ write_turn() {
     printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","hook_event_name":"Stop"}' \
       "${NESTED_SESSION_ID}" "${NESTED_TRANSCRIPT}" "$(pwd)" | bash "$NESTED_HOOK"
     if [[ "$POST_NESTED_MS" -gt 0 ]]; then
-      sleep "$(echo "scale=3; $POST_NESTED_MS / 1000" | bc)"
+      sleep_ms "$POST_NESTED_MS"
     fi
   fi
 
@@ -414,10 +431,7 @@ while IFS= read -r line || [[ -n "${line:-}" ]]; do
     SESSION_ID="$CLEAR_SESSION_ID"
     set_jsonl_file
     touch "${JSONL_FILE}"
-    if [[ -n "$BIND_HOOK" && -x "$BIND_HOOK" ]]; then
-      printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","hook_event_name":"SessionStart","source":"clear"}' \
-        "${SESSION_ID}" "${JSONL_FILE}" "$(pwd)" | bash "$BIND_HOOK" rebind
-    fi
+    fire_session_start clear
     continue
   fi
   fire_turn_start

@@ -21,6 +21,7 @@ umbel --version                  Show version (0.0.1)
 | 0 | Success |
 | 1 | Generic error (session dead, tmux failure, hook timeout, session not created, provider has no unattended mode) |
 | 2 | Usage error (bad flags, missing required argument, unknown verb, unsupported option for provider) |
+| 69 | Host unreachable — a host's command could not run, did not answer in time, or answered with something that is not umbel's (`HostUnreachableError`). Any verb on a session that runs on a host can return it. |
 | 122 | `wait` provider-error — a provider error on the pane, then stillness |
 | 123 | `wait` idle — pane, events directory and transcript tree all still for `--idle-timeout`, with no model request in flight |
 | 124 | `wait` timeout — hard deadline hit |
@@ -28,7 +29,9 @@ umbel --version                  Show version (0.0.1)
 | 126 | `wait` input — worker is blocked waiting for input (permission prompt / elicitation). Also `spawn` refused because the CLI needs a person to sign in: the same class, blocked. |
 | 130 | SIGINT — operation aborted by the user |
 
-The mapping lives in `errorExitCode`, `WAIT_EXIT_CODES` (`src/core/wait-reasons.ts`) and `SPAWN_EXIT_CODES` (`src/faces/cli.ts`). `WAIT_EXIT_CODES` is tested against the runner contract in jahala/plotplot; the wait section says how its pin is updated.
+The mapping lives in `errorExitCode` (`src/faces/cli.ts`), `WAIT_EXIT_CODES` (`src/core/wait-reasons.ts`), `SPAWN_EXIT_CODES` (`src/core/spawn-refusals.ts`) and `HOST_UNREACHABLE_EXIT_CODE` (`src/core/errors.ts`).
+
+With `--json`, a verb that fails prints one line on stderr instead of `umbel: <message>`: `{"error": "<class>", "message": "..."}`, where `<class>` is the error's name, such as `SessionNotFoundError`. The exit code is the same. This is how umbel reads a failure back from a host: exit code 1 is shared by most error classes, so the name says which one it was. `WAIT_EXIT_CODES` is tested against the runner contract in jahala/plotplot; the wait section says how its pin is updated.
 
 ## Lifecycle
 
@@ -47,7 +50,7 @@ Every verb answers `umbel <verb> --help` with its own page. The sections below a
 Create a named tmux session running a provider CLI interactively. The session is registered in `~/.umbel/sessions/<name>/meta.json` and appears in tmux as `umbel-<name>`.
 
 ```
-umbel spawn [--name NAME] [--cwd PATH] [--provider PROVIDER] [--model MODEL] [--allowed-tools TOOLS] [--env KEY[=VALUE]]...
+umbel spawn [--name NAME] [--cwd PATH] [--provider PROVIDER] [--model MODEL] [--allowed-tools TOOLS] [--env KEY[=VALUE]]... [--host HOST] [--json]
 ```
 
 **Flags**
@@ -62,6 +65,8 @@ umbel spawn [--name NAME] [--cwd PATH] [--provider PROVIDER] [--model MODEL] [--
 | `--permission-mode MODE` | unset | Claude permission mode (`default`/`acceptEdits`/`bypassPermissions`/`plan`). **Claude only** (usage error otherwise), except `bypassPermissions` which codex also accepts. For the plain "nobody is watching" case prefer `--unattended`, which is provider-neutral; use this flag when you need a *specific* claude posture such as `acceptEdits` or `plan`. An explicit mode wins over `--unattended`. |
 | `--unattended` | off | No human is present: suppress every prompt the provider would raise. Maps per-provider — claude `permissions.defaultMode=bypassPermissions`, codex `--dangerously-bypass-approvals-and-sandbox`, gemini `--approval-mode yolo --skip-trust`, opencode `--auto`. A provider with no unattended mode is **refused at spawn** (exit 1) rather than accepted and left to wedge on a prompt later. Safety for unattended work is the surrounding architecture — disposable worktree, publish through a gate, quarantine — never the prompt. |
 | `--env KEY=VALUE`, `--env KEY` | — | Give the worker a variable (repeatable). `KEY=VALUE` sets it; a bare `KEY` passes umbel's own `$KEY` by name, which keeps a secret's value off every command line. Wins over what the worker inherits (see [Worker environment](#worker-environment)). Not persisted to `meta.json`. |
+| `--host HOST` | `local` | Run the worker on a host added with [`umbel host add`](#host). Every later verb follows the session there. A host takes `--env KEY` only; `--env KEY=VALUE` is refused (exit 2), since the value could only reach the host on a command line. |
+| `--json` | off | Print `{session, jsonlPath}` as one JSON object: the session as `meta.json` records it, on the host it runs on. |
 
 **Output:** `spawned: <name>` on stdout.
 
@@ -183,7 +188,7 @@ Block until a session reaches a condition. Default: wait for the Stop hook to fi
 A `dead` result carries the evidence: `exitCode`, the status the worker's process exited with, and `paneSnapshot`, its last screen. `exitCode` comes from `events/exit`, written by umbel's launch wrapper as the process ends, with tmux's pane status as the fallback when that record is absent. The screen is read from the pane itself, which `remain-on-exit` keeps after the process is gone, so it is exactly what stood there at the death, not a sample taken shortly before it. A worker killed by a signal exits with no status: `exitCode` is absent and `message` names the signal.
 
 ```
-umbel wait [--json] [--since N] <name> [--until stop|file|pattern] [--file PATH] [--pattern REGEX] [--timeout DURATION] [--idle-timeout DURATION]
+umbel wait [--json] [--since N] [--notified-since N] <name> [--until stop|file|pattern] [--file PATH] [--pattern REGEX] [--timeout DURATION] [--idle-timeout DURATION]
 ```
 
 **Positionals**
@@ -196,8 +201,9 @@ umbel wait [--json] [--since N] <name> [--until stop|file|pattern] [--file PATH]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--json` | off | Emit one JSON object to stdout instead of the human-readable stderr output. The exit code is the same as without `--json`. `reason` is always present. `message` comes with `input` (the prompt), `idle` (the still sources), `provider-error` (the error line) and `stop` (a handback that had not landed within 5 s); `inputReason` comes with `input` (`permission`, `idle`, `question`, or `sign-in`); `exitCode` and `paneSnapshot` come with `dead`; `paneSnapshot` comes with `timeout`; `runningCommands` and `usage` come with `stop`. When the pane is showing the provider's usage-limit dialog, an `input` result's `message` is that dialog's own line instead of the hook's text; when the pane is showing the provider's own error line (a refused turn), it is that line, and a limit line wins when both show. |
+| `--json` | off | Emit one JSON object to stdout instead of the human-readable stderr output. The exit code is the same as without `--json`. `reason` is always present. `message` comes with `input` (the prompt), `idle` (the still sources), `provider-error` (the error line) and `stop` (a handback that had not landed within 5 s); `inputReason` comes with `input` (`permission`, `idle`, `question`, or `sign-in`); `exitCode` and `paneSnapshot` come with `dead`; `paneSnapshot` and `notificationSince` (the prompt baseline for `--notified-since`) come with `timeout`; `runningCommands` and `usage` come with `stop`. When the pane is showing the provider's usage-limit dialog, an `input` result's `message` is that dialog's own line instead of the hook's text; when the pane is showing the provider's own error line (a refused turn), it is that line, and a limit line wins when both show. |
 | `--since N` | 0 | Stop-mtime baseline in milliseconds (the `sinceMtime` value from `umbel send --json`). Makes stop-detection race-free when send and wait run in different processes: `wait` only resolves when the stop file's mtime exceeds N. 0 means no stop has been recorded yet, so any stop after the send resolves the wait. |
+| `--notified-since N` | the wait's start | Prompt baseline in milliseconds: the `notificationSince` a timed-out `wait --json` printed. A caller that waits in rounds (a loop of short `--timeout`s) passes it to the next round, so a permission prompt that lands between two rounds still settles `input`. Without it, each wait takes its baseline when it starts, and a prompt from the gap is missed until the worker asks again. A wait on a host passes it between its own rounds. |
 | `--until stop\|file\|pattern` | `stop` | Condition kind. |
 | `--file PATH` | — | Required when `--until=file`. Path to watch for existence. |
 | `--pattern REGEX` | — | Required when `--until=pattern`. Regex matched against tmux pane output. |
@@ -260,7 +266,7 @@ umbel wait reviewer --until pattern --pattern "All tests passed"
 
 ### status
 
-Show the status table for one session, or every live session. Columns: NAME, STATUS (`busy`/`idle`/`input`/`alive`, or `dead`), RUNNING (commands the worker still has running), REPO (the repository's folder name, `—` when none), WORKSPACE (the worker's branch and what it has done since spawn, one line), MODEL (the spawn's `--model`, else the model the provider reports, else `—`), CWD (truncated to 30 chars), CREATED, LAST activity. CREATED and LAST print local time with the zone's offset, for example `2026-10-22 18:31:09 +0200`; `--json` keeps epoch milliseconds.
+Show the status table for one session, or every live session. Columns: NAME, HOST (`local`, or the host the session runs on), STATUS (`busy`/`idle`/`input`/`alive`, or `dead`), RUNNING (commands the worker still has running), REPO (the repository's folder name, `—` when none), WORKSPACE (the worker's branch and what it has done since spawn, one line), MODEL (the spawn's `--model`, else the model the provider reports, else `—`), CWD (truncated to 30 chars), CREATED, LAST activity. CREATED and LAST print local time with the zone's offset, for example `2026-10-22 18:31:09 +0200`; `--json` keeps epoch milliseconds.
 
 ```
 umbel status [name] [--all] [--repo PATH] [--json]
@@ -280,9 +286,11 @@ umbel status [name] [--all] [--repo PATH] [--json]
 | `--repo PATH` | Keep only the sessions of the repository at `PATH`. Any path inside a repository works, including a linked worktree: spawn records the top-level of the repository's main working tree, so every worktree of one repository matches. Sessions spawned before umbel recorded a repository, and sessions outside git, do not match. |
 | `--json` | Emit the entries as one JSON array instead of the table — for shell/CI watchers that can't call MCP. With no `<name>` it lists live sessions unless `--all` is given. |
 
+A listing holds the local sessions, then the sessions on each host that this state root spawned there. Every entry carries `host`: `local`, or the host's name.
+
 Each entry adds `state`, `needsInput`, `needsInputReason` (`permission` \| `idle` \| `question`), and `pendingTool` to the persisted session fields.
 
-`state` is one word for what the worker is doing. `busy` means a turn is open: the worker's newest turn-start is newer than its newest stop. `idle` means no turn is open, including a worker whose only notification is the done-and-idle prompt (`needsInputReason: idle`). `input` means it is waiting on a person: a permission prompt or a question. `dead` means it is gone. Providers that signal no turn start (codex, gemini, agy) answer `alive`, since busy and idle cannot be told apart. The same word drives the table's STATUS column.
+`state` is one word for what the worker is doing. `busy` means a turn is open: the newer of the worker's turn-start and `events/sent` (written by every `send` that opens a turn) is newer than its newest stop. `idle` means no turn is open, including a worker whose only notification is the done-and-idle prompt (`needsInputReason: idle`). `input` means it is waiting on a person: a permission prompt or a question. `dead` means it is gone. A worker umbel has sent no prompt to, on a provider that signals no turn start (codex, gemini, agy), answers `alive`, since busy and idle cannot be told apart yet. The same word drives the table's STATUS column.
 
 `reportedModel` is the model the provider reports for itself, shown in the MODEL column when the spawn named no `--model`: claude's statusline payload, else the newest turn's usage record in the transcript. It is absent when the spawn named a model, or when the provider reports none.
 
@@ -357,8 +365,8 @@ umbel ls --json | jq -r '.[].name'
 Kill one or more sessions. Each session's tmux process goes; its state directory stays in `~/.umbel/sessions/` as a tombstone: `events/dead` (how it ended, with the pane read before the session was torn down), the event log and the transcript path, so a post-mortem needs nothing else. `read`, `actions`, `capture` and `status <name>` keep answering from the tombstone. `umbel prune` sweeps tombstones.
 
 ```
-umbel kill <name>... [--purge] [--dry-run]
-umbel kill --prefix PREFIX [--repo PATH] [--purge] [--dry-run]
+umbel kill <name>... [--purge] [--dry-run] [--json]
+umbel kill --prefix PREFIX [--repo PATH] [--purge] [--dry-run] [--json]
 ```
 
 **Names and selectors**
@@ -369,7 +377,9 @@ There is no `--all`: killing every session on a machine is the accident `--prefi
 
 **Report and exit code**
 
-Each session prints one line: `killed`, `already dead`, `not found`, or `failed` with the reason. One bad name does not stop the others. Exit code 0 means every session was killed or was already dead; 1 means some name was not found or some kill failed; 2 is a usage error (no names and no selector, or names mixed with a selector).
+Each session prints one line: `killed`, `already dead`, `not found`, or `failed` with the reason. One bad name does not stop the others. Exit code 0 means every session was killed or was already dead; 1 means some name was not found or some kill failed; 2 is a usage error (no names and no selector, or names mixed with a selector). `--json` prints the same report as one array of `{name, outcome, error?}`, with the same exit code.
+
+A name reaches a session on any host; `--purge` there also removes the session's record in `~/.umbel/remote/`. A selector picks local sessions only.
 
 **Positionals**
 
@@ -408,7 +418,7 @@ umbel kill a b c
 
 Sweep tombstones. Removes the state directory and the tmux remains of every dead session: the pane a dead worker leaves standing, and the directory `kill` keeps. A live session is never removed: liveness is read from the pane, because a session whose worker has exited is still a session. After the sweep, nothing answers for that session: `read`, `actions` and `status <name>` are gone with its directory.
 
-`prune` takes the same selectors as `kill`: one or more names, or `--prefix` and/or `--repo`, and a session must match every selector given. Names and selectors cannot be mixed. A live session a selector matches is reported and left alone. With no selector, every dead session is swept.
+`prune` takes the same selectors as `kill`: one or more names, or `--prefix` and/or `--repo`, and a session must match every selector given. Names and selectors cannot be mixed. A live session a selector matches is reported and left alone. With no selector, every dead session is swept, including the dead sessions this state root spawned on a host (see [host](#host)).
 
 ```
 umbel prune [<name>... | --prefix PREFIX [--repo PATH]] [--older-than DURATION] [flags...]
@@ -422,8 +432,11 @@ umbel prune [<name>... | --prefix PREFIX [--repo PATH]] [--older-than DURATION] 
 | `--repo PATH` | off | Sweep only dead sessions of the repository at `PATH`. A worktree path matches its main worktree. |
 | `--older-than DURATION` | off | Grace period. Keep any session that died more recently than this, dated from `events/dead` (or, for a worker nobody waited on, from when it was spawned). Format: `5m`, `30s`, `1h`. Without it, every matching dead session goes. |
 | `--dry-run` | off | Print the targets and remove nothing. |
+| `--json` | off | Print `{removed, kept, live, notFound}` as one JSON object, with the same exit code. |
 
-Prints one `removed <name>` line per swept session (`would remove <name>` with `--dry-run`), a `kept <name> (live)` line for a matched live session, and a `not found <name>` line for a named session umbel holds no record of. The summary is `N removed, M kept`, plus a count of live and not-found names when there are any. Exit code 1 means a named session was not found; 2 means names and selectors were mixed, or a flag lost its value.
+A name reaches a session on any host, and pruning it removes its record in `~/.umbel/remote/` too, as does a name the host no longer knows. A selector, or a plain sweep, takes local tombstones only.
+
+Prints one `removed <name>` line per swept session (`would remove <name>` with `--dry-run`), a `kept <name> (live)` line for a matched live session, and a `not found <name>` line for a named session umbel holds no record of. The summary is `N removed, M kept`, plus a count of live and not-found names when there are any. Exit code 1 means a named session was not found; 2 means names and selectors were mixed, or a flag lost its value; 69 means a host did not answer, and its sessions were left as they were.
 
 **Examples**
 
@@ -446,7 +459,7 @@ umbel prune --repo ~/src/umbel --older-than 1h
 
 ### attach
 
-Attach your terminal to a running session's tmux pane. Hands control directly to tmux; exit with the normal tmux detach key (`Ctrl-b d`). Workers live on their state root's private tmux socket, so a plain `tmux attach` does not see them; `umbel attach` goes to the right socket, and honours `UMBEL_STATE`.
+Attach your terminal to a running session's tmux pane. Hands control directly to tmux; exit with the normal tmux detach key (`Ctrl-b d`). Workers live on their state root's private tmux socket, so a plain `tmux attach` does not see them; `umbel attach` goes to the right socket, and honours `UMBEL_STATE`. A session on a host is refused (exit 2); watch it with `umbel capture`.
 
 ```
 umbel attach <name>
@@ -468,7 +481,7 @@ umbel attach reviewer
 
 ### read
 
-Write the last assistant message from the session's transcript to stdout. The transcript is the path the newest Stop hook recorded (`events/transcript-path`), else the one cached in `meta.json`, else the provider's own transcript found by search. Does not interact with the tmux pane.
+Write the last assistant message from the session's transcript to stdout. The transcript is the path the newest Stop hook recorded (`events/transcript-path`), else the one cached in `meta.json`, else the file named by the session id the worker's start event bound (`events/worker-session`). It never falls back to another file: workers in one cwd share a transcript folder, so a guess can return another worker's answer. Does not interact with the tmux pane.
 
 ```
 umbel read [--json] <name>
@@ -537,7 +550,7 @@ umbel actions fixer
 Write a unified text diff between two turns of a session to stdout. Default: the latest turn vs the one before it. Indices are zero-based; negative indices count from the end (`-1` = latest). Useful in review→fix loops to see only what changed since the previous turn.
 
 ```
-umbel diff <name> [--from N] [--to N]
+umbel diff <name> [--from N] [--to N] [--json]
 ```
 
 **Positionals**
@@ -552,6 +565,7 @@ umbel diff <name> [--from N] [--to N]
 |------|---------|-------------|
 | `--from N` | second-to-last turn | Base turn index (negative counts from end). |
 | `--to N` | last turn | Target turn index (negative counts from end). |
+| `--json` | off | Print `{text}` instead of the bare diff. |
 
 **Examples**
 
@@ -569,7 +583,7 @@ Write the last N lines of the tmux pane to stdout. Uses `tmux capture-pane`. For
 A dead worker's pane outlives its process, so its last screen reads the same as a live one's. Once the session is gone — killed — the screen recorded in `events/dead` is written instead, and a note on stderr says so; stdout carries only the screen either way.
 
 ```
-umbel capture <name> [--lines N]
+umbel capture <name> [--lines N] [--json]
 ```
 
 **Positionals**
@@ -583,6 +597,7 @@ umbel capture <name> [--lines N]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--lines N` | 100 | Number of pane lines to capture. |
+| `--json` | off | Print `{text, source}`: `source` is `pane`, or `dead` for the screen recorded at the session's death. |
 
 **Examples**
 
@@ -595,10 +610,10 @@ umbel capture reviewer --lines 50
 
 ### logs
 
-Print the session event log (`~/.umbel/sessions/<name>/events/log`). Each hook appends one line, `<nanosecond timestamp> <event>`, where the event is `bind`, `turn-start`, `stop` or `notify`. The lines print as recorded, in order, so the log reads as the worker's timeline. A line written by an older umbel holds only the timestamp and still prints.
+Print the session event log (`~/.umbel/sessions/<name>/events/log`). Each hook appends one line, `<nanosecond timestamp> <event>`, where the event is `bind`, `turn-start`, `stop`, `notify`, or `sent` (written by `send` itself when it opens a turn). The lines print as recorded, in order, so the log reads as the worker's timeline. A line written by an older umbel holds only the timestamp and still prints.
 
 ```
-umbel logs <name> [--follow]
+umbel logs <name> [--follow | --json]
 ```
 
 **Positionals**
@@ -611,7 +626,8 @@ umbel logs <name> [--follow]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--follow` / `-f` | false | Poll for new entries and stream them. Interrupted by SIGINT (exit 130). |
+| `--follow` / `-f` | false | Poll for new entries and stream them: every 200 ms locally, every 2 s for a session on a host. Interrupted by SIGINT (exit 130). |
+| `--json` | off | Print `{text}` once. Cannot be combined with `--follow`. |
 
 **Examples**
 
@@ -638,7 +654,9 @@ umbel run <file>
 
 **Output:** `workflow completed: runId=<id>` on success. On failure, the failing step name and reason are written to stderr and exit code 1 is returned.
 
-Workflow run state is persisted at `~/.umbel/workflows/<run-id>/`.
+Workflow run state is persisted at `$UMBEL_STATE/workflows/<run-id>/` (default `~/.umbel`).
+
+A worker may name a host: `host: NAME` beside `cwd:` runs that worker's sessions there. A step on a host takes `assistant_last_message` outputs only: a `file:` output is read on this machine, so it is refused. Its `wait:` may be a stop, a file or a pattern; a composed condition (`all`, `any`, `timeout`) is refused.
 
 **Examples**
 
@@ -664,6 +682,43 @@ Intended to be launched by an MCP host (e.g., Claude Code itself) as a subproces
 ```bash
 # Typical invocation from an MCP host config
 umbel mcp
+```
+
+---
+
+### host
+
+Name the hosts a worker can run on. A host is a command prefix that runs another umbel, such as `env UMBEL_STATE=/tmp/box umbel` for a second state root, in a container, or as another user. Each verb on a host is one run of `<prefix> <verb> ... --json`, bounded in time, with each argument passed as given. A prefix that hands its arguments to a shell, as `ssh` does, splits a prompt with spaces apart, so `ssh box umbel` is not a working host yet; it needs a transport that quotes.
+
+```
+umbel host add NAME --command ARGV...
+umbel host ls [--json]
+umbel host rm NAME [--force]
+```
+
+Everything after `--command` is the host's command, kept as given; its own flags are not umbel's. Hosts live in `$UMBEL_STATE/hosts.json`. The name `local` is this machine and cannot be added. `host rm` refuses a host that still holds sessions; remove them first with `kill --purge` or `prune`. For a host that is gone for good, `host rm --force` drops those sessions' records here and leaves the host alone, since it cannot be reached.
+
+`ls` and `status` with no name list every host that answers. A host that does not is named on stderr (with `--json`, as an error line), its sessions are left out, and the exit code is 69; the rest of the listing still prints. Over MCP, the listing's second content item names it.
+
+`spawn --host NAME` starts the worker there and records it in `$UMBEL_STATE/remote/<session>.json`. Every verb that takes a session name (`send`, `wait`, `read`, `actions`, `diff`, `status`, `capture`, `logs`, `kill`, `prune`) reads that record and runs on the host, with the same output and exit code a local session gives. A host's failure comes back as the same error class with the host's message. `ls` and `status` list each host's sessions beside the local ones. A name is used on one host only: a name in use locally is refused for a host, and the other way round (exit 2).
+
+What differs on a host:
+
+- `wait` runs as rounds of at most 50 s on the host, each carrying the caller's `--since`, until the caller's `--timeout`. A round with `--idle-timeout` runs for the idle timeout plus 10 s, so the idle net can settle. A round the host drops costs one round; three in a row end the wait with exit 69. Each round passes the next the prompt baseline it ended with (`--notified-since`), so a prompt that appears between two rounds still settles `input`.
+- `--env KEY` passes the name. The host command inherits umbel's environment, so the host resolves `KEY` from there, as a local spawn does; a transport that does not carry the environment leaves the host to its own. `--env KEY=VALUE` is refused for a host.
+- `--cwd` is a path on the host.
+- `attach` is refused. `kill` and `prune` selectors (`--prefix`, `--repo`) act on local sessions only. A plain `prune` also sweeps the dead sessions this state root spawned on each host, and their records; a record whose host no longer knows the session is removed too. A host that does not answer keeps its sessions, is named on stderr, and the exit code is 69.
+- The host's binary override (`UMBEL_CLAUDE_BIN`) is read from the environment the host command inherits.
+
+Exit 69 means the host's command could not run, did not answer in time, or printed something that is not umbel's JSON.
+
+**Examples**
+
+```bash
+umbel host add box --command env UMBEL_STATE=/tmp/box umbel
+umbel spawn reviewer --host box --cwd ~/src/app
+umbel send reviewer "review the last commit"
+umbel host ls
 ```
 
 ---
@@ -761,10 +816,10 @@ Never write the key itself into an `--env` value; see [Worker environment](#work
 
 | Variable | Description |
 |----------|-------------|
-| `UMBEL_STATE` | Override the default state directory (`~/.umbel/`). All session metadata, hook event files, and workflow run state are stored here. Useful in CI or for isolated test environments. Also determines the tmux socket, so two state roots get two independent sets of workers. |
+| `UMBEL_STATE` | Override the default state directory (`~/.umbel/`). All session metadata, hook event files, hosts, and workflow run state are stored here. Useful in CI or for isolated test environments. Also determines the tmux socket, so two state roots get two independent sets of workers. A host's command does not inherit it; the host names its own. |
 | `UMBEL_TMUX_SOCKET` | Override the tmux socket name, which is otherwise derived from the state root. Set it to the same value in two places to deliberately share one set of workers between them. |
 | `UMBEL_SESSION_ID` | Set by umbel in every worker's environment to the worker's session name. The hook scripts and the opencode plugin read it to find the session's events directory. A CLI the worker starts inherits it; do not set it yourself. |
-| `UMBEL_CLAUDE_BIN` | Override the binary umbel launches for **any** provider, `spawn` and `-p` alike. The name is historical, from when claude was the only provider. Used by the test suite to inject `test/fixtures/fake-*.sh`. Not intended for production use. |
+| `UMBEL_CLAUDE_BIN` | Override the binary umbel launches for **any** provider, `spawn`, `run` and `-p` alike. The name is historical, from when claude was the only provider. Used by the test suite to inject `test/fixtures/fake-*.sh`. Not intended for production use. |
 
 A test compares this table with the `UMBEL_*` names `src/` reads, both ways, so a variable nothing reads and a read variable nothing documents both fail it.
 

@@ -1,16 +1,12 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { LOCAL_HOST, resolveHost } from '../core/host.ts';
 import { generateSessionName } from '../core/id.ts';
-import { getProvider } from '../core/providers/registry.ts';
 import type { WorkflowSpec, WorkflowStep } from '../core/types.ts';
 import { parseWorkflow, substitute, topoSort } from '../core/workflow.ts';
 import type { Deps } from '../operations/deps.ts';
 import { defaultDeps } from '../operations/deps.ts';
-import { kill } from '../operations/kill.ts';
-import { resolveTranscriptContent } from '../operations/resolve-transcript.ts';
-import { send } from '../operations/send.ts';
-import { spawn } from '../operations/spawn.ts';
-import { waitFor } from '../operations/wait.ts';
+import { killEverywhere, spawnOn, verbsFor } from '../operations/remote.ts';
 
 // ---------------------------------------------------------------------------
 // RunWorkflowOpts / WorkflowRunResult
@@ -76,7 +72,9 @@ export async function runWorkflow(opts: RunWorkflowOpts): Promise<WorkflowRunRes
       if (result.status === 'rejected') {
         await Promise.allSettled(
           activeSessions.map((n) =>
-            kill({ name: n, env, ...(deps !== undefined ? { deps } : {}) }).catch(() => undefined),
+            killEverywhere({ names: [n], env, ...(deps !== undefined ? { deps } : {}) }).catch(
+              () => undefined,
+            ),
           ),
         );
         await persistStatus('failed');
@@ -122,7 +120,7 @@ async function executeStep(
   spec: WorkflowSpec,
   ctx: StepContext,
 ): Promise<void> {
-  const { env, opts, activeSessions, stepOutputs, runDir } = ctx;
+  const { env, d, opts, activeSessions, stepOutputs, runDir } = ctx;
   const deps = opts.deps;
   const workerName = step.run;
 
@@ -138,6 +136,18 @@ async function executeStep(
 
   const workerSpec = spec.workers[workerName];
   const cwd = workerSpec?.cwd ?? '.';
+  const host = resolveHost(workerSpec?.host, await d.hostState.readHosts(env));
+  // A file output is read on this machine, so a worker on a host could write it
+  // where the read never looks.
+  if (host.kind !== 'local') {
+    const fileOutput = Object.values(step.outputs ?? {}).find((o) => o.startsWith('file:'));
+    if (fileOutput !== undefined) {
+      throw new Error(
+        `Step '${workerName}' runs on host '${host.name}': output '${fileOutput}' would be read ` +
+          `on ${LOCAL_HOST}. Use assistant_last_message.`,
+      );
+    }
+  }
 
   // Spawn a fresh session per step
   const sessionName = generateSessionName(workerName.slice(0, 8));
@@ -160,7 +170,8 @@ async function executeStep(
       ...(opts.claudeBin !== undefined ? { claudeBin: opts.claudeBin } : {}),
       ...(deps !== undefined ? { deps } : {}),
     };
-    const spawnResult = await spawn(spawnOpts);
+    await spawnOn(host, spawnOpts);
+    const verbs = await verbsFor(sessionName, env, deps);
 
     const sendOpts = {
       name: sessionName,
@@ -168,7 +179,7 @@ async function executeStep(
       env,
       ...(deps !== undefined ? { deps } : {}),
     };
-    const sendResult = await send(sendOpts);
+    const sendResult = await verbs.send(sendOpts);
 
     const waitOpts = {
       name: sessionName,
@@ -178,7 +189,7 @@ async function executeStep(
       ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
       ...(deps !== undefined ? { deps } : {}),
     };
-    const waitResult = await waitFor(waitOpts);
+    const waitResult = await verbs.wait(waitOpts);
 
     if (waitResult.reason === 'aborted') {
       throw new Error(`Step '${workerName}' aborted`);
@@ -198,31 +209,15 @@ async function executeStep(
       throw new Error(`Step '${workerName}' worker is idle${detail}`);
     }
 
-    // Capture outputs. Transcript is resolved lazily via resolveTranscriptContent
-    // which handles both file-backed (claude/codex/gemini) and command-backed
-    // (future exportTranscript providers) in one call.
+    // Capture outputs. The last answer is read once, wherever the worker runs.
     const outputs: Record<string, string> = {};
-    const d = { ...defaultDeps, ...deps };
-    let resolvedContent: string | undefined;
+    let lastAnswer: string | undefined;
     for (const [outputKey, outputSpec] of Object.entries(step.outputs ?? {})) {
       if (outputSpec === 'assistant_last_message') {
-        if (resolvedContent === undefined) {
-          const sessionMeta = await d.fs.readMeta(sessionName, env);
-          const provider = getProvider(sessionMeta.provider);
-          resolvedContent = await resolveTranscriptContent({
-            name: sessionName,
-            cwd: spawnResult.session.cwd,
-            sinceMs: spawnResult.session.createdAt,
-            provider,
-            env,
-            ...(deps !== undefined ? { deps } : {}),
-          });
-          outputs[outputKey] = provider.parseTranscript(resolvedContent);
-        } else {
-          const sessionMeta = await d.fs.readMeta(sessionName, env);
-          const provider = getProvider(sessionMeta.provider);
-          outputs[outputKey] = provider.parseTranscript(resolvedContent);
-        }
+        lastAnswer ??= (
+          await verbs.read({ name: sessionName, env, ...(deps !== undefined ? { deps } : {}) })
+        ).text;
+        outputs[outputKey] = lastAnswer;
       } else if (outputSpec.startsWith('file:')) {
         const filePath = outputSpec.slice('file:'.length);
         const resolved = filePath.startsWith('/') ? filePath : join(cwd, filePath);
@@ -240,11 +235,10 @@ async function executeStep(
   } finally {
     const idx = activeSessions.indexOf(sessionName);
     if (idx !== -1) activeSessions.splice(idx, 1);
-    const killOpts = {
-      name: sessionName,
+    await killEverywhere({
+      names: [sessionName],
       env,
       ...(deps !== undefined ? { deps } : {}),
-    };
-    await kill(killOpts).catch(() => undefined);
+    }).catch(() => undefined);
   }
 }

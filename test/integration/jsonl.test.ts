@@ -74,81 +74,70 @@ describe('encodeCwd', () => {
 // ---------------------------------------------------------------------------
 
 describe('discoverSessionJsonl', () => {
-  test('finds a JSONL file created after sinceMs', async () => {
+  async function projectFolder(cwd: string): Promise<{ root: string; folder: string }> {
     const dir = await setup();
-    const projectsDir = join(dir, 'projects', encodeCwd('/test/cwd'));
-    const { mkdir } = await import('node:fs/promises');
-    await mkdir(projectsDir, { recursive: true });
+    const root = join(dir, 'projects');
+    const folder = join(root, encodeCwd(cwd));
+    await mkdir(folder, { recursive: true });
+    return { root, folder };
+  }
 
-    const sinceMs = Date.now();
-    const jsonlPath = join(projectsDir, 'session-abc.jsonl');
+  test("finds the file named by the worker's session id", async () => {
+    const { root, folder } = await projectFolder('/test/cwd');
+    const jsonlPath = join(folder, 'session-abc.jsonl');
     await writeFile(jsonlPath, `${makeAssistantLine('hello', 'end_turn')}\n`);
 
     const found = await discoverSessionJsonl({
       sessionName: 'test',
       cwd: '/test/cwd',
-      sinceMs,
-      projectsRoot: join(dir, 'projects'),
+      workerSession: 'session-abc',
+      projectsRoot: root,
       timeoutMs: 3000,
     });
     expect(found).toBe(jsonlPath);
   });
 
-  test('ignores files created before sinceMs', async () => {
-    const dir = await setup();
-    const projectsDir = join(dir, 'projects', encodeCwd('/old/cwd'));
-    const { mkdir } = await import('node:fs/promises');
-    await mkdir(projectsDir, { recursive: true });
-
-    // Write file first, then set sinceMs to future
-    const jsonlPath = join(projectsDir, 'old.jsonl');
-    await writeFile(jsonlPath, `${makeAssistantLine('old', 'end_turn')}\n`);
-    // Wait to ensure birthtime is in the past
-    await Bun.sleep(50);
-    const sinceMs = Date.now() + 10000; // future — no file should qualify
-
-    await expect(
-      discoverSessionJsonl({
-        sessionName: 'test',
-        cwd: '/old/cwd',
-        sinceMs,
-        projectsRoot: join(dir, 'projects'),
-        timeoutMs: 500,
-      }),
-    ).rejects.toBeInstanceOf(SessionDeadError);
-  });
-
-  test('returns newest when multiple files qualify', async () => {
-    const dir = await setup();
-    const projectsDir = join(dir, 'projects', encodeCwd('/multi/cwd'));
-    const { mkdir } = await import('node:fs/promises');
-    await mkdir(projectsDir, { recursive: true });
-
-    const sinceMs = Date.now() - 1000;
-    const pathA = join(projectsDir, 'aaa.jsonl');
-    await writeFile(pathA, `${makeAssistantLine('a', 'end_turn')}\n`);
+  // Every session started in one cwd shares the folder: the newest file there
+  // can be another worker's.
+  test("returns the worker's own file while another session's is newer", async () => {
+    const { root, folder } = await projectFolder('/multi/cwd');
+    const mine = join(folder, 'mine.jsonl');
+    await writeFile(mine, `${makeAssistantLine('mine', 'end_turn')}\n`);
     await Bun.sleep(20);
-    const pathB = join(projectsDir, 'bbb.jsonl');
-    await writeFile(pathB, `${makeAssistantLine('b', 'end_turn')}\n`);
+    await writeFile(join(folder, 'other.jsonl'), `${makeAssistantLine('other', 'end_turn')}\n`);
 
     const found = await discoverSessionJsonl({
       sessionName: 'test',
       cwd: '/multi/cwd',
-      sinceMs,
-      projectsRoot: join(dir, 'projects'),
+      workerSession: 'mine',
+      projectsRoot: root,
       timeoutMs: 3000,
     });
-    expect(found).toBe(pathB);
+    expect(found).toBe(mine);
+  });
+
+  test("throws SessionDeadError when only another session's file exists", async () => {
+    const { root, folder } = await projectFolder('/shared/cwd');
+    await writeFile(join(folder, 'other.jsonl'), `${makeAssistantLine('other', 'end_turn')}\n`);
+
+    await expect(
+      discoverSessionJsonl({
+        sessionName: 'test',
+        cwd: '/shared/cwd',
+        workerSession: 'mine',
+        projectsRoot: root,
+        timeoutMs: 300,
+      }),
+    ).rejects.toBeInstanceOf(SessionDeadError);
   });
 
   test('throws SessionDeadError after timeout when no file appears', async () => {
     const dir = await setup();
-    const sinceMs = Date.now();
     await expect(
       discoverSessionJsonl({
         sessionName: 'dead-session',
         cwd: '/no/such/project',
-        sinceMs,
+        workerSession: 'mine',
         projectsRoot: join(dir, 'projects'),
         timeoutMs: 300,
       }),
@@ -160,46 +149,47 @@ describe('discoverSessionJsonl', () => {
 // discoverTranscript — a provider-described search below a directory tree
 // ---------------------------------------------------------------------------
 
-// belongs receives the worker's resolved cwd: the transcript records the path
-// the CLI saw, which is the realpath (/private/var/... for /var/...).
+// belongs matches the worker's session id: workers in one cwd share every
+// other field of the first line.
 function makeSearch(root: string) {
   return {
     dirs: [root],
     depth: 3,
     prefix: 'rollout-',
     suffix: '.jsonl',
-    belongs: (firstLine: string, realCwd: string): boolean => {
-      const record = JSON.parse(firstLine) as { payload?: { cwd?: string } };
-      return record.payload?.cwd === realCwd;
+    belongs: (firstLine: string, workerSession: string): boolean => {
+      const record = JSON.parse(firstLine) as { payload?: { id?: string } };
+      return record.payload?.id === workerSession;
     },
   };
 }
 
+function sessionMeta(id: string, cwd: string): string {
+  return `${JSON.stringify({ payload: { id, cwd } })}\n`;
+}
+
 describe('discoverTranscript', () => {
-  test('finds a rollout nested in year/month/day and skips one that belongs to another cwd', async () => {
+  test('finds a rollout nested in year/month/day and skips a newer one of another worker in the same cwd', async () => {
     const dir = await setup();
+    const cwd = realpathSync(dir);
     const root = join(dir, 'sessions');
     const day = join(root, '2026', '10', '22');
     await mkdir(day, { recursive: true });
 
     const sinceMs = Date.now() - 1000;
     const mine = join(day, 'rollout-mine.jsonl');
-    await writeFile(mine, `${JSON.stringify({ payload: { cwd: realpathSync(dir) } })}\n`);
+    await writeFile(mine, sessionMeta('mine', cwd));
     await Bun.sleep(20);
-    // Newer, but its session_meta names a different worker's cwd.
-    const other = join(day, 'rollout-other.jsonl');
-    await writeFile(other, `${JSON.stringify({ payload: { cwd: '/somewhere/else' } })}\n`);
+    // Newer, same cwd, but another worker's session.
+    await writeFile(join(day, 'rollout-other.jsonl'), sessionMeta('other', cwd));
     await Bun.sleep(20);
     // Newer still, but not a rollout file.
-    await writeFile(
-      join(day, 'notes.jsonl'),
-      `${JSON.stringify({ payload: { cwd: realpathSync(dir) } })}\n`,
-    );
+    await writeFile(join(day, 'notes.jsonl'), sessionMeta('mine', cwd));
 
     const found = await discoverTranscript({
       sessionName: 'test',
-      cwd: dir,
       sinceMs,
+      workerSession: 'mine',
       search: makeSearch(root),
       timeoutMs: 1000,
     });
@@ -211,34 +201,31 @@ describe('discoverTranscript', () => {
     const root = join(dir, 'sessions');
     await mkdir(join(root, '2026', '10', '22'), { recursive: true });
     const path = join(root, '2026', '10', '22', 'rollout-old.jsonl');
-    await writeFile(path, `${JSON.stringify({ payload: { cwd: realpathSync(dir) } })}\n`);
+    await writeFile(path, sessionMeta('mine', realpathSync(dir)));
 
     await expect(
       discoverTranscript({
         sessionName: 'test',
-        cwd: dir,
         sinceMs: Date.now() + 10_000,
+        workerSession: 'mine',
         search: makeSearch(root),
         timeoutMs: 0,
       }),
     ).rejects.toBeInstanceOf(SessionDeadError);
   });
 
-  test('throws SessionDeadError when only another cwd matches', async () => {
+  test("throws SessionDeadError when only another worker's rollout matches the cwd", async () => {
     const dir = await setup();
     const root = join(dir, 'sessions');
     const day = join(root, '2026', '10', '22');
     await mkdir(day, { recursive: true });
-    await writeFile(
-      join(day, 'rollout-other.jsonl'),
-      `${JSON.stringify({ payload: { cwd: '/other' } })}\n`,
-    );
+    await writeFile(join(day, 'rollout-other.jsonl'), sessionMeta('other', realpathSync(dir)));
 
     await expect(
       discoverTranscript({
         sessionName: 'test',
-        cwd: dir,
         sinceMs: Date.now() - 1000,
+        workerSession: 'mine',
         search: makeSearch(root),
         timeoutMs: 0,
       }),
@@ -250,16 +237,13 @@ describe('discoverTranscript', () => {
     const root = join(dir, 'sessions');
     const tooDeep = join(root, '2026', '10', '22', 'nested');
     await mkdir(tooDeep, { recursive: true });
-    await writeFile(
-      join(tooDeep, 'rollout-deep.jsonl'),
-      `${JSON.stringify({ payload: { cwd: realpathSync(dir) } })}\n`,
-    );
+    await writeFile(join(tooDeep, 'rollout-deep.jsonl'), sessionMeta('mine', realpathSync(dir)));
 
     await expect(
       discoverTranscript({
         sessionName: 'test',
-        cwd: dir,
         sinceMs: Date.now() - 1000,
+        workerSession: 'mine',
         search: makeSearch(root),
         timeoutMs: 0,
       }),

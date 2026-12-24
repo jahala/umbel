@@ -261,3 +261,59 @@ export class SendTurnNotStartedError extends Error {
     );
   }
 }
+
+// A host's command could not run, did not answer in time, or answered with
+// something that is not umbel's. Its own exit code (69, sysexits' "service
+// unavailable"), so a caller tells a host that is down from a worker that failed.
+export const HOST_UNREACHABLE_EXIT_CODE = 69;
+
+export class HostUnreachableError extends Error {
+  override name = 'HostUnreachableError';
+
+  constructor(
+    public hostName: string,
+    public detail: string,
+  ) {
+    super(`host '${hostName}' did not answer: ${detail}`);
+  }
+}
+
+// The classes an error from another umbel is rebuilt as. A host reports a
+// failure by its exit code plus `{"error": <class name>, "message": ...}` on
+// stderr; the class name is needed because exit code 1 alone is shared by most
+// of them.
+const WIRE_ERRORS: Record<string, abstract new (...args: never[]) => Error> = {
+  SessionNotFoundError,
+  SessionDeadError,
+  HookTimeoutError,
+  TmuxError,
+  WorkflowCycleError,
+  WaitTimeoutError,
+  UmbelUsageError,
+  ProviderUnknownError,
+  EnvRefUnresolvedError,
+  WorkerBlockedError,
+  AllowedToolsUnsupportedError,
+  UnattendedUnsupportedError,
+  ProviderNotSignedInError,
+  SessionNotCreatedError,
+  OpencodeConfigUnparsableError,
+  ModelUnknownError,
+  ModelListUnavailableError,
+  SendNotSubmittedError,
+  SendTurnNotStartedError,
+  HostUnreachableError,
+};
+
+// PURE. The error a host reported, as an instance of the same class with the
+// host's message, so a face maps it to the same exit code and a caller that
+// tells classes apart (`instanceof SessionDeadError`) still can. The
+// constructor is not run: it would rebuild the message from fields the wire
+// does not carry. A name umbel does not know stays a plain Error.
+export function errorFromWire(name: string, message: string): Error {
+  const cls = Object.hasOwn(WIRE_ERRORS, name) ? WIRE_ERRORS[name] : undefined;
+  const err: Error = cls === undefined ? new Error(message) : Object.create(cls.prototype);
+  Object.defineProperty(err, 'name', { value: cls === undefined ? 'Error' : name });
+  Object.defineProperty(err, 'message', { value: message });
+  return err;
+}

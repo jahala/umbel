@@ -2,22 +2,21 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { SessionDeadError } from '../core/errors.ts';
+import { LOCAL_HOST, resolveHost } from '../core/host.ts';
 import type { RunningCommand } from '../core/procs.ts';
-import { getProvider } from '../core/providers/registry.ts';
 import type { Usage } from '../core/providers/types.ts';
 import { truncateAssistantText } from '../core/truncate.ts';
 import type { ProviderName } from '../core/types.ts';
-import { actions } from '../operations/actions.ts';
 import type { Deps } from '../operations/deps.ts';
 import { defaultDeps } from '../operations/deps.ts';
-import { diff } from '../operations/diff.ts';
-import { killMany } from '../operations/kill.ts';
-import { prune } from '../operations/prune.ts';
-import { resolveTranscriptContent } from '../operations/resolve-transcript.ts';
-import { send } from '../operations/send.ts';
-import { spawn } from '../operations/spawn.ts';
-import { status } from '../operations/status.ts';
-import { waitFor } from '../operations/wait.ts';
+import {
+  killEverywhere,
+  type Listing,
+  pruneEverywhere,
+  spawnOn,
+  statusEverywhere,
+  verbsFor,
+} from '../operations/remote.ts';
 import { HELP_TOPICS, type HelpTopic, helpForTopic } from './mcp-help.ts';
 import { killRequest, parseDuration, VerbSchemas, waitRequest } from './verbs.ts';
 
@@ -40,7 +39,7 @@ Lifecycle: spawn → send → wait → read → (loop or kill). umbel_send does 
 // prevent bugs (send→wait pairing, capture-vs-read).
 export const TOOL_DESCRIPTIONS = {
   umbel_spawn:
-    'Spawn a worker. `provider` selects claude/codex/gemini/opencode. Returns the session name to pass to other verbs.',
+    'Spawn a worker. `provider` selects claude/codex/gemini/opencode; `host` runs it on a host the user added (default local). Returns the session name to pass to other verbs, which follow the session to its host.',
   umbel_send:
     'Send a prompt and confirm a turn started (opencode and claude wait up to 10s; error if none starts). Returns { sinceMtime } for umbel_wait; 0 is valid before the first stop. Does not wait for the turn.',
   umbel_wait:
@@ -62,7 +61,7 @@ export const TOOL_DESCRIPTIONS = {
   umbel_capture:
     'Snapshot N lines from the tmux pane. Human inspection only — use umbel_read to parse agent output.',
   umbel_logs:
-    "Read the session's event log. Each hook appends one line, '<nanosecond timestamp> <event>', where the event is bind, turn-start, stop or notify. For lifecycle debugging.",
+    "Read the session's event log. Each hook appends one line, '<nanosecond timestamp> <event>', where the event is bind, turn-start, stop, notify or sent. For lifecycle debugging.",
   umbel_help:
     'Get umbel reference docs. `topic` ∈ {lifecycle, workflow, providers} for a section; omit for the index.',
 } as const;
@@ -109,6 +108,7 @@ export interface McpToolHandlers {
     permissionMode?: string | undefined;
     unattended?: boolean | undefined;
     env?: Record<string, string | { fromEnv: string }> | undefined;
+    host?: string | undefined;
   }) => Promise<ToolResult>;
   umbel_send: (args: { name: string; prompt: string }) => Promise<ToolResult>;
   umbel_wait: (args: {
@@ -119,6 +119,7 @@ export interface McpToolHandlers {
     timeout?: string | undefined;
     idleTimeout?: string | undefined;
     sinceMtime?: number | undefined;
+    notificationSince?: number | undefined;
   }) => Promise<ToolResult>;
   umbel_status: (args: {
     name?: string | undefined;
@@ -170,6 +171,19 @@ function listFilter(args: { all?: boolean | undefined; repo?: string | undefined
   };
 }
 
+// The entries stay the first content item, as they always were; a host that
+// did not answer is a second item naming it, so the listing is never short
+// without saying so.
+function listingResult(listing: Listing): ToolResult {
+  const missing = listing.unreachable.map((err) => `${err.message}; its sessions are not listed`);
+  return {
+    content: [
+      { type: 'text' as const, text: JSON.stringify(listing.entries) },
+      ...(missing.length > 0 ? [{ type: 'text' as const, text: missing.join('\n') }] : []),
+    ],
+  };
+}
+
 export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
   const env = opts.env ?? {};
   const deps = opts.deps;
@@ -189,7 +203,8 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
         ...(args.env !== undefined ? { workerEnv: args.env } : {}),
         ...(deps !== undefined ? { deps } : {}),
       };
-      const result = await spawn(spawnOpts);
+      const host = resolveHost(args.host, await d.hostState.readHosts(env));
+      const result = await spawnOn(host, spawnOpts);
       return {
         content: [{ type: 'text' as const, text: JSON.stringify({ name: result.session.name }) }],
       };
@@ -202,7 +217,7 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
         env,
         ...(deps !== undefined ? { deps } : {}),
       };
-      const result = await send(sendOpts);
+      const result = await (await verbsFor(args.name, env, deps)).send(sendOpts);
       return {
         content: [
           { type: 'text' as const, text: JSON.stringify({ sinceMtime: result.sinceMtime }) },
@@ -218,7 +233,7 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
         ...(deps !== undefined ? { deps } : {}),
         ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
       };
-      const result = await waitFor(waitOpts);
+      const result = await (await verbsFor(args.name, env, deps)).wait(waitOpts);
       // Surface WHY the wait ended so the orchestrator can branch: 'input' (the
       // worker is blocked on a prompt — `message` carries the question), 'idle',
       // or 'timeout' (paneSnapshot shows the stuck pane).
@@ -230,6 +245,7 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
         paneSnapshot?: string;
         runningCommands?: RunningCommand[];
         usage?: Usage;
+        notificationSince?: number;
       } = { reason: result.reason };
       if (result.inputReason !== undefined) payload.inputReason = result.inputReason;
       if (result.message !== undefined) payload.message = result.message;
@@ -240,6 +256,9 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
       }
       if (result.usage !== undefined) {
         payload.usage = result.usage;
+      }
+      if (result.notificationSince !== undefined) {
+        payload.notificationSince = result.notificationSince;
       }
       return {
         content: [{ type: 'text' as const, text: JSON.stringify(payload) }],
@@ -253,26 +272,22 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
         ...(args.name !== undefined ? { name: args.name } : {}),
         ...(deps !== undefined ? { deps } : {}),
       };
-      const entries = await status(statusOpts);
-      return {
-        content: [{ type: 'text' as const, text: JSON.stringify(entries) }],
-      };
+      return listingResult(await statusEverywhere(statusOpts));
     },
 
     umbel_ls: async (args) => {
-      const entries = await status({
-        env,
-        ...listFilter(args),
-        ...(deps !== undefined ? { deps } : {}),
-      });
-      return {
-        content: [{ type: 'text' as const, text: JSON.stringify(entries) }],
-      };
+      return listingResult(
+        await statusEverywhere({
+          env,
+          ...listFilter(args),
+          ...(deps !== undefined ? { deps } : {}),
+        }),
+      );
     },
 
     umbel_kill: async (args) => {
       const request = killRequest(args);
-      const results = await killMany({
+      const results = await killEverywhere({
         ...request,
         env,
         ...(deps !== undefined ? { deps } : {}),
@@ -281,7 +296,7 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
     },
 
     umbel_prune: async (args) => {
-      const result = await prune({
+      const result = await pruneEverywhere({
         names: args.names,
         ...(args.prefix !== undefined ? { prefix: args.prefix } : {}),
         ...(args.repo !== undefined ? { repo: args.repo } : {}),
@@ -290,21 +305,24 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
         env,
         ...(deps !== undefined ? { deps } : {}),
       });
+      // What was swept stays the first content item; a host that did not answer
+      // is a second item naming it, as a listing reports one.
+      const { unreachable, ...swept } = result;
+      const missing = unreachable.map((err) => `${err.message}; its sessions were not pruned`);
       return {
-        content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+        content: [
+          { type: 'text' as const, text: JSON.stringify(swept) },
+          ...(missing.length > 0 ? [{ type: 'text' as const, text: missing.join('\n') }] : []),
+        ],
       };
     },
 
     umbel_read: async (args) => {
-      const session = await d.fs.readMeta(args.name, env);
-      const provider = getProvider(session.provider);
-      let content: string;
+      const verbs = await verbsFor(args.name, env, deps);
+      let answer: { text: string; usage?: Usage };
       try {
-        content = await resolveTranscriptContent({
+        answer = await verbs.read({
           name: args.name,
-          cwd: session.cwd,
-          sinceMs: session.createdAt,
-          provider,
           env,
           ...(deps !== undefined ? { deps } : {}),
         });
@@ -314,14 +332,13 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
         }
         throw err;
       }
-      const rawText = provider.parseTranscript(content);
-      const truncated = truncateAssistantText(rawText, {
+      const { usage } = answer;
+      const truncated = truncateAssistantText(answer.text, {
         ...(args.head !== undefined ? { head: args.head } : {}),
         ...(args.tail !== undefined ? { tail: args.tail } : {}),
         ...(args.section !== undefined ? { section: args.section } : {}),
         ...(args.full !== undefined ? { full: args.full } : {}),
       });
-      const usage = provider.extractUsage?.(content);
       return {
         content: [{ type: 'text' as const, text: truncated }],
         ...(usage !== undefined ? { structuredContent: { usage } } : {}),
@@ -334,7 +351,7 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
         env,
         ...(deps !== undefined ? { deps } : {}),
       };
-      const text = await actions(actionsOpts);
+      const text = await (await verbsFor(args.name, env, deps)).actions(actionsOpts);
       return { content: [{ type: 'text' as const, text }] };
     },
 
@@ -346,24 +363,28 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
         ...(args.from !== undefined ? { from: args.from } : {}),
         ...(args.to !== undefined ? { to: args.to } : {}),
       };
-      const text = await diff(diffOpts);
+      const text = await (await verbsFor(args.name, env, deps)).diff(diffOpts);
       return { content: [{ type: 'text' as const, text }] };
     },
 
     umbel_capture: async (args) => {
-      const text = await d.tmux.capturePane(args.name, args.lines, env);
+      const verbs = await verbsFor(args.name, env, deps);
+      // A local capture reads the pane alone, as it always has; a host's
+      // capture answers with its pane or, once it is gone, its last screen.
+      const text =
+        verbs.host === LOCAL_HOST
+          ? await d.tmux.capturePane(args.name, args.lines, env)
+          : (await verbs.capture({ name: args.name, lines: args.lines, env })).text;
       return { content: [{ type: 'text' as const, text }] };
     },
 
     umbel_logs: async (args) => {
-      const logPath = `${d.fs.eventsDir(args.name, env)}/log`;
-      let content = '';
-      try {
-        content = await Bun.file(logPath).text();
-      } catch {
-        content = '';
-      }
-      return { content: [{ type: 'text' as const, text: content }] };
+      const text = await (await verbsFor(args.name, env, deps)).logs({
+        name: args.name,
+        env,
+        ...(deps !== undefined ? { deps } : {}),
+      });
+      return { content: [{ type: 'text' as const, text }] };
     },
 
     umbel_help: async (args) => {

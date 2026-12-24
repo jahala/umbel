@@ -247,7 +247,8 @@ describe('ls', () => {
     const { code, stdout } = await cli(['status', session.name]);
     expect(code).toBe(0);
     const row = stdout.split('\n').find((line) => line.startsWith(session.name));
-    // Columns are joined by two spaces; REPO is the fourth.
-    expect(row?.split(/\s{2,}/)[3]).toBe('—');
+    // Columns are joined by two spaces; REPO is the fifth, after NAME, HOST,
+    // STATUS and RUNNING.
+    expect(row?.split(/\s{2,}/)[4]).toBe('—');
   }, 60_000);
 });
