@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,10 +14,17 @@ import { send } from '../../src/operations/send.ts';
 
 let root = '';
 afterEach(async () => {
+  setSystemTime();
   await rm(root, { recursive: true, force: true });
 });
 
-test('a turn that ends before send returns still reads as ended', async () => {
+// Linux stamps files from a clock that runs up to a few milliseconds behind the
+// one a process reads, so the two marks must not come from both.
+test.each([
+  ['', 0],
+  [' though the process clock runs ahead of the file system', 60_000],
+])('a turn that ends before send returns still reads as ended%s', async (_, aheadMs) => {
+  setSystemTime(new Date(Date.now() + aheadMs));
   root = await mkdtemp(join(tmpdir(), 'umbel-turn-marks-'));
   const env = { UMBEL_STATE: root };
   const events = fsState.eventsDir('quick', env);
