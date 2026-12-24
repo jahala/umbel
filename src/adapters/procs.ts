@@ -47,6 +47,8 @@ async function groupGone(leader: number, withinMs: number): Promise<boolean> {
 
 // Sees a process group end that has been hung up on: asks it to, then makes it.
 export async function endGroup(leader: number): Promise<void> {
+  // To kill(2), group 0 is umbel's own and group 1 is every process of the user.
+  if (leader <= 1) return;
   if (await groupGone(leader, HANGUP_GRACE_MS)) return;
   signalGroup(leader, 'SIGTERM');
   if (await groupGone(leader, TERM_GRACE_MS)) return;
