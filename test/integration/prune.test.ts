@@ -22,11 +22,12 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../../src/adapters/exec.ts';
-import { hasSession, killSession } from '../../src/adapters/tmux.ts';
+import { killSession } from '../../src/adapters/tmux.ts';
 import { runCli } from '../../src/faces/cli.ts';
 import { send } from '../../src/operations/send.ts';
 import { spawn } from '../../src/operations/spawn.ts';
 import { waitFor } from '../../src/operations/wait.ts';
+import { hasSession } from '../support/tmux.ts';
 
 // Long enough for the pane to hold the dying line and for `wait` to settle
 // `dead` and write `events/dead` before the sweep runs.
@@ -104,7 +105,7 @@ async function spawnFake(
   const { session } = await spawn({
     cwd,
     ...(name !== undefined ? { name } : {}),
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: {
       ...env,
       ...fakeEnv,
@@ -125,7 +126,7 @@ async function dieMidTurn(
 ): Promise<string> {
   const created = await spawnFake(env, { FAKE_CLAUDE_DIE_MS: String(DIE_MS) }, name, cwd);
   const { sinceMtime } = await send({ name: created, prompt: 'go', env });
-  const result = await waitFor({ name: created, sinceMtime, env, defaultTimeoutMs: 20_000 });
+  const result = await waitFor({ name: created, sinceMtime, env, timeoutMs: 20_000 });
   expect(result.reason).toBe('dead');
   return created;
 }
@@ -211,7 +212,7 @@ describe('prune — dead sessions go, live ones stay', () => {
     expect(await hasSession(live, env)).toBe(true);
     expect(existsSync(join(sessionDirOf(live), 'meta.json'))).toBe(true);
     const { sinceMtime } = await send({ name: live, prompt: 'hello', env });
-    const result = await waitFor({ name: live, sinceMtime, env, defaultTimeoutMs: 20_000 });
+    const result = await waitFor({ name: live, sinceMtime, env, timeoutMs: 20_000 });
     expect(result.reason).toBe('stop');
   }, 60_000);
 
@@ -315,7 +316,7 @@ describe('prune — a live match', () => {
 
     // The worker still answers after the sweep passed over it.
     const { sinceMtime } = await send({ name: live, prompt: 'hello', env });
-    const result = await waitFor({ name: live, sinceMtime, env, defaultTimeoutMs: 20_000 });
+    const result = await waitFor({ name: live, sinceMtime, env, timeoutMs: 20_000 });
     expect(result.reason).toBe('stop');
   }, 60_000);
 });

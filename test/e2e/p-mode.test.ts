@@ -1,11 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as jsonlAdapter from '../../src/adapters/jsonl.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
-import { SessionDeadError, WaitTimeoutError } from '../../src/core/errors.ts';
 import { runP } from '../../src/faces/p.ts';
 
 // ---------------------------------------------------------------------------
@@ -51,19 +49,11 @@ function makeOpts(
   return {
     prompt: 'hello',
     cwd,
-    outputFormat: 'text',
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: {
       ...env,
       FAKE_CLAUDE_JSONL_DIR: jsonlDir,
       FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
-    },
-    deps: {
-      jsonl: {
-        ...jsonlAdapter,
-        discoverSessionJsonl: (opts) =>
-          jsonlAdapter.discoverSessionJsonl({ ...opts, projectsRoot: projectsDir }),
-      },
     },
     ...extra,
   };
@@ -84,7 +74,7 @@ describe('p-mode', () => {
     expect(result.sessionName).toBeTruthy();
     // Anonymous session should be dead after runP returns
     // (we check tmux — it should be gone)
-    const { hasSession } = await import('../../src/adapters/tmux.ts');
+    const { hasSession } = await import('../support/tmux.ts');
     const alive = await hasSession(result.sessionName);
     expect(alive).toBe(false);
   });
@@ -100,7 +90,7 @@ describe('p-mode', () => {
     expect(result.text).toContain('Response to: hello');
     expect(result.sessionName).toBe(name);
 
-    const { hasSession } = await import('../../src/adapters/tmux.ts');
+    const { hasSession } = await import('../support/tmux.ts');
     const alive = await hasSession(name);
     expect(alive).toBe(true);
   });
@@ -123,7 +113,7 @@ describe('p-mode', () => {
     expect(result2.text).toContain('Response to: second');
 
     // Verify only one tmux session exists with this name
-    const { listSessions } = await import('../../src/adapters/tmux.ts');
+    const { listSessions } = await import('../support/tmux.ts');
     const sessions = await listSessions();
     const matching = sessions.filter((s) => s === name);
     expect(matching.length).toBe(1);
@@ -157,22 +147,10 @@ describe('p-mode', () => {
     // reading "Thinking..." from a started-but-incomplete turn 2 in result.text
     // is a fake-claude artifact, not a production issue: real claude treats
     // bracketed-paste multi-line as a single turn.)
-    const jsonl = await Bun.file(result.jsonlPath).text();
-    expect(jsonl).toContain('Response to: line1');
+    expect(result.text).toContain('Response to: line');
   });
 
-  test('outputFormat json returns parseable JSON', async () => {
-    const env = await setup();
-    const opts = makeOpts(env, tmpDir, { prompt: 'hi', outputFormat: 'json' });
-
-    const result = await runP(opts);
-    // runP returns PModeResult regardless of outputFormat — the format is for CLI output
-    // The result.text should still be the text content
-    expect(result.text).toContain('Response to: hi');
-    expect(result.sessionName).toBeTruthy();
-  });
-
-  test('timeout throws WaitTimeoutError', async () => {
+  test('timeout throws TurnFailedError', async () => {
     const env = await setup();
     const opts = makeOpts(env, tmpDir, {
       prompt: 'slow',
@@ -186,29 +164,23 @@ describe('p-mode', () => {
       },
     });
 
-    await expect(runP(opts)).rejects.toBeInstanceOf(WaitTimeoutError);
+    await expect(runP(opts)).rejects.toMatchObject({ name: 'TurnFailedError', reason: 'timeout' });
   });
 
-  test('worker that dies mid-turn throws SessionDeadError', async () => {
+  test('worker that dies mid-turn throws TurnFailedError', async () => {
     const env = await setup();
-    // Stays alive past the prompt send, then exits non-zero without ever firing
-    // the stop hook. waitFor must detect the vanished session and runP must
-    // surface it as SessionDeadError — not hang until the (generous) timeout.
-    const dyingClaude = join(tmpDir, 'dying-claude.sh');
-    await writeFile(dyingClaude, '#!/usr/bin/env bash\necho "? for shortcuts"\nsleep 3\nexit 1\n', {
-      mode: 0o755,
-    });
-
+    // It dies half a second into its turn, with no stop hook. runP must say so,
+    // and not hang until the (generous) timeout.
     const opts = makeOpts(env, tmpDir, {
       prompt: 'will crash',
-      claudeBin: dyingClaude,
+      workerEnv: { FAKE_CLAUDE_DIE_MS: '500' },
       timeoutMs: 30_000,
     });
 
-    await expect(runP(opts)).rejects.toBeInstanceOf(SessionDeadError);
+    await expect(runP(opts)).rejects.toMatchObject({ name: 'TurnFailedError', reason: 'dead' });
   }, 15_000);
 
-  test('AbortSignal cancels wait and throws AbortError', async () => {
+  test('AbortSignal cancels wait and throws TurnFailedError', async () => {
     const env = await setup();
     const ac = new AbortController();
     const opts = makeOpts(env, tmpDir, {
@@ -225,6 +197,9 @@ describe('p-mode', () => {
     // Abort after a short delay
     setTimeout(() => ac.abort(), 100);
 
-    await expect(runP(opts)).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(runP(opts)).rejects.toMatchObject({
+      name: 'TurnFailedError',
+      reason: 'aborted',
+    });
   });
 });

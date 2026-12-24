@@ -1,5 +1,6 @@
 import type { PaneState } from '../adapters/tmux.ts';
 import type { DeathCause } from '../core/death.ts';
+import type { Env } from '../core/env.ts';
 import type { Deps } from './deps.ts';
 
 // ---------------------------------------------------------------------------
@@ -14,7 +15,7 @@ export async function readDeathCause(
   d: Pick<Deps, 'fs'>,
   name: string,
   pane: PaneState,
-  env: Record<string, string | undefined>,
+  env: Env,
 ): Promise<DeathCause> {
   const record = await d.fs.readExit(name, env);
   if (record !== null) return { exists: pane.exists, ...record };

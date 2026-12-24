@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CodexProvider, extractCodexTurnsFromContent } from '../../../src/core/providers/codex.ts';
+import { CodexProvider } from '../../../src/core/providers/codex.ts';
 import { getProvider, PROVIDERS } from '../../../src/core/providers/registry.ts';
+import type { LaunchOptions } from '../../../src/core/providers/types.ts';
+import { HOOKS, launchOptions } from '../../support/launch.ts';
 
 // ---------------------------------------------------------------------------
 // CodexProvider.buildLaunch
@@ -16,17 +18,15 @@ const STATE_DIR = '/state';
 const USER_CODEX_HOME = '/home/user/.codex';
 const CODEX_HOME = join(STATE_DIR, 'codex-home');
 
-type CodexLaunchOpts = Parameters<typeof CodexProvider.buildLaunch>[0];
-
-function launch(extra?: Partial<CodexLaunchOpts>): ReturnType<typeof CodexProvider.buildLaunch> {
-  return CodexProvider.buildLaunch({
-    sessionId: 'test-session',
-    cwd: '/home/user/project',
-    hookScriptPath: '/umbel/hooks/stop.sh',
-    stateDir: STATE_DIR,
-    userCodexHome: USER_CODEX_HOME,
-    ...extra,
-  });
+function launch(extra?: Partial<LaunchOptions>): ReturnType<typeof CodexProvider.buildLaunch> {
+  return CodexProvider.buildLaunch(
+    launchOptions({
+      cwd: '/home/user/project',
+      stateDir: STATE_DIR,
+      userCodexHome: USER_CODEX_HOME,
+      ...extra,
+    }),
+  );
 }
 
 function hooksContent(spec: ReturnType<typeof CodexProvider.buildLaunch>): string {
@@ -100,7 +100,7 @@ describe('CodexProvider.buildLaunch', () => {
 
   test('with notifyScriptPath, hooks.json registers a PermissionRequest hook', () => {
     const notify = '/umbel/hooks/notify.sh';
-    const content = hooksContent(launch({ notifyScriptPath: notify }));
+    const content = hooksContent(launch({ hooks: { ...HOOKS, notifyScriptPath: notify } }));
     expect(content).toContain('PermissionRequest');
     expect(content).toContain(notify);
   });
@@ -362,7 +362,7 @@ describe('CodexProvider.parseTranscript (codex 0.154.0 rollout)', () => {
 
 describe('CodexProvider.extractTurns (codex 0.154.0 rollout)', () => {
   test('one turn carrying the final answer from a real 0.154.0 rollout', () => {
-    expect(extractCodexTurnsFromContent(ROLLOUT_0154)).toEqual([
+    expect(CodexProvider.extractTurns(ROLLOUT_0154)).toEqual([
       { index: 0, text: 'quadrat-smoke-ok' },
     ]);
   });
@@ -375,20 +375,10 @@ describe('CodexProvider.extractTurns (codex 0.154.0 rollout)', () => {
       makeItemCompletedAgentMessage('second'),
       makeTaskCompleteWithLast('second'),
     );
-    expect(extractCodexTurnsFromContent(content)).toEqual([
+    expect(CodexProvider.extractTurns(content)).toEqual([
       { index: 0, text: 'first' },
       { index: 1, text: 'second' },
     ]);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// CodexProvider.anchorStrategy
-// ---------------------------------------------------------------------------
-
-describe('CodexProvider.anchorStrategy', () => {
-  test('is undefined (Codex uses hook-based lifecycle)', () => {
-    expect(CodexProvider.anchorStrategy).toBeUndefined();
   });
 });
 

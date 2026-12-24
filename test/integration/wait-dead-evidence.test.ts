@@ -22,7 +22,8 @@ import { runCli } from '../../src/faces/cli.ts';
 import { send } from '../../src/operations/send.ts';
 import { spawn } from '../../src/operations/spawn.ts';
 import { status } from '../../src/operations/status.ts';
-import { type WaitResult, waitFor } from '../../src/operations/wait.ts';
+import { waitFor } from '../../src/operations/wait.ts';
+import type { WaitResult } from '../../src/operations/wait-result.ts';
 
 // Far enough into the turn that `wait` has taken — and let go stale — the pane
 // sample it keeps while the worker is alive (refreshed every 2s), so a snapshot
@@ -73,7 +74,7 @@ async function dieMidTurn(fakeEnv: Record<string, string>): Promise<{
 
   const { session } = await spawn({
     cwd: '/tmp',
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: {
       ...env,
       ...fakeEnv,
@@ -89,7 +90,7 @@ async function dieMidTurn(fakeEnv: Record<string, string>): Promise<{
     name: session.name,
     sinceMtime,
     env,
-    defaultTimeoutMs: 20_000,
+    timeoutMs: 20_000,
   });
   return { name: session.name, env, result };
 }

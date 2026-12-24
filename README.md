@@ -1,10 +1,10 @@
 # umbel
 
-[![Live site](https://img.shields.io/badge/live_site-E89227?logo=githubpages&logoColor=white)](https://jahala.github.io/umbel/)
+[![Live site](https://img.shields.io/badge/live_site-E89227)](https://plotplot.ai/umbel/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Build](https://img.shields.io/github/actions/workflow/status/jahala/umbel/ci.yml?branch=master)](https://github.com/jahala/umbel/actions)
 
-🌱 **[What is umbel? →](https://jahala.github.io/umbel/)** &nbsp;·&nbsp; the visual overview
+🌱 **[What is umbel? →](https://plotplot.ai/umbel/)** &nbsp;·&nbsp; the visual overview
 
 **Spawn other-provider agent workers from inside your agent session.** Drive `claude`, `codex`, `gemini`, or `opencode` interactively in tmux from a CLI, MCP server, or YAML workflow. One binary, one provider abstraction — subscription-billed for claude/codex/gemini, bring-any-model for opencode.
 
@@ -39,7 +39,7 @@ umbel read reviewer
 
 A single supervisor can drive workers across providers concurrently. The provider is recorded in `meta.json` per session so `send`/`wait`/`read`/`kill` auto-route — no `--provider` needed after spawn.
 
-Full verb list: `spawn`, `send`, `wait`, `status`, `ls`, `kill`, `attach`, `read`, `capture`, `logs`, `run`, `mcp`.
+Full verb list: `spawn`, `send`, `wait`, `read`, `actions`, `diff`, `status`, `ls`, `kill`, `prune`, `attach`, `capture`, `logs`, `run`, `host`, `mcp`. `umbel VERB --help` explains each one.
 
 ## Workflow mode
 
@@ -59,31 +59,30 @@ workers:
 steps:
   - run: reviewer
     prompt: "Review PR #{{ env.PR }}. Write findings to review.md."
-    wait: { stop: $session, timeout: 10m }
     outputs:
-      review: file:./worktrees/review/review.md
+      review: file:worktrees/review/review.md
 
   - run: fixer
     needs: [reviewer]
     prompt: "Apply these fixes:\n{{ steps.reviewer.outputs.review }}"
     wait:
       all:
-        - { stop: $session }
-        - { file: ./worktrees/fix/tests-passed }
+        - stop
+        - file: worktrees/fix/tests-passed
 ```
 
 ```bash
 umbel run review-then-fix.yaml
 ```
 
-Steps run in parallel where `needs` allows. Templating is intentionally minimal: `{{ env.X }}`, `{{ steps.NAME.outputs.X }}`, `{{ $session }}`.
+Steps run in parallel where `needs` allows. Templating is minimal on purpose: `{{ env.X }}` and `{{ steps.NAME.outputs.X }}`. See [docs/workflows.md](docs/workflows.md).
 
 ## `umbel -p` — drop-in for `claude -p` / `codex -p` / `gemini -p`
 
-Same flags as the vendor `-p` mode, with provider as a parameter:
+One prompt in, the answer out, with the provider as a parameter:
 
 ```bash
-umbel -p "summarise $FILE" --provider claude --model sonnet --allowedTools Read
+umbel -p "summarise $FILE" --provider claude --model sonnet --allowed-tools Read
 umbel -p "summarise $FILE" --provider codex  --model o4-mini
 umbel -p "summarise $FILE" --provider gemini --model gemini-2.5-pro
 umbel -p "summarise $FILE" --provider opencode --model opencode/big-pickle   # free, keyless
@@ -107,7 +106,7 @@ Homebrew tap coming. For now, build from source.
 
 ## Requires
 
-- `tmux` >= 3.0
+- `tmux` (tested on 3.4 and 3.6) and `jq`
 - macOS or Linux
 - At least one provider CLI installed:
   - `claude` (Claude Pro / Max — subscription-billed)
@@ -119,7 +118,7 @@ Providers without their binary installed simply can't be selected. `umbel spawn 
 
 ## Architecture
 
-No daemon. `tmux` is the daemon; `~/.umbel/` is the state store. Every `umbel` invocation is short-lived. Completion detection uses each provider's native lifecycle event (Claude `Stop`, Codex `Stop`, Gemini `AfterAgent`, OpenCode `session.status` idle) — not terminal scraping. Agent output is read from each provider's transcript (JSONL for claude/codex/gemini; `opencode export` JSON for opencode), never from `capture-pane`. Providers are pluggable via a small interface (`src/core/providers/types.ts`) — adding a new CLI is a ~150 LOC implementation, not a rewrite. See [`docs/architecture-v3.md`](docs/architecture-v3.md) for the full design.
+No daemon. `tmux` keeps the workers alive and `~/.umbel/` keeps the state, so every `umbel` call is short-lived. A worker's own CLI reports the end of its turn through a hook, and its answer is read from the CLI's transcript, never from the screen. Each CLI is two small files in `src/core/providers/`. See [docs/architecture.md](docs/architecture.md) and [docs/providers.md](docs/providers.md).
 
 **What it is, and where it's headed:** umbel is the reliable, neutral execution boundary for *one unit of agent work* — the worker an orchestrator (agent, workflow, or human) commands and reads structured results back from. The thesis, the contract, and the trust-layer roadmap (typed + verified results) live in [`docs/positioning.md`](docs/positioning.md).
 

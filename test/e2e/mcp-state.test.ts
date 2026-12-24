@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { ensureSessionDir, writeMeta } from '../../src/adapters/fs-state.ts';
+import { createSession, writeMeta } from '../../src/adapters/fs-state.ts';
 import { SessionSchema } from '../../src/core/types.ts';
 
 // ---------------------------------------------------------------------------
@@ -29,7 +29,7 @@ describe('umbel mcp', () => {
     const env = { UMBEL_STATE: tmpDir };
     const name = `mcpstate${Date.now().toString(36)}`;
     // A worker recorded in this state root and nowhere else.
-    await ensureSessionDir(name, env);
+    await createSession(name, env);
     await writeMeta(
       name,
       SessionSchema.parse({
@@ -37,7 +37,6 @@ describe('umbel mcp', () => {
         cwd: '/tmp',
         anonymous: false,
         createdAt: Date.now(),
-        jsonlPath: null,
       }),
       env,
     );

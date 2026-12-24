@@ -1,12 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import {
-  HookTimeoutError,
   ProviderNotSignedInError,
   SessionDeadError,
   SessionNotFoundError,
   TmuxError,
+  TurnFailedError,
   UmbelUsageError,
-  WaitTimeoutError,
   WorkflowCycleError,
 } from '../../src/core/errors.ts';
 
@@ -42,23 +41,6 @@ describe('SessionDeadError', () => {
     const err = new SessionDeadError('bar', 'killed');
     expect(err.sessionName).toBe('bar');
     expect(err.reason).toBe('killed');
-  });
-});
-
-describe('HookTimeoutError', () => {
-  test('is instanceof Error', () => {
-    const err = new HookTimeoutError(30000);
-    expect(err instanceof Error).toBe(true);
-  });
-
-  test('name is HookTimeoutError', () => {
-    const err = new HookTimeoutError(30000);
-    expect(err.name).toBe('HookTimeoutError');
-  });
-
-  test('waitedMs propagates', () => {
-    const err = new HookTimeoutError(5000);
-    expect(err.waitedMs).toBe(5000);
   });
 });
 
@@ -98,21 +80,14 @@ describe('WorkflowCycleError', () => {
   });
 });
 
-describe('WaitTimeoutError', () => {
-  test('is instanceof Error', () => {
-    const err = new WaitTimeoutError({ kind: 'timeout', ms: 1000 });
-    expect(err instanceof Error).toBe(true);
-  });
-
-  test('name is WaitTimeoutError', () => {
-    const err = new WaitTimeoutError({ kind: 'stop', session: 'foo' as never, sinceMtime: 0 });
-    expect(err.name).toBe('WaitTimeoutError');
-  });
-
-  test('condition propagates', () => {
-    const cond = { kind: 'file', path: '/tmp/done' };
-    const err = new WaitTimeoutError(cond);
-    expect(err.condition).toBe(cond);
+describe('TurnFailedError', () => {
+  test('says which worker, what happened, and what it was asking', () => {
+    const asked = new TurnFailedError('w', 'input', 'Allow Bash(ls)?');
+    expect(asked.name).toBe('TurnFailedError');
+    expect(asked.sessionName).toBe('w');
+    expect(asked.message).toContain('w');
+    expect(asked.message).toContain('Allow Bash(ls)?');
+    expect(new TurnFailedError('w', 'timeout').message).not.toContain('undefined');
   });
 });
 

@@ -19,8 +19,8 @@ umbel --version                  Show version (0.0.1)
 | Code | Meaning |
 |------|---------|
 | 0 | Success |
-| 1 | Generic error (session dead, tmux failure, hook timeout, session not created, provider has no unattended mode) |
-| 2 | Usage error (bad flags, missing required argument, unknown verb, unsupported option for provider) |
+| 1 | It failed: the session is dead or unknown, tmux did not start the worker, no turn began, the provider has no unattended mode |
+| 2 | It was refused as asked: an unknown verb, flag or extra argument, a missing value, a duration that does not parse, an option the provider would ignore, the name of a running worker |
 | 69 | Host unreachable — a host's command could not run, did not answer in time, or answered with something that is not umbel's (`HostUnreachableError`). Any verb on a session that runs on a host can return it. |
 | 122 | `wait` provider-error — a provider error on the pane, then stillness |
 | 123 | `wait` idle — pane, events directory and transcript tree all still for `--idle-timeout`, with no model request in flight |
@@ -50,23 +50,23 @@ Every verb answers `umbel <verb> --help` with its own page. The sections below a
 Create a named tmux session running a provider CLI interactively. The session is registered in `~/.umbel/sessions/<name>/meta.json` and appears in tmux as `umbel-<name>`.
 
 ```
-umbel spawn [--name NAME] [--cwd PATH] [--provider PROVIDER] [--model MODEL] [--allowed-tools TOOLS] [--env KEY[=VALUE]]... [--host HOST] [--json]
+umbel spawn [--name NAME] [--cwd PATH] [--provider PROVIDER] [--model MODEL] [--unattended] [flags...]
 ```
 
 **Flags**
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--name NAME` | auto-generated `anon-XXXXXX` | Session name. Must match `^[a-z0-9][a-z0-9-]{0,62}$`. Can also be the first positional argument. |
+| `--name NAME` | auto-generated `anon-XXXXXX` | Session name. Must match `^[a-z0-9][a-z0-9-]{0,62}$`. Can also be the first positional argument. The name of a running worker is refused (exit 2); the name of a dead one is free, and its record is replaced. |
 | `--cwd PATH` | `$PWD` | Working directory for the provider process. Must exist; spawn exits 2 when it does not. |
 | `--provider claude\|codex\|gemini\|opencode\|agy` | `claude` | Which CLI to launch. Unknown values → exit 2 with a message listing valid providers. |
 | `--model MODEL` | provider default | Free-form model string passed to the provider. Each provider validates its own model names at launch time; umbel does not restrict the values. For `opencode` and `agy`, umbel checks the model against `opencode models` or `agy models` first, and an unlisted model refuses the spawn (exit 2) before a worker exists. |
-| `--allowed-tools TOOLS` | unset | Comma-separated tool list forwarded to the provider's equivalent of `--allowedTools`. **Claude only** — passing this for `codex`, `gemini`, or `opencode` is a usage error (exit 2); those providers have no equivalent flag. |
-| `--permission-mode MODE` | unset | Claude permission mode (`default`/`acceptEdits`/`bypassPermissions`/`plan`). **Claude only** (usage error otherwise), except `bypassPermissions` which codex also accepts. For the plain "nobody is watching" case prefer `--unattended`, which is provider-neutral; use this flag when you need a *specific* claude posture such as `acceptEdits` or `plan`. An explicit mode wins over `--unattended`. |
-| `--unattended` | off | No human is present: suppress every prompt the provider would raise. Maps per-provider — claude `permissions.defaultMode=bypassPermissions`, codex `--dangerously-bypass-approvals-and-sandbox`, gemini `--approval-mode yolo --skip-trust`, opencode `--auto`. A provider with no unattended mode is **refused at spawn** (exit 1) rather than accepted and left to wedge on a prompt later. Safety for unattended work is the surrounding architecture — disposable worktree, publish through a gate, quarantine — never the prompt. |
+| `--allowed-tools TOOLS` | unset | Comma-separated tools the worker may use without a prompt. **Claude only**: any other provider refuses it (exit 2). Also accepted as `--allowedTools`. |
+| `--permission-mode MODE` | unset | A specific permission posture. Claude takes any of its modes (`default`, `acceptEdits`, `bypassPermissions`, `plan`), codex takes `bypassPermissions`, and the others refuse it (exit 2). When nobody is watching, use `--unattended`. An explicit mode wins over it. |
+| `--unattended` | off | Nobody is there to answer: the provider raises no prompt. It maps to claude `permissions.defaultMode=bypassPermissions`, codex `--dangerously-bypass-approvals-and-sandbox`, gemini `--approval-mode yolo --skip-trust`, opencode `--auto` and agy `--dangerously-skip-permissions`. What keeps such a worker safe is around it: a disposable worktree, and a check on its work before it leaves. |
 | `--env KEY=VALUE`, `--env KEY` | — | Give the worker a variable (repeatable). `KEY=VALUE` sets it; a bare `KEY` passes umbel's own `$KEY` by name, which keeps a secret's value off every command line. Wins over what the worker inherits (see [Worker environment](#worker-environment)). Not persisted to `meta.json`. |
 | `--host HOST` | `local` | Run the worker on a host added with [`umbel host add`](#host). Every later verb follows the session there. A host takes `--env KEY` only; `--env KEY=VALUE` is refused (exit 2), since the value could only reach the host on a command line. |
-| `--json` | off | Print `{session, jsonlPath}` as one JSON object: the session as `meta.json` records it, on the host it runs on. |
+| `--json` | off | Print `{session}` as one JSON object: the session as `meta.json` records it, on the host it runs on. |
 
 **Output:** `spawned: <name>` on stdout.
 
@@ -160,7 +160,9 @@ Multi-line prompts are handled automatically via `tmux load-buffer` + `paste-buf
 
 Claude and codex can swallow an Enter that arrives together with a large paste while their TUI is still settling. `send` gives both a 750 ms pause between the text and the submitting Enter.
 
-A provider that can lose the paste declares a turn-start signal. opencode's plugin touches `events/turn-start` when `session.status` turns `busy`; claude's `UserPromptSubmit` hook touches the same file when a submitted prompt begins a turn. `send` snapshots that file before typing and waits up to 10 s for it to advance. If no turn starts, `send` exits 1 naming the session and types nothing more. A slash command (`/clear`, `/compact`) is an instruction to the CLI and starts no turn, so it is not checked. If the worker dies in that window, `send` exits 1 with the worker's exit status instead. The worker is left alive when it is still running. opencode 1.18.18 lost the first prompt this way because its autoupdate modal opened over the TUI and held the keyboard, so opencode workers are launched with `OPENCODE_DISABLE_AUTOUPDATE=1` (umbel#116). Claude Code 2.1.306 could take the pasted text and the Enter as one gulp during startup and leave the whole prompt in the input box unsent (umbel#121). The signal checked is the one the worker was spawned with, recorded in its `meta.json`, so a worker spawned by an older umbel, which has none, is sent to unchecked as before. One limit remains. A prompt sent while an opencode worker is already mid-turn starts no new turn, so send to an opencode worker only after `wait` returns; claude's `UserPromptSubmit` fires for a prompt queued onto a running turn.
+A provider that can lose the paste declares a turn-start signal. opencode's plugin touches `events/turn-start` when `session.status` turns `busy`; claude's `UserPromptSubmit` hook touches the same file when a submitted prompt begins a turn. `send` snapshots that file before typing and waits up to 10 s for it to advance. If no turn starts, `send` exits 1 naming the session and types nothing more. A slash command (`/clear`, `/compact`) is an instruction to the CLI and starts no turn, so it is not checked. If the worker dies in that window, `send` exits 1 with the worker's exit status instead. The worker is left alive when it is still running. opencode 1.18.18 lost the first prompt this way because its autoupdate modal opened over the TUI and held the keyboard, so opencode workers are launched with `OPENCODE_DISABLE_AUTOUPDATE=1` (umbel#116). Claude Code 2.1.306 could take the pasted text and the Enter as one gulp during startup and leave the whole prompt in the input box unsent (umbel#121). One limit remains. A prompt sent while an opencode worker is already mid-turn starts no new turn, so send to an opencode worker only after `wait` returns; claude's `UserPromptSubmit` fires for a prompt queued onto a running turn.
+
+**Answering a worker.** When `wait` ends with `input`, `send` carries the answer. A permission prompt in claude is a dialog of numbered options: read them with `umbel capture`, then send the number, as in `umbel send reviewer 1`. Any other text is refused (exit 2) while that dialog is up, because the dialog would ignore it and take the highlighted option. An answer continues the turn that asked, so `wait` again with the same `--since`.
 
 **Examples**
 
@@ -188,7 +190,7 @@ Block until a session reaches a condition. Default: wait for the Stop hook to fi
 A `dead` result carries the evidence: `exitCode`, the status the worker's process exited with, and `paneSnapshot`, its last screen. `exitCode` comes from `events/exit`, written by umbel's launch wrapper as the process ends, with tmux's pane status as the fallback when that record is absent. The screen is read from the pane itself, which `remain-on-exit` keeps after the process is gone, so it is exactly what stood there at the death, not a sample taken shortly before it. A worker killed by a signal exits with no status: `exitCode` is absent and `message` names the signal.
 
 ```
-umbel wait [--json] [--since N] [--notified-since N] <name> [--until stop|file|pattern] [--file PATH] [--pattern REGEX] [--timeout DURATION] [--idle-timeout DURATION]
+umbel wait [--json] [--since N] <name> [--until stop|file|pattern] [--file PATH] [--pattern REGEX] [--timeout DURATION] [--idle-timeout DURATION]
 ```
 
 **Positionals**
@@ -201,14 +203,15 @@ umbel wait [--json] [--since N] [--notified-since N] <name> [--until stop|file|p
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--json` | off | Emit one JSON object to stdout instead of the human-readable stderr output. The exit code is the same as without `--json`. `reason` is always present. `message` comes with `input` (the prompt), `idle` (the still sources), `provider-error` (the error line) and `stop` (a handback that had not landed within 5 s); `inputReason` comes with `input` (`permission`, `idle`, `question`, or `sign-in`); `exitCode` and `paneSnapshot` come with `dead`; `paneSnapshot` and `notificationSince` (the prompt baseline for `--notified-since`) come with `timeout`; `runningCommands` and `usage` come with `stop`. When the pane is showing the provider's usage-limit dialog, an `input` result's `message` is that dialog's own line instead of the hook's text; when the pane is showing the provider's own error line (a refused turn), it is that line, and a limit line wins when both show. |
+| `--json` | off | Emit one JSON object to stdout instead of the human-readable stderr output. The exit code is the same as without `--json`. `reason` is always present. `message` comes with `input` (the prompt), `idle` (the still sources), `provider-error` (the error line) and `stop` (a handback that had not landed within 5 s); `inputReason` comes with `input` (`permission`, `idle`, `question`, or `sign-in`); `exitCode` and `paneSnapshot` come with `dead`; `paneSnapshot` comes with `timeout`; `runningCommands` and `usage` come with `stop`. When the pane is showing the provider's usage-limit dialog, an `input` result's `message` is that dialog's own line instead of the hook's text; when the pane is showing the provider's own error line (a refused turn), it is that line, and a limit line wins when both show. |
 | `--since N` | 0 | Stop-mtime baseline in milliseconds (the `sinceMtime` value from `umbel send --json`). Makes stop-detection race-free when send and wait run in different processes: `wait` only resolves when the stop file's mtime exceeds N. 0 means no stop has been recorded yet, so any stop after the send resolves the wait. |
-| `--notified-since N` | the wait's start | Prompt baseline in milliseconds: the `notificationSince` a timed-out `wait --json` printed. A caller that waits in rounds (a loop of short `--timeout`s) passes it to the next round, so a permission prompt that lands between two rounds still settles `input`. Without it, each wait takes its baseline when it starts, and a prompt from the gap is missed until the worker asks again. A wait on a host passes it between its own rounds. |
 | `--until stop\|file\|pattern` | `stop` | Condition kind. |
 | `--file PATH` | — | Required when `--until=file`. Path to watch for existence. |
 | `--pattern REGEX` | — | Required when `--until=pattern`. Regex matched against tmux pane output. |
 | `--timeout DURATION` | 30 minutes | Maximum wait time. Format: `5m`, `30s`, `1h`, `500ms`. Exit code 124 on expiry. |
 | `--idle-timeout DURATION` | off | Idle net: settle `idle` when nothing the worker touches has moved for this long. Stillness is measured across the pane, the events directory and the transcript tree (for claude, the subagent transcripts too), so a silent pane over a working subagent is not idle. A model request the worker is still waiting on also holds the net: claude writes an `api-request` entry as it sends and the answer as following `assistant` entries, so a slow model with a large context is not read as idle. The hard `--timeout` still bounds a request that never answers. The same poll reports `provider-error` (exit 122) when the pane's last lines match the provider's error pattern and then stay still for a short grace. Off by default (a worker may run a long silent tool call). |
+
+umbel remembers which prompt it has told a caller about. A prompt that appeared before the wait began, or between two short waits, still settles `input`, and it does so once.
 
 **Wait condition kinds**
 
@@ -235,7 +238,7 @@ The MCP tool `umbel_wait` takes the same fields as the flags (`until`, `file`, `
 | idle | 123 | Pane, events directory and transcript tree all still for `--idle-timeout`, and no model request in flight. The `message` names each source and how long it has been still, e.g. `idle 1.6s: pane still 1.6s · events still 1.9s · transcript still 1.8s · subagents none`; a source umbel could not locate reads `unresolved`. Pane prints to stderr. |
 | timeout | 124 | Hard deadline hit; last pane prints to stderr. |
 | dead | 125 | Worker exited before finishing its turn. `exitCode` is the status it exited with, read from `events/exit` (umbel's launch wrapper), with tmux's pane status as the fallback; `paneSnapshot` is its last screen, captured from the dead pane. |
-| input | 126 | Worker is **blocked on a prompt** (permission / idle). The prompt text + pane print to stderr — answer with `umbel send`, then `wait` again. A worker on its CLI's sign-in screen, for instance after its credentials expired, is also `input`, with `inputReason: "sign-in"`: only a person signing in on that machine clears it. When that screen shows a cause beside the prompt (gemini's does after a failed credential refresh, with the failure in a row of its menu), `message` carries it too, so the caller reads why authentication failed rather than only that it did. A worker on its provider's usage-limit dialog is also `input`, and `message` is the dialog's own line, reset time included, as in `You've hit your session limit · resets 4:30pm (Europe/Copenhagen)`. That is not a question: schedule a resume at the reset time instead of retrying now. When the provider refused the turn (an exhausted account, for instance) the CLI fires no stop, only this notification; `message` is then the provider's own error line, as in `API Error: 402 Insufficient Balance (request_id: …)`, and a usage-limit line on the same screen wins over it. Fail or recast the work; the worker is not asking a question. (Every provider has a precise needs-input hook — Claude `Notification`, Codex `PermissionRequest`, Gemini `ToolPermission`, OpenCode `permission.updated`; `--idle-timeout` is the universal backstop.) |
+| input | 126 | Worker is **blocked on a prompt** (permission / idle). The prompt text and the pane print to stderr. Answer with [`umbel send`](#send), then `wait` again. A worker on its CLI's sign-in screen, for instance after its credentials expired, is also `input`, with `inputReason: "sign-in"`: only a person signing in on that machine clears it. When that screen shows a cause beside the prompt (gemini's does after a failed credential refresh, with the failure in a row of its menu), `message` carries it too, so the caller reads why authentication failed rather than only that it did. A worker on its provider's usage-limit dialog is also `input`, and `message` is the dialog's own line, reset time included, as in `You've hit your session limit · resets 4:30pm (Europe/Copenhagen)`. That is not a question: schedule a resume at the reset time instead of retrying now. When the provider refused the turn (an exhausted account, for instance) the CLI fires no stop, only this notification; `message` is then the provider's own error line, as in `API Error: 402 Insufficient Balance (request_id: …)`, and a usage-limit line on the same screen wins over it. Fail or recast the work; the worker is not asking a question. (Every provider has a precise needs-input hook — Claude `Notification`, Codex `PermissionRequest`, Gemini `ToolPermission`, OpenCode `permission.updated`; `--idle-timeout` is the universal backstop.) |
 | aborted | 130 | The wait was interrupted from outside, such as by SIGINT. |
 
 The reasons and codes above are umbel's side of the runner contract, `contracts/runner.md` in jahala/plotplot, the page a conductor classifies a finished wait by. `test/unit/runner-contract.test.ts` holds `WAIT_REASONS` and `WAIT_EXIT_CODES` (`src/core/wait-reasons.ts`) equal to a verbatim copy of the contract's fixture, vendored at `test/fixtures/contracts/runner-reasons.jsonl` and pinned in `test/fixtures/contracts/pins.json` with its repository, file, commit and the date it was read. The test reads that copy offline; the suite never fetches. To move the pin: read the fixture at the new commit with `gh api repos/jahala/plotplot/contents/contracts/fixtures/runner/reasons.jsonl?ref=<sha> --jq .content | base64 -d > test/fixtures/contracts/runner-reasons.jsonl`, update `ref` and `read_on` in `pins.json`, and change this table with `src/core/wait-reasons.ts` in the same commit. Changing the copy changes the seam both umbel and pleach see, so the contract page and its fixture move first.
@@ -481,7 +484,7 @@ umbel attach reviewer
 
 ### read
 
-Write the last assistant message from the session's transcript to stdout. The transcript is the path the newest Stop hook recorded (`events/transcript-path`), else the one cached in `meta.json`, else the file named by the session id the worker's start event bound (`events/worker-session`). It never falls back to another file: workers in one cwd share a transcript folder, so a guess can return another worker's answer. Does not interact with the tmux pane.
+Write the worker's latest answer to stdout. It comes from the provider's transcript, at the path the worker's own hook named (`events/transcript-path`), and never from the screen. umbel does not search for a transcript: workers in one directory share a transcript folder, so a guess could return another worker's answer.
 
 ```
 umbel read [--json] <name>
@@ -501,11 +504,10 @@ umbel read [--json] <name>
 
 **Notes**
 
-- If the session JSONL has not been discovered yet (too soon after spawn), the command errors with exit code 1.
+- Before the worker's first turn there is no transcript yet, and the command exits 1.
 - A killed (not purged) session still answers: the tombstone keeps the transcript path and the provider's transcript, so this is the call that reads a dead worker's last answer.
-- The JSONL reader joins consecutive assistant partial entries and only trusts entries carrying `stop_reason` — partial streams without it are not yet the final response.
 - opencode writes one assistant message per step. A step that only calls a tool carries no text, so the newest message can be empty while the turn already said something. The answer is the newest text in the turn that is still open, and the search stops at the last user message, so text from an earlier turn is never returned. `actions` and `diff` apply the same rule: a message with no text is a step, not a turn.
-- A read taken within 5 seconds of the stop waits for the turn's final message before reading, so `usage` covers the turn that just ended, not the one before it.
+- A read within 5 seconds of a stop waits for the turn's final message, which a CLI can write after it reports the stop, so `usage` covers the turn that just ended, not the one before it.
 
 **Examples**
 
@@ -519,7 +521,7 @@ umbel read --json reviewer | jq '.usage'
 
 ### actions
 
-Write a structured digest of what a worker DID this session — tools used (with counts), files read/edited/written, bash commands, errors, and the final message — to stdout. Reads the transcript via the same resolution chain as `read`, including a worker whose first Stop hook has not fired yet: for codex, umbel finds the worker's rollout under `<UMBEL_STATE>/codex-home/sessions/` by the cwd its `session_meta` records, so the digest answers mid-turn. Often the right shape for "what happened?" when you don't need the verbatim response.
+Write a structured digest of what a worker DID this session — tools used (with counts), files read/edited/written, bash commands, errors, and the final message — to stdout. It reads the same transcript as `read`, and it answers in the middle of a turn too. Often the right shape for "what happened?" when you don't need the verbatim response.
 
 Provider coverage: claude and gemini report their tool calls; codex reports each `CommandExecution` as a bash command, each `FileChange` as an edited file, `McpToolCall`s by `server/tool`, and a failed command or a script-level failure (a patch that did not verify, a thrown script) as an error; opencode and agy read their recorded transcripts.
 
@@ -654,9 +656,9 @@ umbel run <file>
 
 **Output:** `workflow completed: runId=<id>` on success. On failure, the failing step name and reason are written to stderr and exit code 1 is returned.
 
-Workflow run state is persisted at `$UMBEL_STATE/workflows/<run-id>/` (default `~/.umbel`).
+The file, status and outputs of each run are kept in `$UMBEL_STATE/workflows/<run-id>/`. Relative paths in the file are read from the file's own directory. The format is in [workflows.md](workflows.md).
 
-A worker may name a host: `host: NAME` beside `cwd:` runs that worker's sessions there. A step on a host takes `assistant_last_message` outputs only: a `file:` output is read on this machine, so it is refused. Its `wait:` may be a stop, a file or a pattern; a composed condition (`all`, `any`, `timeout`) is refused.
+A worker may name a host: `host: NAME` beside `cwd:` runs that worker's sessions there. A step on a host takes `assistant_last_message` outputs only: a `file:` output is read on this machine, so it is refused. Its `wait:` may be a stop, a file or a pattern; a combination (`all`, `any`) is refused.
 
 **Examples**
 
@@ -704,7 +706,7 @@ Everything after `--command` is the host's command, kept as given; its own flags
 
 What differs on a host:
 
-- `wait` runs as rounds of at most 50 s on the host, each carrying the caller's `--since`, until the caller's `--timeout`. A round with `--idle-timeout` runs for the idle timeout plus 10 s, so the idle net can settle. A round the host drops costs one round; three in a row end the wait with exit 69. Each round passes the next the prompt baseline it ended with (`--notified-since`), so a prompt that appears between two rounds still settles `input`.
+- `wait` runs as rounds of at most 50 s on the host, each carrying the caller's `--since`, until the caller's `--timeout`. A round with `--idle-timeout` runs for the idle timeout plus 10 s, so the idle net can settle. A round the host drops costs one round; three in a row end the wait with exit 69. A prompt that appears between two rounds still settles `input`.
 - `--env KEY` passes the name. The host command inherits umbel's environment, so the host resolves `KEY` from there, as a local spawn does; a transport that does not carry the environment leaves the host to its own. `--env KEY=VALUE` is refused for a host.
 - `--cwd` is a path on the host.
 - `attach` is refused. `kill` and `prune` selectors (`--prefix`, `--repo`) act on local sessions only. A plain `prune` also sweeps the dead sessions this state root spawned on each host, and their records; a record whose host no longer knows the session is removed too. A host that does not answer keeps its sessions, is named on stderr, and the exit code is 69.
@@ -728,8 +730,7 @@ umbel host ls
 Run a single-turn prompt through the interactive provider CLI, wait for completion, and write the response to stdout. Drop-in replacement for `claude -p` that routes through the subscription-billed interactive TUI.
 
 ```
-umbel -p [PROMPT] [--name NAME] [--resume NAME] [--cwd PATH] [--provider PROVIDER] \
-         [--model MODEL] [--allowed-tools TOOLS] [--output-format text|json] [--timeout DURATION]
+umbel -p [PROMPT] [--name NAME | --resume NAME] [--cwd PATH] [--provider PROVIDER] [flags...]
 ```
 
 If `PROMPT` is omitted and stdin is not a TTY, the prompt is read from stdin.
@@ -738,26 +739,17 @@ If `PROMPT` is omitted and stdin is not a TTY, the prompt is read from stdin.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--name NAME` | auto | Name the session. Session survives after the turn (not auto-killed). |
-| `--resume NAME` | — | Attach to an existing named session. Sends the prompt and waits; does not kill on exit. |
+| `--name NAME` | auto | Continue this session, or start it when it does not exist. It stays alive afterwards. |
+| `--resume NAME` | — | Continue this session, which must exist. It stays alive afterwards. |
 | `--cwd PATH` | `$PWD` | Working directory. |
 | `--provider claude\|codex\|gemini\|opencode\|agy` | `claude` | Which CLI to launch. Unknown values → exit 2 with a message listing valid providers. |
 | `--model MODEL` | provider default | Free-form model string passed to the provider. Each provider validates its own model names at launch time. For `opencode`, a model `opencode models` does not list is refused (exit 2) before a worker exists. |
-| `--allowed-tools TOOLS` | unset | Forwarded to the provider's equivalent of `--allowedTools`. |
+| `--allowed-tools`, `--permission-mode`, `--unattended`, `--host` | — | As for [`spawn`](#spawn). |
 | `--env KEY=VALUE`, `--env KEY` | — | Give the worker a variable (repeatable), as for [`spawn`](#worker-environment). |
 | `--output-format text\|json` | `text` | `json` emits `{"text": "...", "sessionName": "..."}`. |
 | `--timeout DURATION` | unset (30m default from wait layer) | Maximum wait time. Exit 124 on expiry. |
 
-**Flow (src/faces/p.ts)**
-
-1. Parse argv; read prompt from arg or stdin.
-2. Resolve target session: `--resume` must exist; `--name` creates-or-reuses; else spawn anonymous.
-3. Snapshot `events/stop` mtime.
-4. Send prompt via tmux.
-5. Watch `events/stop` for mtime advance.
-6. Read last assistant message from JSONL.
-7. Write to stdout in requested format.
-8. If anonymous: kill + clean up. Named/resumed: leave alive.
+A session you do not name is removed once it has answered. When the turn fails, its record stays, so `umbel status --all` and `umbel capture` can say why. The exit code is the one `wait` would give.
 
 **Examples**
 
@@ -823,6 +815,6 @@ Never write the key itself into an `--env` value; see [Worker environment](#work
 
 A test compares this table with the `UMBEL_*` names `src/` reads, both ways, so a variable nothing reads and a read variable nothing documents both fail it.
 
-**Note on OpenCode config:** umbel installs its stop plugin once into opencode's global plugin directory, `$XDG_CONFIG_HOME/opencode/plugin/opencode-stop.ts` (default `~/.config/opencode/plugin/`), where opencode loads it on launch. One copy serves every umbel state root. umbel adds no entry to `opencode.jsonc`; it edits that file only to remove entries an older umbel added (`…/hooks/opencode-stop.ts`). The file is read as JSONC, so comments and trailing commas are fine, and every other byte is preserved, comments included. A file with nothing to remove is not written. An unparsable file refuses the spawn (exit 1) with its path, line and column, and is left untouched.
+**Note on OpenCode config:** umbel installs its plugin in opencode's own plugin directory, `$XDG_CONFIG_HOME/opencode/plugin/opencode-stop.ts` (default `~/.config/opencode/plugin/`), where opencode loads it at launch. One copy serves every umbel state root, and it does nothing outside an umbel worker. umbel never reads or writes the user's `opencode.jsonc`.
 
 **Note on OpenCode billing:** OpenCode has no subscription. Models are local (`ollama/…`, free), free-tier (`opencode/big-pickle`, keyless but limited), or API-billed (`anthropic/…`, `openrouter/…` — your key, your quota). For API-billed opencode models, pass the key by name, as in `--env OPENROUTER_API_KEY`; an opencode worker inherits only its `OPENCODE_CONFIG*` variables on its own. umbel does not manage opencode API keys.

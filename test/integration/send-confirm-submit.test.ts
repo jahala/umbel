@@ -39,11 +39,10 @@ async function codexWorker(swallowEnters: number) {
   const { session } = await spawn({
     cwd,
     provider: 'codex',
-    claudeBin: join(import.meta.dir, '../fixtures/fake-codex.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-codex.sh'),
     env: {
       ...env,
       FAKE_CODEX_JSONL_DIR: cwd,
-      FAKE_CODEX_HOOK: join(state, 'hooks', 'stop.sh'),
       FAKE_CODEX_SWALLOW_ENTERS: String(swallowEnters),
       FAKE_CODEX_STDIN_LOG: stdinLog,
     },
@@ -66,7 +65,7 @@ describe('send — confirms the turn started', () => {
       name: w.name,
       sinceMtime,
       env: w.env,
-      defaultTimeoutMs: 10_000,
+      timeoutMs: 10_000,
     });
 
     expect(result.reason).toBe('stop');
@@ -82,7 +81,7 @@ describe('send — confirms the turn started', () => {
       name: w.name,
       sinceMtime,
       env: w.env,
-      defaultTimeoutMs: 10_000,
+      timeoutMs: 10_000,
     });
 
     expect(result.reason).toBe('stop');

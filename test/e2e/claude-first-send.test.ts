@@ -133,6 +133,35 @@ describe('umbel spawn/send with claude — the first prompt lands, or the send f
     expect(JSON.parse(waited.stdout.trim())).toMatchObject({ reason: 'stop' });
   }, 60_000);
 
+  // Seen on 2.1.358: the prompt sat in the input box because its Enter landed
+  // during startup. The text is on the screen, so pressing Enter again sends it.
+  test('a prompt held in the input box is submitted again and its turn runs', async () => {
+    const w = await spawnClaude({ FAKE_CLAUDE_HOLD_ENTERS: '2' });
+
+    const sent = await runCli(['send', '--json', w.name, 'say hello'], w.env);
+    expect(sent.stderr).toBe('');
+    expect(sent.code).toBe(0);
+    const { sinceMtime } = JSON.parse(sent.stdout) as { sinceMtime: number };
+
+    const waited = await runCli(
+      ['wait', '--json', '--since', String(sinceMtime), '--timeout', '20s', w.name],
+      w.env,
+    );
+    expect(JSON.parse(waited.stdout.trim())).toMatchObject({ reason: 'stop' });
+    const read = await runCli(['read', w.name], w.env);
+    expect(read.stdout).toContain('Response to: say hello');
+  }, 60_000);
+
+  // Also 2.1.358: the turn was running, and the hook that reports it had not run
+  // yet. Calling that a lost prompt makes a caller send it twice.
+  test('a turn the screen shows running counts as started before its hook reports', async () => {
+    const w = await spawnClaude({ FAKE_CLAUDE_NO_TURN_START: '1', FAKE_CLAUDE_DELAY: '4000' });
+
+    const sent = await runCli(['send', '--json', w.name, 'say hello'], w.env);
+    expect(sent.stderr).toBe('');
+    expect(sent.code).toBe(0);
+  }, 60_000);
+
   // A worker records the turn-start signal it was launched with. One spawned by
   // an older umbel has no UserPromptSubmit hook, so checking it for a signal it
   // never sends would fail every send to a healthy, long-lived worker.

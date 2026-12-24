@@ -1,3 +1,4 @@
+import type { Env } from '../core/env.ts';
 import type { Deps } from './deps.ts';
 import { defaultDeps } from './deps.ts';
 import { kill } from './kill.ts';
@@ -20,7 +21,7 @@ export interface PruneOpts extends Selection {
   olderThanMs?: number;
   // Report what the sweep would take and remove nothing.
   dryRun?: boolean;
-  env?: Record<string, string | undefined>;
+  env?: Env;
   deps?: Partial<Deps>;
 }
 
@@ -99,7 +100,7 @@ export async function prune(opts: PruneOpts): Promise<PruneResult> {
         name,
         purge: true,
         env,
-        ...(opts.deps !== undefined ? { deps: opts.deps } : {}),
+        deps: opts.deps,
       });
     }
     removed.push(name);
@@ -110,10 +111,7 @@ export async function prune(opts: PruneOpts): Promise<PruneResult> {
 
 // Every session umbel has a state directory for: the candidates a selector
 // picks from, dead ones included, which are the sweep's targets.
-async function recordedSessions(
-  d: Deps,
-  env: Record<string, string | undefined>,
-): Promise<SessionCandidate[]> {
+async function recordedSessions(d: Deps, env: Env): Promise<SessionCandidate[]> {
   const candidates: SessionCandidate[] = [];
   for (const name of await d.fs.listSessionNames(env)) {
     let repo: string | null = null;
@@ -133,11 +131,7 @@ async function recordedSessions(
 // grace period never expires before the record it protects is that old.
 // A directory whose meta cannot be read holds nothing a post-mortem could use,
 // so it is treated as ancient and swept.
-async function diedAt(
-  d: Deps,
-  name: string,
-  env: Record<string, string | undefined>,
-): Promise<number> {
+async function diedAt(d: Deps, name: string, env: Env): Promise<number> {
   const dead = await d.fs.readDead(name, env);
   if (dead !== null) return dead.at;
   try {

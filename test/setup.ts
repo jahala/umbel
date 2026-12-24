@@ -1,3 +1,6 @@
+import { afterAll } from 'bun:test';
+import { endServersOfDeadRuns, endServersOfThisRun, socketOf } from './support/test-servers.ts';
+
 // Preloaded before every test file (see bunfig.toml).
 //
 // Pins the whole test run to one tmux socket of its own. Two things fall out of
@@ -16,4 +19,7 @@
 //     thing to remember.
 //
 // Per-run id so concurrent runs on one machine stay out of each other's way.
-process.env.UMBEL_TMUX_SOCKET ??= `umbel-test-${process.pid}`;
+process.env.UMBEL_TMUX_SOCKET ??= socketOf(process.pid);
+
+await endServersOfDeadRuns();
+afterAll(endServersOfThisRun);

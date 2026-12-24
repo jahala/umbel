@@ -1,0 +1,95 @@
+import type { Env } from '../core/env.ts';
+import type { AgentProvider } from '../core/providers/types.ts';
+import { matchedLine, nextStartupDialog } from '../core/startup-dialogs.ts';
+import type { Deps } from './deps.ts';
+
+const POLL_MS = 150;
+// A CLI that names its ready screen is waited for until it shows, which on a
+// loaded machine takes far longer than the usual two seconds. One that names
+// none is watched for its dialogs this long and no longer.
+const READY_TIMEOUT_MS = 30_000;
+const DIALOGS_TIMEOUT_MS = 8000;
+// How long the TUI gets to paint what follows a dialog it was just answered on.
+const KEY_SETTLE_MS = 300;
+// A dialog still on the pane after its keys were sent swallowed them: the TUI
+// had rendered but was not yet reading input. The keys are sent again, a few
+// times only, since more would be typing into a live agent.
+const MAX_DIALOG_ATTEMPTS = 3;
+
+export type StartupScreens = Pick<
+  AgentProvider,
+  'startupDialogs' | 'readyMatch' | 'readySettleMs' | 'signInMatch' | 'signInCause'
+>;
+
+// The line of the CLI's sign-in screen, and the cause it shows beside it.
+export interface SignInScreen {
+  line: string;
+  cause: string | undefined;
+}
+
+// Watches a starting CLI and answers the dialogs a person would (workspace
+// trust, hook review), until its main screen is up. The dialogs come in their
+// declared order: a later one paints only once the earlier is gone. Returns the
+// sign-in screen when the CLI opened on that instead, since only a person gets
+// past it (umbel#105). A CLI that never shows its ready screen is left as it is;
+// spawn then checks that it lives.
+export async function watchStartup(
+  d: Pick<Deps, 'tmux'>,
+  name: string,
+  screens: StartupScreens,
+  env: Env = {},
+  readyTimeoutMs = READY_TIMEOUT_MS,
+): Promise<SignInScreen | undefined> {
+  const { startupDialogs: dialogs = [], readyMatch, readySettleMs, signInMatch } = screens;
+  if (dialogs.length === 0 && readyMatch === undefined && signInMatch === undefined)
+    return undefined;
+  const deadline = Date.now() + (readyMatch === undefined ? DIALOGS_TIMEOUT_MS : readyTimeoutMs);
+  const attempts = new Map<number, number>();
+  const exhausted = new Set<number>();
+  // The ready screen and when it was first seen unchanged. Any change, a dialog,
+  // or losing the ready line starts the count again.
+  let settling: { screen: string; since: number } | undefined;
+
+  while (Date.now() < deadline) {
+    // The screen alone. A dialog answered a moment ago stays in scrollback, and
+    // matched there it gets answered again on whatever comes next: the update
+    // dialog's Down landed on codex's trust dialog as "No, quit" (umbel#112).
+    const screen = await d.tmux.capturePane(name, 0, env);
+
+    // Before readiness: claude's ready line includes a box border, which a
+    // sign-in screen can draw too.
+    const signIn = matchedLine(screen, signInMatch);
+    if (signIn !== undefined) return { line: signIn, cause: screens.signInCause?.(screen) };
+
+    // A worker that died on startup keeps its pane, and the loop would go on
+    // typing at a corpse. spawn's own check reads the exit status.
+    const pane = await d.tmux.paneState(name, env).catch(() => undefined);
+    if (pane?.dead === true) return undefined;
+
+    const at = nextStartupDialog(screen, dialogs, exhausted);
+    const dialog = at === null ? undefined : dialogs[at];
+    if (at !== null && dialog !== undefined) {
+      await d.tmux.sendKeys(name, dialog.keys, env).catch(() => undefined);
+      const sent = (attempts.get(at) ?? 0) + 1;
+      attempts.set(at, sent);
+      if (sent >= MAX_DIALOG_ATTEMPTS) exhausted.add(at);
+      settling = undefined;
+      await Bun.sleep(KEY_SETTLE_MS);
+      continue;
+    }
+
+    if (readyMatch === undefined) {
+      // A CLI with a sign-in screen is watched to the deadline: gemini 0.46.0
+      // paints its sign-in panel about 1.4 s after the trust dialog is answered,
+      // on a pane that holds still until then (umbel#166).
+      if (attempts.size >= dialogs.length && signInMatch === undefined) return undefined;
+    } else if (!readyMatch.test(screen)) {
+      settling = undefined;
+    } else {
+      if (settling?.screen !== screen) settling = { screen, since: Date.now() };
+      if (Date.now() - settling.since >= (readySettleMs ?? 0)) return undefined;
+    }
+    await Bun.sleep(POLL_MS);
+  }
+  return undefined;
+}

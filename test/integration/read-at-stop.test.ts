@@ -3,15 +3,12 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as jsonlAdapter from '../../src/adapters/jsonl.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { ClaudeProvider } from '../../src/core/providers/claude.ts';
-import {
-  resolveTranscriptContent,
-  TURN_END_SETTLE_MS,
-} from '../../src/operations/resolve-transcript.ts';
+import { read } from '../../src/operations/read.ts';
 import { send } from '../../src/operations/send.ts';
 import { spawn } from '../../src/operations/spawn.ts';
+import { TURN_END_SETTLE_MS } from '../../src/operations/transcript.ts';
 import { waitFor } from '../../src/operations/wait.ts';
 
 // ---------------------------------------------------------------------------
@@ -54,20 +51,13 @@ async function lateWorker(
   await spawn({
     name,
     cwd: '/tmp',
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: {
       ...env,
       FAKE_CLAUDE_JSONL_DIR: join(projectsDir, '-tmp'),
       FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
       FAKE_CLAUDE_LATE_FINAL_MS: String(lateMs),
       ...fixtureEnv,
-    },
-    deps: {
-      jsonl: {
-        ...jsonlAdapter,
-        discoverSessionJsonl: (o) =>
-          jsonlAdapter.discoverSessionJsonl({ ...o, projectsRoot: projectsDir }),
-      },
     },
   });
   CREATED.push(name);
@@ -86,20 +76,12 @@ async function mtimeOf(path: string): Promise<number> {
   }
 }
 
-const readDeps = (): NonNullable<Parameters<typeof resolveTranscriptContent>[0]['deps']> => ({
-  jsonl: {
-    ...jsonlAdapter,
-    discoverSessionJsonl: (o) =>
-      jsonlAdapter.discoverSessionJsonl({ ...o, projectsRoot: projectsDir }),
-  },
-});
-
 describe('read at stop (umbel#86)', () => {
   test('wait reports stop only once the final message is on disk', async () => {
     const { name, env } = await lateWorker('w');
     const { sinceMtime } = await send({ name, prompt: PROMPT, env });
 
-    const result = await waitFor({ name, sinceMtime, env, defaultTimeoutMs: 15_000 });
+    const result = await waitFor({ name, sinceMtime, env, timeoutMs: 15_000 });
     expect(result.reason).toBe('stop');
 
     // A plain read, with no waiting of its own: what a conductor that trusts
@@ -115,7 +97,7 @@ describe('read at stop (umbel#86)', () => {
     const { sinceMtime } = await send({ name, prompt: PROMPT, env });
 
     const started = Date.now();
-    const result = await waitFor({ name, sinceMtime, env, defaultTimeoutMs: 60_000 });
+    const result = await waitFor({ name, sinceMtime, env, timeoutMs: 60_000 });
     const held = Date.now() - started;
 
     expect(result.reason).toBe('stop');
@@ -134,15 +116,8 @@ describe('read at stop (umbel#86)', () => {
     const deadline = Date.now() + 15_000;
     while ((await mtimeOf(stopFile)) <= before && Date.now() < deadline) await Bun.sleep(20);
 
-    const content = await resolveTranscriptContent({
-      name,
-      cwd: '/tmp',
-      sinceMs: 0,
-      provider: ClaudeProvider,
-      env,
-      deps: readDeps(),
-    });
-    expect(ClaudeProvider.parseTranscript(content)).toBe(FINAL);
+    const { text } = await read({ name, env });
+    expect(text).toBe(FINAL);
   }, 30_000);
 
   // A turn answered without a tool has no assistant entry at all when its stop
@@ -160,7 +135,7 @@ describe('read at stop (umbel#86)', () => {
         name: worker.name,
         sinceMtime: first.sinceMtime,
         env: worker.env,
-        defaultTimeoutMs: 15_000,
+        timeoutMs: 15_000,
       });
       expect(settled.reason).toBe('stop');
       const { sinceMtime } = await send({ name: worker.name, prompt: SECOND, env: worker.env });
@@ -169,7 +144,7 @@ describe('read at stop (umbel#86)', () => {
 
     test('wait reports its stop only once its own final message is on disk', async () => {
       const { name, env, sinceMtime } = await secondTurn('w2');
-      const result = await waitFor({ name, sinceMtime, env, defaultTimeoutMs: 15_000 });
+      const result = await waitFor({ name, sinceMtime, env, timeoutMs: 15_000 });
       expect(result.reason).toBe('stop');
 
       const path = (await readFile(eventsFile(name, 'transcript-path'), 'utf8')).trim();
@@ -185,7 +160,7 @@ describe('read at stop (umbel#86)', () => {
         name: worker.name,
         sinceMtime: first.sinceMtime,
         env: worker.env,
-        defaultTimeoutMs: 15_000,
+        timeoutMs: 15_000,
       });
 
       const stopFile = eventsFile(worker.name, 'stop');
@@ -194,15 +169,8 @@ describe('read at stop (umbel#86)', () => {
       const deadline = Date.now() + 15_000;
       while ((await mtimeOf(stopFile)) <= before && Date.now() < deadline) await Bun.sleep(20);
 
-      const content = await resolveTranscriptContent({
-        name: worker.name,
-        cwd: '/tmp',
-        sinceMs: 0,
-        provider: ClaudeProvider,
-        env: worker.env,
-        deps: readDeps(),
-      });
-      expect(ClaudeProvider.parseTranscript(content)).toBe(`Response to: ${SECOND}`);
+      const { text } = await read({ name: worker.name, env: worker.env });
+      expect(text).toBe(`Response to: ${SECOND}`);
     }, 45_000);
   });
 });

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { ProviderUnknownError } from '../../../src/core/errors.ts';
 import { GeminiProvider } from '../../../src/core/providers/gemini.ts';
 import { getProvider, PROVIDERS } from '../../../src/core/providers/registry.ts';
+import { HOOKS, launchOptions } from '../../support/launch.ts';
 
 // launchSpec.files is a union (content | symlinkTo | copyFrom); Gemini only ever
 // emits content entries, so narrow before reading .content.
@@ -16,51 +17,31 @@ function fileContent(f: LaunchFile | undefined): string {
 
 describe('GeminiProvider.buildLaunch', () => {
   test('returns bin=gemini', () => {
-    const spec = GeminiProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp/test-project',
-      hookScriptPath: '/tmp/stop.sh',
-    });
+    const spec = GeminiProvider.buildLaunch(launchOptions());
     expect(spec.bin).toBe('gemini');
   });
 
   test('args is empty when no model provided', () => {
-    const spec = GeminiProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp/test-project',
-      hookScriptPath: '/tmp/stop.sh',
-    });
+    const spec = GeminiProvider.buildLaunch(launchOptions());
     expect(spec.args).toEqual([]);
   });
 
   test('with model, --model flag is included', () => {
-    const spec = GeminiProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp/test-project',
-      hookScriptPath: '/tmp/stop.sh',
-      model: 'gemini-2.5-pro',
-    });
+    const spec = GeminiProvider.buildLaunch(launchOptions({ model: 'gemini-2.5-pro' }));
     expect(spec.args).toContain('--model');
     expect(spec.args).toContain('gemini-2.5-pro');
   });
 
   test('without model, --model flag is absent', () => {
-    const spec = GeminiProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp/test-project',
-      hookScriptPath: '/tmp/stop.sh',
-    });
+    const spec = GeminiProvider.buildLaunch(launchOptions());
     expect(spec.args).not.toContain('--model');
   });
 
   test('with notifyScriptPath, settings.json registers a Notification hook', () => {
     const notify = '/home/user/.umbel/hooks/notify.sh';
-    const spec = GeminiProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp/test-project',
-      hookScriptPath: '/tmp/stop.sh',
-      notifyScriptPath: notify,
-    });
+    const spec = GeminiProvider.buildLaunch(
+      launchOptions({ hooks: { ...HOOKS, notifyScriptPath: notify } }),
+    );
     const settingsFile = spec.files.find((f) => f.path.endsWith('.gemini/settings.json'));
     const content = fileContent(settingsFile);
     expect(content).toContain('Notification');
@@ -68,41 +49,27 @@ describe('GeminiProvider.buildLaunch', () => {
   });
 
   test('env is empty object (Gemini needs no extra env vars)', () => {
-    const spec = GeminiProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp/test-project',
-      hookScriptPath: '/tmp/stop.sh',
-    });
+    const spec = GeminiProvider.buildLaunch(launchOptions());
     expect(spec.env).toEqual({});
   });
 
   test('files has exactly one entry at <cwd>/.gemini/settings.json', () => {
     const cwd = '/tmp/test-project';
-    const spec = GeminiProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd,
-      hookScriptPath: '/tmp/stop.sh',
-    });
+    const spec = GeminiProvider.buildLaunch(launchOptions({ cwd }));
     expect(spec.files).toHaveLength(1);
-    expect(spec.files[0]!.path).toBe(`${cwd}/.gemini/settings.json`);
+    expect(spec.files[0]?.path).toBe(`${cwd}/.gemini/settings.json`);
   });
 
   test('settings.json content is valid JSON', () => {
-    const spec = GeminiProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp/test-project',
-      hookScriptPath: '/tmp/stop.sh',
-    });
+    const spec = GeminiProvider.buildLaunch(launchOptions());
     expect(() => JSON.parse(fileContent(spec.files[0]))).not.toThrow();
   });
 
   test('settings.json has AfterAgent hook block with hookScriptPath', () => {
     const hookScriptPath = '/home/user/.umbel/hooks/stop.sh';
-    const spec = GeminiProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp/test-project',
-      hookScriptPath,
-    });
+    const spec = GeminiProvider.buildLaunch(
+      launchOptions({ hooks: { ...HOOKS, stopScriptPath: hookScriptPath } }),
+    );
     const settings = JSON.parse(fileContent(spec.files[0])) as Record<string, unknown>;
     // Top-level hooks key
     expect(settings.hooks).toBeDefined();
@@ -117,11 +84,7 @@ describe('GeminiProvider.buildLaunch', () => {
   });
 
   test('settings.json hook uses matcher "*"', () => {
-    const spec = GeminiProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp/test-project',
-      hookScriptPath: '/tmp/stop.sh',
-    });
+    const spec = GeminiProvider.buildLaunch(launchOptions());
     const settings = JSON.parse(fileContent(spec.files[0])) as {
       hooks: {
         AfterAgent: Array<{
@@ -130,16 +93,11 @@ describe('GeminiProvider.buildLaunch', () => {
         }>;
       };
     };
-    const afterAgentGroup = settings.hooks.AfterAgent[0]!;
-    expect(afterAgentGroup.matcher).toBe('*');
+    expect(settings.hooks.AfterAgent[0]?.matcher).toBe('*');
   });
 
   test('settings.json hook has type=command, name=umbel-stop, timeout=60000', () => {
-    const spec = GeminiProvider.buildLaunch({
-      sessionId: 'test-session',
-      cwd: '/tmp/test-project',
-      hookScriptPath: '/tmp/stop.sh',
-    });
+    const spec = GeminiProvider.buildLaunch(launchOptions());
     const settings = JSON.parse(fileContent(spec.files[0])) as {
       hooks: {
         AfterAgent: Array<{
@@ -148,10 +106,11 @@ describe('GeminiProvider.buildLaunch', () => {
         }>;
       };
     };
-    const hookEntry = settings.hooks.AfterAgent[0]!.hooks[0]!;
-    expect(hookEntry.type).toBe('command');
-    expect(hookEntry.name).toBe('umbel-stop');
-    expect(hookEntry.timeout).toBe(60000);
+    expect(settings.hooks.AfterAgent[0]?.hooks[0]).toMatchObject({
+      type: 'command',
+      name: 'umbel-stop',
+      timeout: 60000,
+    });
   });
 });
 
@@ -270,16 +229,6 @@ describe('GeminiProvider.parseTranscript', () => {
   test('returns empty string when gemini record has no content array', () => {
     const line = JSON.stringify({ type: 'gemini', id: 'g-1' });
     expect(GeminiProvider.parseTranscript(`${line}\n`)).toBe('');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// GeminiProvider.anchorStrategy
-// ---------------------------------------------------------------------------
-
-describe('GeminiProvider.anchorStrategy', () => {
-  test('is undefined (Gemini uses hook-based AfterAgent lifecycle)', () => {
-    expect(GeminiProvider.anchorStrategy).toBeUndefined();
   });
 });
 

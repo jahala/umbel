@@ -1,0 +1,94 @@
+# Engineering
+
+How we write, test and ship umbel. A rule here names what holds it. One that
+nothing holds says so.
+
+## Code
+
+| Rule | Held by |
+|---|---|
+| Imports point down: faces, operations, adapters, core | `test/unit/layers.test.ts`, and `weeder.toml` on commit |
+| Core and operations start no process, open no file and no socket | `test/unit/layers.test.ts` |
+| Every tmux call goes through `adapters/tmux.ts`, with a time limit | `test/unit/no-bare-tmux.test.ts` |
+| Strict types, no `any`, no unused names | `bun run typecheck`, `bun run lint` |
+| A verb's fields are written once, for the CLI and MCP | `test/unit/verbs.test.ts`, `verb-help.test.ts` |
+| Documented examples, flags and variables exist | `workflow-docs`, `env-docs`, `opencode-config-doc` and `verb-help` tests |
+| Wait reasons and exit codes match the contract with plotplot | `test/unit/runner-contract.test.ts` |
+| A secret never reaches a command line | `test/integration/worker-env*.test.ts` |
+
+Three more are for the reviewer, because no tool can judge them:
+
+- **A function computes or acts.** What it needs is a parameter.
+- **A failure has a class** in `core/errors.ts` when a caller can act on it. Faces
+  turn it into an exit code. Nothing below a face prints.
+- **A comment says why**, with the issue or the CLI version that taught us.
+
+JSON written by another program is read through `core/json.ts`, where a value of the
+wrong shape reads as absent. Input from a caller is parsed with zod and refused.
+
+## Tests
+
+Write the failing test first. If you cannot make it fail, the problem is not
+understood yet.
+
+| Kind | Command | What it is | Time in CI |
+|---|---|---|---|
+| Unit | `bun run test:unit` | pure functions, and operations with stand-in adapters | half a minute |
+| Integration | `bun run test:integration` | real tmux, real files, a fake CLI | 5 to 6 minutes |
+| End to end | `bun run test:e2e` | the command line and the MCP server as a caller runs them | 4 to 5 minutes |
+| Smoke | `UMBEL_SMOKE=1 bun run test:smoke` | the real CLIs, on a real subscription | by hand |
+
+- While you work, run the files you touch: `bun test --timeout 60000 FILE`.
+- Before a pull request, run `bun run check`. CI runs the same three suites side by
+  side.
+- Use the package scripts, or pass `--timeout 60000` yourself. bun applies a timeout
+  set in a preload or in `bunfig.toml` to the first file only.
+- The fakes in `test/fixtures/fake-*.sh` print the ready line, fire the hooks and
+  write the transcript format of the CLI they stand for. Transcript readers are
+  tested on trimmed recordings of the real CLIs.
+- Every run has its own tmux server and ends it. `test/setup.ts` also ends servers
+  left by runs that were killed, and `test/integration/test-servers.test.ts` checks
+  both.
+- Wait for the event, with a limit. Never sleep for a guessed time.
+
+Run the smoke suite after a change to hooks, launch arguments, typing or transcript
+reading, and when a CLI's version moves. CI never runs it: it spends a real
+subscription.
+
+## Review and merge
+
+- One pull request per change. The commit body says why.
+- `master` is always releasable. Merge only on a green CI. Nothing enforces that on
+  GitHub yet: the "Protect master" ruleset exists and is switched off.
+- A change that makes a document false fixes it in the same pull request.
+- `.githooks/` holds the weeder guard. It refuses a commit that removes tests unless
+  the message says why with a `Weeder-allow:` line. It must be switched on once per
+  clone, with `git config core.hooksPath .githooks`.
+- There are no users to protect yet, so replacing something deletes the old version
+  in the same change.
+
+## Dependencies
+
+Three at run time: the MCP SDK, `zod` and `yaml`. Bun's version is pinned by
+`packageManager` in `package.json`, and CI reads it from there. Dependabot proposes updates weekly, and
+`dependency-review` refuses a new one with a known moderate flaw. A new dependency
+needs a reason in the commit.
+
+## Release
+
+Push a tag `vX.Y.Z` that matches `package.json`. `release.yml` builds the four
+binaries and attaches them. No version has been released yet.
+
+## Where each agreement lives
+
+| Agreement | Home |
+|---|---|
+| Why umbel exists, and what belongs in it | [positioning.md](positioning.md) |
+| How it is built | [architecture.md](architecture.md) |
+| What each CLI does | [providers.md](providers.md) |
+| Every flag, tool, exit code and variable | [cli-reference.md](cli-reference.md) |
+| The workflow file | [workflows.md](workflows.md) |
+| What was decided, and why | [decisions.md](decisions.md) |
+| What is left | [roadmap.md](roadmap.md) |
+| Planned work and its proof | `docs/tend2/`, read with `tend2 next docs/tend2` |
+| Past audits | `docs/reviews/` |

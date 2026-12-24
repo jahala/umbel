@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CodexProvider } from '../../src/core/providers/codex.ts';
-import { dismissStartupDialogs } from '../../src/operations/spawn.ts';
+import { watchStartup } from '../../src/operations/startup.ts';
 
 // ---------------------------------------------------------------------------
 // codex readiness is idle-and-settled (jahala/umbel#77). codex 0.154.0 keeps
@@ -93,6 +93,7 @@ function scriptedTmux(steps: readonly Step[]) {
       }
       return pane;
     },
+    paneState: async () => ({ exists: true, dead: false }),
     sendKeys: async (_name: string, keys: readonly string[]): Promise<void> => {
       sent.push({ keys: [...keys], step });
       keysOnStep = true;
@@ -109,13 +110,7 @@ const settleMs = CodexProvider.readySettleMs ?? 0;
 
 async function replay(steps: readonly Step[]) {
   const t = scriptedTmux(steps);
-  await dismissStartupDialogs(
-    { tmux: t.tmux } as never,
-    'sess',
-    CodexProvider.startupDialogs ?? [],
-    CodexProvider.readyMatch,
-    CodexProvider.readySettleMs,
-  );
+  await watchStartup({ tmux: t.tmux } as never, 'sess', CodexProvider);
   const returnedAt = Date.now();
   const { step, lastChangeAt } = t.state();
   return { sent: t.sent, returnedOnStep: step, stableForMs: returnedAt - lastChangeAt };
@@ -177,16 +172,18 @@ describe('codex readiness (0.154.0 recorded startup)', () => {
 
   test('a banner held longer than the settle window is still not ready', async () => {
     const r1 = recording1Frames();
-    // 20 polls of the bare banner outlast the settle window.
+    // 20 polls outlast the settle window: of the bare banner, then of one that
+    // is still loading its model.
     const steps: Step[] = [
       { pane: r1.bannerOnly, hold: 20 },
-      { pane: r1.loading, hold: 1 },
+      { pane: r1.loading, hold: 20 },
+      { pane: recording2Frames()[0] ?? '', hold: 1 },
     ];
 
     const { sent, returnedOnStep, stableForMs } = await replay(steps);
 
     expect(sent).toEqual([]);
-    expect(returnedOnStep).toBe(1);
+    expect(returnedOnStep).toBe(steps.length - 1);
     expect(stableForMs).toBeGreaterThanOrEqual(settleMs);
   }, 15_000);
 });

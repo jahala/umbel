@@ -1,24 +1,33 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { SessionDeadError } from '../core/errors.ts';
-import { LOCAL_HOST, resolveHost } from '../core/host.ts';
-import type { RunningCommand } from '../core/procs.ts';
-import type { Usage } from '../core/providers/types.ts';
+import type { Env } from '../core/env.ts';
+import type { HostUnreachableError } from '../core/errors.ts';
+import { resolveHost } from '../core/host.ts';
 import { truncateAssistantText } from '../core/truncate.ts';
-import type { ProviderName } from '../core/types.ts';
 import type { Deps } from '../operations/deps.ts';
 import { defaultDeps } from '../operations/deps.ts';
 import {
   killEverywhere,
-  type Listing,
   pruneEverywhere,
+  type SessionVerbs,
   spawnOn,
   statusEverywhere,
   verbsFor,
 } from '../operations/remote.ts';
-import { HELP_TOPICS, type HelpTopic, helpForTopic } from './mcp-help.ts';
-import { killRequest, parseDuration, VerbSchemas, waitRequest } from './verbs.ts';
+import type { StatusOpts } from '../operations/status.ts';
+import { HELP_TOPICS, helpForTopic } from './mcp-help.ts';
+import {
+  killRequest,
+  pruneRequest,
+  spawnRequest,
+  type VerbArgs,
+  VerbSchemas,
+  waitRequest,
+} from './verbs.ts';
+import { VERSION } from './version.ts';
+import { waitPayload } from './wait-report.ts';
 
 // ---------------------------------------------------------------------------
 // Agent-facing copy. Exported so tests can snapshot the strings.
@@ -53,7 +62,7 @@ export const TOOL_DESCRIPTIONS = {
   umbel_prune:
     "Sweep tombstones: remove dead sessions' directories and tmux remains. Select with `names`, or `prefix`/`repo` like umbel_kill (never mixed). `dryRun` lists only; `olderThan` (e.g. '24h') spares younger. A live match is reported, never removed.",
   umbel_read:
-    "Read the last assistant response. Auto-truncates long responses to head+tail (>2000 tokens); pass `full:true`, `head`/`tail` (tokens), or `section` ('## Heading') to control. Call after umbel_wait returns. Token usage of the turn is in structuredContent.",
+    "Read the last assistant response. Over 2000 tokens it is cut to head+tail; pass `full:true`, `head`/`tail` (tokens) or `section` ('## Heading') to choose. Call after umbel_wait returns. structuredContent is {text, usage}.",
   umbel_actions:
     'Structured digest of what a worker DID this session (tools used, files touched, errors, final message). Use INSTEAD of umbel_read when you want the summary, not the verbatim response — much smaller payload.',
   umbel_diff:
@@ -71,385 +80,157 @@ export const TOOL_DESCRIPTIONS = {
 // ---------------------------------------------------------------------------
 
 export interface McpServerOpts {
-  env?: Record<string, string | undefined>;
+  env?: Env;
   signal?: AbortSignal;
   deps?: Partial<Deps>;
 }
 
-// ---------------------------------------------------------------------------
-// Tool handler result type (matches MCP SDK expectations)
-// ---------------------------------------------------------------------------
+type ToolResult = CallToolResult;
 
-type ToolResult = {
-  content: Array<{ type: 'text'; text: string }>;
-  // Structured copy of additive fields (umbel_read carries token usage here),
-  // leaving content[0].text unchanged for clients that render only text.
-  structuredContent?: Record<string, unknown>;
-};
+const textResult = (text: string): ToolResult => ({ content: [{ type: 'text', text }] });
+const jsonResult = (value: unknown): ToolResult => textResult(JSON.stringify(value));
 
-// ---------------------------------------------------------------------------
-// createMcpTools — returns callable handler functions keyed by tool name.
-// Extracted so integration tests can call handlers directly without stdio.
-// runMcpServer delegates to these — no logic duplication.
-// ---------------------------------------------------------------------------
+// The answer stays the first item; a host that did not answer is a second one
+// naming it, so the answer is never short without saying so.
+function hostedResult(
+  value: unknown,
+  unreachable: readonly HostUnreachableError[],
+  sessions: string,
+): ToolResult {
+  const missing = unreachable.map((err) => `${err.message}; its sessions ${sessions}`);
+  const { content } = jsonResult(value);
+  if (missing.length > 0) content.push({ type: 'text', text: missing.join('\n') });
+  return { content };
+}
 
-// Optional fields use `| undefined` explicitly to match zod's ShapeOutput
-// under our exactOptionalPropertyTypes tsconfig. The MCP SDK's tool callback
-// signature derives args from the zod schema, which produces fields as
-// optional-or-undefined; without the explicit undefined here the handlers
-// don't satisfy the SDK's overload.
+const HelpSchema = z.object({ topic: z.enum(HELP_TOPICS).optional() }).strict();
+
+// The verbs an agent gets as tools. attach, run, mcp and host are for a person
+// or a shell.
 export interface McpToolHandlers {
-  umbel_spawn: (args: {
-    name?: string | undefined;
-    cwd: string;
-    provider?: ProviderName | undefined;
-    model?: string | undefined;
-    allowedTools?: string | undefined;
-    permissionMode?: string | undefined;
-    unattended?: boolean | undefined;
-    env?: Record<string, string | { fromEnv: string }> | undefined;
-    host?: string | undefined;
-  }) => Promise<ToolResult>;
-  umbel_send: (args: { name: string; prompt: string }) => Promise<ToolResult>;
-  umbel_wait: (args: {
-    name: string;
-    until: 'stop' | 'file' | 'pattern';
-    file?: string | undefined;
-    pattern?: string | undefined;
-    timeout?: string | undefined;
-    idleTimeout?: string | undefined;
-    sinceMtime?: number | undefined;
-    notificationSince?: number | undefined;
-  }) => Promise<ToolResult>;
-  umbel_status: (args: {
-    name?: string | undefined;
-    all?: boolean | undefined;
-    repo?: string | undefined;
-  }) => Promise<ToolResult>;
-  umbel_ls: (args: { all?: boolean | undefined; repo?: string | undefined }) => Promise<ToolResult>;
-  umbel_kill: (args: {
-    names: string[];
-    prefix?: string | undefined;
-    repo?: string | undefined;
-    dryRun: boolean;
-    purge: boolean;
-  }) => Promise<ToolResult>;
-  umbel_prune: (args: {
-    names: string[];
-    prefix?: string | undefined;
-    repo?: string | undefined;
-    dryRun: boolean;
-    olderThan?: string | undefined;
-  }) => Promise<ToolResult>;
-  umbel_read: (args: {
-    name: string;
-    head?: number | undefined;
-    tail?: number | undefined;
-    section?: string | undefined;
-    full?: boolean | undefined;
-  }) => Promise<ToolResult>;
-  umbel_actions: (args: { name: string }) => Promise<ToolResult>;
-  umbel_diff: (args: {
-    name: string;
-    from?: number | undefined;
-    to?: number | undefined;
-  }) => Promise<ToolResult>;
-  umbel_capture: (args: { name: string; lines: number }) => Promise<ToolResult>;
+  umbel_spawn: (args: VerbArgs<'spawn'>) => Promise<ToolResult>;
+  umbel_send: (args: VerbArgs<'send'>) => Promise<ToolResult>;
+  umbel_wait: (args: VerbArgs<'wait'>) => Promise<ToolResult>;
+  umbel_status: (args: VerbArgs<'status'>) => Promise<ToolResult>;
+  umbel_ls: (args: VerbArgs<'ls'>) => Promise<ToolResult>;
+  umbel_kill: (args: VerbArgs<'kill'>) => Promise<ToolResult>;
+  umbel_prune: (args: VerbArgs<'prune'>) => Promise<ToolResult>;
+  umbel_read: (args: VerbArgs<'read'>) => Promise<ToolResult>;
+  umbel_actions: (args: VerbArgs<'actions'>) => Promise<ToolResult>;
+  umbel_diff: (args: VerbArgs<'diff'>) => Promise<ToolResult>;
+  umbel_capture: (args: VerbArgs<'capture'>) => Promise<ToolResult>;
   umbel_logs: (args: { name: string }) => Promise<ToolResult>;
-  umbel_help: (args: { topic?: HelpTopic | undefined }) => Promise<ToolResult>;
+  umbel_help: (args: z.infer<typeof HelpSchema>) => Promise<ToolResult>;
 }
 
-// The listing filter ls and status with no name share, so a tool argument and a
-// CLI flag ask for the same listing.
-function listFilter(args: { all?: boolean | undefined; repo?: string | undefined }): {
-  all: boolean;
-  repo?: string;
-} {
-  return {
-    all: args.all === true,
-    ...(args.repo !== undefined ? { repo: args.repo } : {}),
-  };
-}
-
-// The entries stay the first content item, as they always were; a host that
-// did not answer is a second item naming it, so the listing is never short
-// without saying so.
-function listingResult(listing: Listing): ToolResult {
-  const missing = listing.unreachable.map((err) => `${err.message}; its sessions are not listed`);
-  return {
-    content: [
-      { type: 'text' as const, text: JSON.stringify(listing.entries) },
-      ...(missing.length > 0 ? [{ type: 'text' as const, text: missing.join('\n') }] : []),
-    ],
-  };
-}
-
-export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
+// The handlers behind the tools, apart from the transport, so a test can call
+// them directly.
+function createMcpTools(opts: McpServerOpts): McpToolHandlers {
   const env = opts.env ?? {};
-  const deps = opts.deps;
+  const { deps, signal } = opts;
   const d = { ...defaultDeps, ...deps };
+  const verbs = (name: string): Promise<SessionVerbs> => verbsFor(name, env, deps);
+
+  const listing = async (args: StatusOpts): Promise<ToolResult> => {
+    const { entries, unreachable } = await statusEverywhere({ ...args, env, deps });
+    return hostedResult(entries, unreachable, 'are not listed');
+  };
 
   return {
-    umbel_spawn: async (args) => {
-      const spawnOpts = {
-        cwd: args.cwd,
-        env,
-        ...(args.name !== undefined ? { name: args.name } : {}),
-        ...(args.provider !== undefined ? { provider: args.provider } : {}),
-        ...(args.model !== undefined ? { model: args.model } : {}),
-        ...(args.allowedTools !== undefined ? { allowedTools: args.allowedTools } : {}),
-        ...(args.permissionMode !== undefined ? { permissionMode: args.permissionMode } : {}),
-        ...(args.unattended !== undefined ? { unattended: args.unattended } : {}),
-        ...(args.env !== undefined ? { workerEnv: args.env } : {}),
-        ...(deps !== undefined ? { deps } : {}),
-      };
-      const host = resolveHost(args.host, await d.hostState.readHosts(env));
-      const result = await spawnOn(host, spawnOpts);
-      return {
-        content: [{ type: 'text' as const, text: JSON.stringify({ name: result.session.name }) }],
-      };
+    umbel_spawn: async ({ host, ...args }) => {
+      const on = resolveHost(host, await d.hostState.readHosts(env));
+      const { session } = await spawnOn(on, { ...spawnRequest(args), env, deps });
+      return jsonResult({ name: session.name });
     },
 
-    umbel_send: async (args) => {
-      const sendOpts = {
-        name: args.name,
-        prompt: args.prompt,
-        env,
-        ...(deps !== undefined ? { deps } : {}),
-      };
-      const result = await (await verbsFor(args.name, env, deps)).send(sendOpts);
-      return {
-        content: [
-          { type: 'text' as const, text: JSON.stringify({ sinceMtime: result.sinceMtime }) },
-        ],
-      };
-    },
+    umbel_send: async ({ name, prompt }) =>
+      jsonResult(await (await verbs(name)).send({ name, prompt, env, deps })),
 
     umbel_wait: async (args) => {
-      const waitOpts = {
-        name: args.name,
-        env,
-        ...waitRequest(args),
-        ...(deps !== undefined ? { deps } : {}),
-        ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
-      };
-      const result = await (await verbsFor(args.name, env, deps)).wait(waitOpts);
-      // Surface WHY the wait ended so the orchestrator can branch: 'input' (the
-      // worker is blocked on a prompt — `message` carries the question), 'idle',
-      // or 'timeout' (paneSnapshot shows the stuck pane).
-      const payload: {
-        reason: string;
-        inputReason?: string;
-        message?: string;
-        exitCode?: number;
-        paneSnapshot?: string;
-        runningCommands?: RunningCommand[];
-        usage?: Usage;
-        notificationSince?: number;
-      } = { reason: result.reason };
-      if (result.inputReason !== undefined) payload.inputReason = result.inputReason;
-      if (result.message !== undefined) payload.message = result.message;
-      if (result.exitCode !== undefined) payload.exitCode = result.exitCode;
-      if (result.paneSnapshot !== undefined) payload.paneSnapshot = result.paneSnapshot;
-      if (result.runningCommands !== undefined) {
-        payload.runningCommands = result.runningCommands;
-      }
-      if (result.usage !== undefined) {
-        payload.usage = result.usage;
-      }
-      if (result.notificationSince !== undefined) {
-        payload.notificationSince = result.notificationSince;
-      }
-      return {
-        content: [{ type: 'text' as const, text: JSON.stringify(payload) }],
-      };
+      const { name } = args;
+      const wait = { name, env, deps, signal, ...waitRequest(args) };
+      return jsonResult(waitPayload(await (await verbs(name)).wait(wait)));
     },
 
-    umbel_status: async (args) => {
-      const statusOpts = {
-        env,
-        ...listFilter(args),
-        ...(args.name !== undefined ? { name: args.name } : {}),
-        ...(deps !== undefined ? { deps } : {}),
-      };
-      return listingResult(await statusEverywhere(statusOpts));
-    },
+    umbel_status: listing,
+    umbel_ls: listing,
 
-    umbel_ls: async (args) => {
-      return listingResult(
-        await statusEverywhere({
-          env,
-          ...listFilter(args),
-          ...(deps !== undefined ? { deps } : {}),
-        }),
-      );
-    },
-
-    umbel_kill: async (args) => {
-      const request = killRequest(args);
-      const results = await killEverywhere({
-        ...request,
-        env,
-        ...(deps !== undefined ? { deps } : {}),
-      });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(results) }] };
-    },
+    umbel_kill: async (args) =>
+      jsonResult(await killEverywhere({ ...killRequest(args), env, deps })),
 
     umbel_prune: async (args) => {
-      const result = await pruneEverywhere({
-        names: args.names,
-        ...(args.prefix !== undefined ? { prefix: args.prefix } : {}),
-        ...(args.repo !== undefined ? { repo: args.repo } : {}),
-        dryRun: args.dryRun,
-        ...(args.olderThan !== undefined ? { olderThanMs: parseDuration(args.olderThan) } : {}),
+      const { unreachable, ...swept } = await pruneEverywhere({
+        ...pruneRequest(args),
         env,
-        ...(deps !== undefined ? { deps } : {}),
+        deps,
       });
-      // What was swept stays the first content item; a host that did not answer
-      // is a second item naming it, as a listing reports one.
-      const { unreachable, ...swept } = result;
-      const missing = unreachable.map((err) => `${err.message}; its sessions were not pruned`);
-      return {
-        content: [
-          { type: 'text' as const, text: JSON.stringify(swept) },
-          ...(missing.length > 0 ? [{ type: 'text' as const, text: missing.join('\n') }] : []),
-        ],
-      };
+      return hostedResult(swept, unreachable, 'were not pruned');
     },
 
-    umbel_read: async (args) => {
-      const verbs = await verbsFor(args.name, env, deps);
-      let answer: { text: string; usage?: Usage };
-      try {
-        answer = await verbs.read({
-          name: args.name,
-          env,
-          ...(deps !== undefined ? { deps } : {}),
-        });
-      } catch (err) {
-        if (err instanceof SessionDeadError) {
-          return { content: [{ type: 'text' as const, text: '' }] };
-        }
-        throw err;
-      }
-      const { usage } = answer;
-      const truncated = truncateAssistantText(answer.text, {
-        ...(args.head !== undefined ? { head: args.head } : {}),
-        ...(args.tail !== undefined ? { tail: args.tail } : {}),
-        ...(args.section !== undefined ? { section: args.section } : {}),
-        ...(args.full !== undefined ? { full: args.full } : {}),
-      });
-      return {
-        content: [{ type: 'text' as const, text: truncated }],
-        ...(usage !== undefined ? { structuredContent: { usage } } : {}),
-      };
+    umbel_read: async ({ name, ...window }) => {
+      const { text, usage } = await (await verbs(name)).read({ name, env, deps });
+      const shown = truncateAssistantText(text, window);
+      // A client that is given structured content may show that alone, so the
+      // answer is in both (umbel#183).
+      return { ...textResult(shown), structuredContent: { text: shown, usage } };
     },
 
-    umbel_actions: async (args) => {
-      const actionsOpts = {
-        name: args.name,
-        env,
-        ...(deps !== undefined ? { deps } : {}),
-      };
-      const text = await (await verbsFor(args.name, env, deps)).actions(actionsOpts);
-      return { content: [{ type: 'text' as const, text }] };
-    },
+    umbel_actions: async ({ name }) =>
+      textResult(await (await verbs(name)).actions({ name, env, deps })),
 
-    umbel_diff: async (args) => {
-      const diffOpts = {
-        name: args.name,
-        env,
-        ...(deps !== undefined ? { deps } : {}),
-        ...(args.from !== undefined ? { from: args.from } : {}),
-        ...(args.to !== undefined ? { to: args.to } : {}),
-      };
-      const text = await (await verbsFor(args.name, env, deps)).diff(diffOpts);
-      return { content: [{ type: 'text' as const, text }] };
-    },
+    umbel_diff: async (args) =>
+      textResult(await (await verbs(args.name)).diff({ ...args, env, deps })),
 
-    umbel_capture: async (args) => {
-      const verbs = await verbsFor(args.name, env, deps);
-      // A local capture reads the pane alone, as it always has; a host's
-      // capture answers with its pane or, once it is gone, its last screen.
-      const text =
-        verbs.host === LOCAL_HOST
-          ? await d.tmux.capturePane(args.name, args.lines, env)
-          : (await verbs.capture({ name: args.name, lines: args.lines, env })).text;
-      return { content: [{ type: 'text' as const, text }] };
-    },
+    umbel_capture: async (args) =>
+      textResult((await (await verbs(args.name)).capture({ ...args, env, deps })).text),
 
-    umbel_logs: async (args) => {
-      const text = await (await verbsFor(args.name, env, deps)).logs({
-        name: args.name,
-        env,
-        ...(deps !== undefined ? { deps } : {}),
-      });
-      return { content: [{ type: 'text' as const, text }] };
-    },
+    umbel_logs: async ({ name }) => textResult(await (await verbs(name)).logs({ name, env, deps })),
 
-    umbel_help: async (args) => {
-      return {
-        content: [{ type: 'text' as const, text: helpForTopic(args.topic) }],
-      };
-    },
+    umbel_help: async ({ topic }) => textResult(helpForTopic(topic)),
   };
 }
 
 // ---------------------------------------------------------------------------
-// runMcpServer — entry point; delegates to createMcpTools + stdio transport
+// runMcpServer: the tools on stdio
 // ---------------------------------------------------------------------------
 
-export async function runMcpServer(opts: McpServerOpts): Promise<void> {
+// Whole object schemas, not their shapes: a shape would be wrapped in a schema
+// of the SDK's own, which drops the fields it does not know (umbel#181).
+export function createMcpServer(opts: McpServerOpts): McpServer {
   const tools = createMcpTools(opts);
-
   const server = new McpServer(
-    { name: 'umbel', version: '0.0.1' },
+    { name: 'umbel', version: VERSION },
     { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
   );
+  const register = <S extends z.ZodObject>(
+    name: keyof typeof TOOL_DESCRIPTIONS,
+    inputSchema: S,
+    handler: (args: z.infer<S>) => Promise<ToolResult>,
+  ): void => {
+    server.registerTool<z.ZodObject, z.ZodObject>(
+      name,
+      { description: TOOL_DESCRIPTIONS[name], inputSchema },
+      (args) => handler(args as z.infer<S>),
+    );
+  };
+  register('umbel_spawn', VerbSchemas.spawn, tools.umbel_spawn);
+  register('umbel_send', VerbSchemas.send, tools.umbel_send);
+  register('umbel_wait', VerbSchemas.wait, tools.umbel_wait);
+  register('umbel_status', VerbSchemas.status, tools.umbel_status);
+  register('umbel_ls', VerbSchemas.ls, tools.umbel_ls);
+  register('umbel_kill', VerbSchemas.kill, tools.umbel_kill);
+  register('umbel_prune', VerbSchemas.prune, tools.umbel_prune);
+  register('umbel_read', VerbSchemas.read, tools.umbel_read);
+  register('umbel_actions', VerbSchemas.actions, tools.umbel_actions);
+  register('umbel_diff', VerbSchemas.diff, tools.umbel_diff);
+  register('umbel_capture', VerbSchemas.capture, tools.umbel_capture);
+  register('umbel_logs', VerbSchemas.logs.omit({ follow: true }).strict(), tools.umbel_logs);
+  register('umbel_help', HelpSchema, tools.umbel_help);
+  return server;
+}
 
-  server.tool(
-    'umbel_spawn',
-    TOOL_DESCRIPTIONS.umbel_spawn,
-    VerbSchemas.spawn.shape,
-    tools.umbel_spawn,
-  );
-  server.tool('umbel_send', TOOL_DESCRIPTIONS.umbel_send, VerbSchemas.send.shape, tools.umbel_send);
-  server.tool('umbel_wait', TOOL_DESCRIPTIONS.umbel_wait, VerbSchemas.wait.shape, tools.umbel_wait);
-  server.tool(
-    'umbel_status',
-    TOOL_DESCRIPTIONS.umbel_status,
-    VerbSchemas.status.shape,
-    tools.umbel_status,
-  );
-  server.tool('umbel_ls', TOOL_DESCRIPTIONS.umbel_ls, VerbSchemas.ls.shape, tools.umbel_ls);
-  server.tool('umbel_kill', TOOL_DESCRIPTIONS.umbel_kill, VerbSchemas.kill.shape, tools.umbel_kill);
-  server.tool(
-    'umbel_prune',
-    TOOL_DESCRIPTIONS.umbel_prune,
-    VerbSchemas.prune.shape,
-    tools.umbel_prune,
-  );
-  server.tool('umbel_read', TOOL_DESCRIPTIONS.umbel_read, VerbSchemas.read.shape, tools.umbel_read);
-  server.tool(
-    'umbel_actions',
-    TOOL_DESCRIPTIONS.umbel_actions,
-    VerbSchemas.actions.shape,
-    tools.umbel_actions,
-  );
-  server.tool('umbel_diff', TOOL_DESCRIPTIONS.umbel_diff, VerbSchemas.diff.shape, tools.umbel_diff);
-  server.tool(
-    'umbel_capture',
-    TOOL_DESCRIPTIONS.umbel_capture,
-    VerbSchemas.capture.shape,
-    tools.umbel_capture,
-  );
-  server.tool('umbel_logs', TOOL_DESCRIPTIONS.umbel_logs, { name: z.string() }, tools.umbel_logs);
-  server.tool(
-    'umbel_help',
-    TOOL_DESCRIPTIONS.umbel_help,
-    { topic: z.enum(HELP_TOPICS).optional() },
-    tools.umbel_help,
-  );
+export async function runMcpServer(opts: McpServerOpts): Promise<void> {
+  const server = createMcpServer(opts);
 
   const transport = new StdioServerTransport();
   await server.connect(transport);

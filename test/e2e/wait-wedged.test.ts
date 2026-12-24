@@ -4,7 +4,6 @@ import { realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { encodeCwd } from '../../src/adapters/jsonl.ts';
 
 // A wedged worker is a failure and a busy one is not, and a conductor learns
 // which from the CLI alone: exit code and JSON. A provider error on the pane is
@@ -76,9 +75,8 @@ async function spawnCli(
     await writeFile(join(userCodex, 'config.toml'), 'model = "fake-model"\n');
     env.CODEX_HOME = userCodex;
     workerEnv.FAKE_CODEX_JSONL_DIR = cwd;
-    workerEnv.FAKE_CODEX_HOOK = join(state, 'hooks', 'stop.sh');
   } else {
-    workerEnv.FAKE_CLAUDE_JSONL_DIR = join(home, '.claude', 'projects', encodeCwd(cwd));
+    workerEnv.FAKE_CLAUDE_JSONL_DIR = join(home, '.claude', 'projects', 'work');
     workerEnv.FAKE_CLAUDE_HOOK = join(state, 'hooks', 'stop.sh');
   }
   const envFlags = Object.entries(workerEnv).flatMap(([k, v]) => ['--env', `${k}=${v}`]);

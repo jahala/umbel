@@ -113,12 +113,15 @@ describe('inheritedEnv', () => {
       ['OPENCODE_PID', 'OPENCODE_SERVER_PASSWORD'],
       ['OPENCODE_CONFIG'],
     ],
-  ] as const)("a %s worker gets the user's configuration and not the host session's markers", (_, provider, markers, config) => {
-    const host = Object.fromEntries([...markers, ...config].map((k) => [k, `canary-${k}`]));
-    const env = inheritedEnv(host, provider.inheritEnv ?? []);
-    for (const k of markers) expect(env[k]).toBeUndefined();
-    for (const k of config) expect(env[k]).toBe(`canary-${k}`);
-  });
+  ] as const)(
+    "a %s worker gets the user's configuration and not the host session's markers",
+    (_, provider, markers, config) => {
+      const host = Object.fromEntries([...markers, ...config].map((k) => [k, `canary-${k}`]));
+      const env = inheritedEnv(host, provider.inheritEnv ?? []);
+      for (const k of markers) expect(env[k]).toBeUndefined();
+      for (const k of config) expect(env[k]).toBe(`canary-${k}`);
+    },
+  );
 
   test('skips unset values', () => {
     expect(inheritedEnv({ PATH: undefined }, [])).toEqual({});

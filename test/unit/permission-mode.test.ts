@@ -9,30 +9,26 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { ClaudeProvider } from '../../src/core/providers/claude.ts';
-import { buildSettingsJson } from '../../src/core/providers/claude-settings.ts';
+import { claudeSettings } from '../../src/core/providers/claude-settings.ts';
+import { launchOptions } from '../support/launch.ts';
 
-describe('buildSettingsJson — permissionMode', () => {
+describe('claudeSettings — permissionMode', () => {
   test('sets permissions.defaultMode when permissionMode given', () => {
-    const json = buildSettingsJson({
-      hookScriptPath: '/x/stop.sh',
-      permissionMode: 'bypassPermissions',
-    });
+    const json = claudeSettings(launchOptions({ permissionMode: 'bypassPermissions' }));
     const settings = JSON.parse(json) as { permissions?: { defaultMode?: string } };
     expect(settings.permissions?.defaultMode).toBe('bypassPermissions');
   });
 
   test('omits defaultMode when permissionMode absent', () => {
-    const json = buildSettingsJson({ hookScriptPath: '/x/stop.sh' });
+    const json = claudeSettings(launchOptions());
     const settings = JSON.parse(json) as { permissions?: { defaultMode?: string } };
     expect(settings.permissions?.defaultMode).toBeUndefined();
   });
 
   test('coexists with allowedTools (allow + defaultMode together)', () => {
-    const json = buildSettingsJson({
-      hookScriptPath: '/x/stop.sh',
-      allowedTools: 'Read,Bash',
-      permissionMode: 'acceptEdits',
-    });
+    const json = claudeSettings(
+      launchOptions({ allowedTools: 'Read,Bash', permissionMode: 'acceptEdits' }),
+    );
     const settings = JSON.parse(json) as {
       permissions?: { allow?: string[]; defaultMode?: string };
     };
@@ -43,12 +39,7 @@ describe('buildSettingsJson — permissionMode', () => {
 
 describe('ClaudeProvider.buildLaunch — permissionMode', () => {
   test('embeds defaultMode in the --settings JSON', () => {
-    const spec = ClaudeProvider.buildLaunch({
-      sessionId: 's',
-      cwd: '/tmp',
-      hookScriptPath: '/x/stop.sh',
-      permissionMode: 'bypassPermissions',
-    });
+    const spec = ClaudeProvider.buildLaunch(launchOptions({ permissionMode: 'bypassPermissions' }));
     const idx = spec.args.indexOf('--settings');
     expect(idx).toBeGreaterThanOrEqual(0);
     const settings = JSON.parse(spec.args[idx + 1] as string) as {
@@ -61,10 +52,10 @@ describe('ClaudeProvider.buildLaunch — permissionMode', () => {
 describe('spawn guard — permissionMode (claude + codex)', () => {
   test('a provider without permissionMode support (gemini) throws', async () => {
     const { spawn } = await import('../../src/operations/spawn.ts');
-    const { AllowedToolsUnsupportedError } = await import('../../src/core/errors.ts');
+    const { UmbelUsageError } = await import('../../src/core/errors.ts');
     await expect(
       spawn({ name: 'x', cwd: '/tmp', provider: 'gemini', permissionMode: 'bypassPermissions' }),
-    ).rejects.toBeInstanceOf(AllowedToolsUnsupportedError);
+    ).rejects.toBeInstanceOf(UmbelUsageError);
   });
 
   test('codex rejects a permission mode other than bypassPermissions', async () => {

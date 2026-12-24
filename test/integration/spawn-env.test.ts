@@ -3,7 +3,6 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as jsonlAdapter from '../../src/adapters/jsonl.ts';
 import * as tmuxAdapter from '../../src/adapters/tmux.ts';
 import { EnvRefUnresolvedError } from '../../src/core/errors.ts';
 import { spawn } from '../../src/operations/spawn.ts';
@@ -51,18 +50,11 @@ function makeOpts(
   const jsonlDir = join(projectsDir, encodedCwd);
   return {
     cwd,
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: {
       ...env,
       FAKE_CLAUDE_JSONL_DIR: jsonlDir,
       FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
-    },
-    deps: {
-      jsonl: {
-        ...jsonlAdapter,
-        discoverSessionJsonl: (o) =>
-          jsonlAdapter.discoverSessionJsonl({ ...o, projectsRoot: projectsDir }),
-      },
     },
     ...extra,
   };
@@ -90,15 +82,17 @@ async function captureWorkerEnv(
   opts: Parameters<typeof spawn>[0],
 ): Promise<Record<string, string>> {
   let captured: Record<string, string> = {};
+  let launched = false;
   const fakeTmux = {
     ...tmuxAdapter,
     newSession: async (o: { envBuffer: { content: string } }) => {
       captured = parseHandover(o.envBuffer.content);
+      launched = true;
     },
     // No real session is created here, so the pane must stand in for one: spawn
     // verifies the worker is up before returning (umbel#54), and in this fake's
     // world the newSession above succeeded.
-    paneState: async () => ({ exists: true, dead: false }),
+    paneState: async () => ({ exists: launched, dead: false }),
   };
   await spawn({ ...opts, deps: { ...opts.deps, tmux: fakeTmux as never } });
   return captured;

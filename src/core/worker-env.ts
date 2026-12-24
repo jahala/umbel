@@ -1,3 +1,5 @@
+import type { Env } from './env.ts';
+
 // ---------------------------------------------------------------------------
 // worker-env: what of the caller's environment a worker inherits (umbel#93)
 // ---------------------------------------------------------------------------
@@ -45,10 +47,7 @@ const matches = (name: string, entry: string): boolean =>
 
 // PURE. The subset of `source` a worker inherits, given the entries its provider
 // reads.
-export function inheritedEnv(
-  source: Record<string, string | undefined>,
-  providerEnv: readonly string[],
-): Record<string, string> {
+export function inheritedEnv(source: Env, providerEnv: readonly string[]): Record<string, string> {
   const wanted = [...INHERITED, ...providerEnv];
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(source)) {
@@ -70,4 +69,29 @@ export function envExports(env: Record<string, string>): string {
     out += `export ${k}='${v.replaceAll("'", "'\\''")}'\n`;
   }
   return out;
+}
+
+// PURE. The environment a worker starts with, lowest precedence first: what it
+// inherits (umbel#93), umbel's own environment, the caller's --env, and then the
+// provider's launch environment, which wins even over --env because the stop hook
+// depends on it (codex's CODEX_HOME). The last two names are how a hook finds
+// its session.
+export function composeWorkerEnv(from: {
+  caller: Env;
+  inherit: readonly string[];
+  umbel: Env;
+  explicit: Record<string, string>;
+  launch: Record<string, string>;
+  stateRoot: string;
+  session: string;
+}): Record<string, string> {
+  const set = Object.entries(from.umbel).filter((e): e is [string, string] => e[1] !== undefined);
+  return {
+    ...inheritedEnv(from.caller, from.inherit),
+    ...Object.fromEntries(set),
+    ...from.explicit,
+    ...from.launch,
+    UMBEL_STATE: from.stateRoot,
+    UMBEL_SESSION_ID: from.session,
+  };
 }

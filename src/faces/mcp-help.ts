@@ -4,7 +4,7 @@
 // than human-facing docs/). Drift against docs/ is sanity-checked by tests.
 
 export const HELP_TOPICS = ['lifecycle', 'workflow', 'providers'] as const;
-export type HelpTopic = (typeof HELP_TOPICS)[number];
+type HelpTopic = (typeof HELP_TOPICS)[number];
 
 const LIFECYCLE = `# umbel lifecycle
 
@@ -13,7 +13,7 @@ Verbs are short-lived. Per-session state lives in $UMBEL_STATE/sessions/<name>/ 
 ## spawn → send → wait → read → kill
 
 - spawn: starts a tmux session running the provider TUI; returns the session name.
-- send: types the prompt via tmux paste-buffer and confirms a turn started (opencode and claude: up to 10s on events/turn-start, error if it never does). Does NOT wait for the turn to finish. Returns { sinceMtime }: the mtime (ms) of events/stop immediately before the prompt was typed. Pass it to umbel_wait for race-free stop detection. 0 is valid: it means no turn has ended yet, so every stop after this send is newer than the baseline.
+- send: types the prompt via tmux paste-buffer and confirms a turn started (claude and opencode: error if none starts within 10s). Does NOT wait for the turn to finish. Returns { sinceMtime }: the mtime (ms) of events/stop immediately before the prompt was typed. Pass it to umbel_wait for race-free stop detection. 0 is valid: it means no turn has ended yet, so every stop after this send is newer than the baseline.
 - wait: blocks until a condition is met. Default: Stop hook fires (end-of-turn).
 - read: returns the last assistant message from the session's transcript file. Call AFTER wait.
 - kill: tears down one or more sessions and leaves each directory as a tombstone (events/dead, logs, transcript); purge=true removes it. Pass names=[a, b, c], or select live sessions with prefix and/or repo (never both forms). dryRun=true lists the targets and kills nothing. The result reports each session as killed, already dead or not found; one failure does not stop the others. There is no "all": killing every session on a shared machine is the accident this guards against.
@@ -67,7 +67,7 @@ umbel_wait returns { reason, message?, paneSnapshot?, runningCommands?, usage? }
            account, for instance) \`message\` is the provider's own error line, as
            in "API Error: 402 Insufficient Balance (…)", and a limit line wins if
            both show: fail or recast the work, do not answer.
-  idle   → no pane activity for idle_timeout. Pass idle_timeout: "3m" to enable this
+  idle   → no pane activity for idleTimeout. Pass idleTimeout: "3m" to enable this
            net (off by default — a worker may run a long silent tool call). A model
            request still in flight holds the net, so a slow provider is not idle.
            Inspect paneSnapshot, then re-wait / nudge / kill.
@@ -96,74 +96,63 @@ When orchestrating multiple workers, prefer umbel_actions per worker and only es
 
 const WORKFLOW = `# umbel workflow YAML
 
-For multi-step, multi-worker pipelines. Schema is validated by WorkflowSpecSchema in src/core/types.ts.
+One prompt each for several workers, run in the order they depend on: \`umbel run pipeline.yaml\` (CLI). A key the schema does not know is refused.
 
 ## Top-level shape
 
   workers:
     <name>:
       cwd: string                   # required; must exist before \`umbel run\`
-      provider: claude|codex|gemini|opencode|agy # default: claude
-      model: string                 # optional; provider validates at spawn
-      allowedTools: string          # optional; comma-separated
-      host: string                  # optional; a host added with \`umbel host add\`. On a host:
-                                    #   outputs are assistant_last_message only, and wait is
-                                    #   stop, file or pattern
+      provider: claude|codex|gemini|opencode|agy  # default: claude
+      model: string
+      allowedTools: string          # comma-separated
+      permissionMode: string
+      unattended: boolean           # ask nobody for permission; a step fails when its worker asks
+      env: { KEY: value }           # a literal, or { fromEnv: NAME } for a secret
+      host: string                  # added with \`umbel host add\`; outputs are then
+                                    #   assistant_last_message only
 
   steps:
-    - run: <worker-name>            # required
-      prompt: string                # required; supports {{ }} substitution
-      wait: WaitCondition           # optional; default: any[stop $session, timeout 30m]
-      outputs: { key: OutputSpec }  # optional
-      needs: [<worker-name>]        # optional; topological ordering
+    - run: <worker-name>            # required; a worker takes one step
+      prompt: string                # required; may hold {{ }} references
+      needs: [<worker-name>]        # steps that must finish first
+      wait: <condition>             # default: the turn's end, within 30m
+      outputs: { key: assistant_last_message | file:PATH }
+
+Relative paths are read from the workflow file's directory. Steps whose needs are met run at the same time; the first failure stops the run.
 
 ## Wait conditions
 
-  { kind: stop, session: "name" }
-  { kind: file, path: "./done.txt" }
-  { kind: pattern, session: "name", regex: "All tests passed" }
-  { kind: timeout, ms: 600000 }
-  { kind: all, conditions: [ ... ] }
-  { kind: any, conditions: [ ... ] }
+  stop                    # the turn ended
+  { file: ./done.txt }
+  { pattern: "All tests passed" }
+  { timeout: 10m }        # a step that ends on its timeout has failed
+  { any: [stop, { timeout: 10m }] }
+  { all: [stop, { file: ./done.txt }] }
 
-Shorthand: \`wait: { stop: $session }\` expands to \`{ kind: stop, session: <current step's worker> }\`.
+## References in a prompt
 
-## Output capture
+  {{ env.NAME }}                 # from the environment of \`umbel run\`
+  {{ steps.NAME.outputs.KEY }}   # from a step that has finished (list it in \`needs\`)
 
-  outputs:
-    review: file:./worktrees/review/review.md   # read file contents
-    summary: assistant_last_message             # read transcript
-
-Captured outputs flow downstream via \`{{ steps.NAME.outputs.KEY }}\`.
-
-## Templating (intentionally minimal — variable substitution only)
-
-  {{ env.X }}                  # env var at \`umbel run\` time
-  {{ steps.NAME.outputs.KEY }} # captured output (requires \`needs: [NAME]\`)
-  {{ $session }}               # current step's worker name
-
-No expressions, conditionals, or loops. For control flow, wrap umbel in a shell script.
-
-## Parallelism
-
-Steps with no unsatisfied \`needs:\` run concurrently in the same wave. Cycles in \`needs:\` are rejected at parse time.
+A reference with no value fails the step. There are no expressions, conditions or loops; for those, script umbel.
 
 ## Example
 
-  workers:
-    reviewer: { cwd: ./worktrees/review, provider: claude, model: sonnet }
-    fixer:    { cwd: ./worktrees/fix,    provider: codex,  model: o4-mini }
+\`\`\`yaml
+workers:
+  reviewer: { cwd: ./worktrees/review, model: sonnet, unattended: true }
+  fixer:    { cwd: ./worktrees/fix, provider: codex, unattended: true }
 
-  steps:
-    - run: reviewer
-      prompt: "Review PR #{{ env.PR }}. Write findings to review.md."
-      outputs: { findings: file:./worktrees/review/review.md }
-    - run: fixer
-      needs: [reviewer]
-      prompt: "Apply these fixes:\\n{{ steps.reviewer.outputs.findings }}"
-      wait: { all: [ { stop: $session }, { file: ./worktrees/fix/tests-passed } ] }
-
-Run: \`umbel run pipeline.yaml\`.`;
+steps:
+  - run: reviewer
+    prompt: "Review PR #{{ env.PR }}. Write findings to review.md."
+    outputs: { findings: "file:./worktrees/review/review.md" }
+  - run: fixer
+    needs: [reviewer]
+    prompt: "Apply these fixes: {{ steps.reviewer.outputs.findings }}"
+    wait: { any: [{ all: [stop, { file: ./worktrees/fix/tests-passed }] }, { timeout: 45m }] }
+\`\`\``;
 
 const PROVIDERS = `# umbel providers
 
@@ -185,7 +174,7 @@ Claude (\`provider: claude\`)
 
 Codex (\`provider: codex\`)
 - Hook config delivered via hooks.json in an umbel-managed CODEX_HOME ($UMBEL_STATE/codex-home); nothing is written into the worker's cwd.
-- stopEventName: "Stop". transcript_path may be null per Codex docs; umbel then finds the worker's rollout under <state>/codex-home/sessions/ by the cwd in its session_meta, so read and actions answer before the first stop (umbel#68).
+- stopEventName: "Stop". SessionStart names the worker's own rollout as its first turn starts, so read and actions answer before the first stop (umbel#68).
 - The worker's cwd is trusted at launch, so a new worktree opens without codex's trust dialog.
 
 Gemini (\`provider: gemini\`)
@@ -195,8 +184,7 @@ Gemini (\`provider: gemini\`)
 
 OpenCode (\`provider: opencode\`)
 - Hook delivered via a bundled JS plugin installed ONCE into opencode's global plugin directory ($XDG_CONFIG_HOME/opencode/plugin/opencode-stop.ts, default ~/.config/opencode/plugin/). opencode 1.18.18 loads every plugin file there at launch, so one copy serves every umbel state root. NOT per-cwd, NOT per-session — no worktree mutation. Inert unless UMBEL_SESSION_ID is set.
-- Entries an older umbel registered in opencode.jsonc (…/hooks/opencode-stop.ts) are removed on the next spawn. The file is read as JSONC and edited in place: comments and trailing commas are fine, every other byte is preserved, and a file with nothing to remove is not written.
-- An unparsable opencode.jsonc refuses the spawn (exit 1) naming file, line and column, and the file is left untouched.
+- umbel never reads or writes the user's opencode.jsonc.
 - No JSONL transcript (SQLite only). Output read via \`opencode export <sessionID>\`.
 - stopEventName: "session.status" idle (plugin-based). The plugin also touches events/turn-start on session.status busy, so send proves the prompt started a turn.
 - Launched with OPENCODE_DISABLE_AUTOUPDATE=1: the autoupdate modal holds the keyboard and used to swallow the first prompt sent after spawn (umbel#116). send still exits non-zero if no turn starts within 10s, so a lost prompt is never reported as sent.

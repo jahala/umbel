@@ -56,7 +56,7 @@ export function nextStartupDialog(
   for (let i = 0; i < dialogs.length; i++) {
     if (skip.has(i)) continue;
     const dialog = dialogs[i];
-    if (dialog !== undefined && dialog.match.test(pane)) {
+    if (dialog?.match.test(pane)) {
       return i;
     }
   }

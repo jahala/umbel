@@ -2,9 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as jsonlAdapter from '../../src/adapters/jsonl.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
-import type { Deps } from '../../src/operations/deps.ts';
 import { send } from '../../src/operations/send.ts';
 import { spawn } from '../../src/operations/spawn.ts';
 import { waitFor } from '../../src/operations/wait.ts';
@@ -32,26 +30,20 @@ async function spawnFake(fakeEnv: Record<string, string>) {
   projectsDir = join(tmpDir, 'projects');
   const env = { UMBEL_STATE: tmpDir };
   const cwd = '/tmp';
-  const jsonl: Deps['jsonl'] = {
-    ...jsonlAdapter,
-    discoverSessionJsonl: (o) =>
-      jsonlAdapter.discoverSessionJsonl({ ...o, projectsRoot: projectsDir }),
-  };
   const { session } = await spawn({
     cwd,
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: {
       ...env,
       ...fakeEnv,
       // Discovery resolves the cwd like claude does (/tmp → /private/tmp on macOS).
-      FAKE_CLAUDE_JSONL_DIR: join(projectsDir, jsonlAdapter.encodeCwd(cwd)),
+      FAKE_CLAUDE_JSONL_DIR: join(projectsDir, 'work'),
       FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
     },
-    deps: { jsonl },
   });
   CREATED.push(session.name);
   const { sinceMtime } = await send({ name: session.name, prompt: 'go', env });
-  return { name: session.name, env, sinceMtime, deps: { jsonl } };
+  return { name: session.name, env, sinceMtime };
 }
 
 describe('waitFor — idle measured across pane, events and transcript tree', () => {
@@ -63,8 +55,7 @@ describe('waitFor — idle measured across pane, events and transcript tree', ()
       sinceMtime: w.sinceMtime,
       idleTimeoutMs: 1500,
       env: w.env,
-      deps: w.deps,
-      defaultTimeoutMs: 15_000,
+      timeoutMs: 15_000,
     });
 
     expect(result.reason).toBe('stop');
@@ -80,8 +71,7 @@ describe('waitFor — idle measured across pane, events and transcript tree', ()
       sinceMtime: w.sinceMtime,
       idleTimeoutMs: 1500,
       env: w.env,
-      deps: w.deps,
-      defaultTimeoutMs: 15_000,
+      timeoutMs: 15_000,
     });
     const elapsed = Date.now() - startedAt;
 
@@ -99,8 +89,7 @@ describe('waitFor — idle measured across pane, events and transcript tree', ()
       sinceMtime: w.sinceMtime,
       idleTimeoutMs: 1500,
       env: w.env,
-      deps: w.deps,
-      defaultTimeoutMs: 15_000,
+      timeoutMs: 15_000,
     });
 
     expect(result.reason).toBe('stop');
@@ -119,8 +108,7 @@ describe('waitFor — idle measured across pane, events and transcript tree', ()
       sinceMtime: w.sinceMtime,
       idleTimeoutMs: 1500,
       env: w.env,
-      deps: w.deps,
-      defaultTimeoutMs: 15_000,
+      timeoutMs: 15_000,
     });
 
     expect(result.reason).toBe('stop');
@@ -135,8 +123,7 @@ describe('waitFor — idle measured across pane, events and transcript tree', ()
       sinceMtime: w.sinceMtime,
       idleTimeoutMs: 1500,
       env: w.env,
-      deps: w.deps,
-      defaultTimeoutMs: 15_000,
+      timeoutMs: 15_000,
     });
 
     expect(result.reason).toBe('stop');

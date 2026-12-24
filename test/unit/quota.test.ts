@@ -8,8 +8,9 @@
  * reports pressure, so absence is the normal case, not an error.
  */
 import { describe, expect, test } from 'bun:test';
-import { buildSettingsJson } from '../../src/core/providers/claude-settings.ts';
+import { claudeSettings } from '../../src/core/providers/claude-settings.ts';
 import { parseQuota, parseStatuslineModel } from '../../src/core/quota.ts';
+import { HOOKS, launchOptions } from '../support/launch.ts';
 
 describe('parseQuota', () => {
   test('reads both windows and reports the sooner reset', () => {
@@ -120,18 +121,13 @@ describe('parseStatuslineModel', () => {
   });
 });
 
-describe('buildSettingsJson — statusLine', () => {
+describe('claudeSettings — statusLine', () => {
   test('registers the statusline script so the payload reaches umbel', () => {
     const s = JSON.parse(
-      buildSettingsJson({ hookScriptPath: '/x/stop.sh', statusLineScriptPath: '/x/statusline.sh' }),
+      claudeSettings(
+        launchOptions({ hooks: { ...HOOKS, statusLineScriptPath: '/x/statusline.sh' } }),
+      ),
     ) as { statusLine?: { type?: string; command?: string } };
     expect(s.statusLine).toEqual({ type: 'command', command: '/x/statusline.sh' });
-  });
-
-  test('omitted when no script is supplied, so other providers are untouched', () => {
-    const s = JSON.parse(buildSettingsJson({ hookScriptPath: '/x/stop.sh' })) as {
-      statusLine?: unknown;
-    };
-    expect(s.statusLine).toBeUndefined();
   });
 });

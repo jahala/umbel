@@ -1,9 +1,10 @@
 import { unifiedDiff } from '../core/diff.ts';
-import { SessionDeadError, UmbelUsageError } from '../core/errors.ts';
-import { getProvider } from '../core/providers/registry.ts';
+import type { Env } from '../core/env.ts';
+import { NoTranscriptError, UmbelUsageError } from '../core/errors.ts';
+import type { Turn } from '../core/providers/types.ts';
 import type { Deps } from './deps.ts';
 import { defaultDeps } from './deps.ts';
-import { resolveTranscriptContent } from './resolve-transcript.ts';
+import { readTranscript } from './transcript.ts';
 
 // ---------------------------------------------------------------------------
 // diff — return a unified text diff between two turns of a session.
@@ -20,7 +21,7 @@ export interface DiffOpts {
   name: string;
   from?: number;
   to?: number;
-  env?: Record<string, string | undefined>;
+  env?: Env;
   deps?: Partial<Deps>;
 }
 
@@ -29,26 +30,14 @@ export async function diff(opts: DiffOpts): Promise<string> {
   const env = opts.env ?? {};
 
   const session = await d.fs.readMeta(opts.name, env);
-  const provider = getProvider(session.provider);
-  if (provider.extractTurns === undefined) {
-    return `(turn extraction not implemented for provider: ${session.provider})`;
-  }
-
-  let content: string;
+  let turns: Turn[];
   try {
-    content = await resolveTranscriptContent({
-      name: opts.name,
-      cwd: session.cwd,
-      sinceMs: session.createdAt,
-      provider,
-      env,
-      ...(opts.deps !== undefined ? { deps: opts.deps } : {}),
-    });
+    const { provider, content } = await readTranscript(session, d, env);
+    turns = provider.extractTurns(content);
   } catch (err) {
-    if (err instanceof SessionDeadError) return '(no transcript yet)';
+    if (err instanceof NoTranscriptError) return '(no transcript yet)';
     throw err;
   }
-  const turns = provider.extractTurns(content);
 
   if (turns.length === 0) return '(no completed turns yet)';
   if (turns.length === 1 && opts.from === undefined && opts.to === undefined) {

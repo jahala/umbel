@@ -1,21 +1,15 @@
-/**
- * In-process integration tests for src/faces/mcp.ts
- *
- * Calls createMcpTools() directly — no subprocess, no stdio transport —
- * so Bun coverage instruments mcp.ts. Uses real fake-claude, real tmux,
- * real UMBEL_STATE in tmpdir.
- *
- * Covers: umbel_spawn, umbel_send, umbel_wait, umbel_status, umbel_ls,
- *         umbel_kill, umbel_read, umbel_capture, umbel_logs
- */
+// umbel's tools as an MCP client calls them, in this process: the real server,
+// real tmux, a fake claude and a temporary state root.
+
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as jsonlAdapter from '../../src/adapters/jsonl.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
-import { createMcpTools } from '../../src/faces/mcp.ts';
+import { mcpTools } from '../support/mcp.ts';
+import { bareSession, hookedTranscript, recordedSession } from '../support/session.ts';
+import { hasSession } from '../support/tmux.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
@@ -53,7 +47,7 @@ afterEach(async () => {
 function makeToolOpts(
   env: Record<string, string | undefined>,
   cwd: string,
-): Parameters<typeof createMcpTools>[0] {
+): Parameters<typeof mcpTools>[0] {
   const encodedCwd = cwd.replace(/[^a-zA-Z0-9]/g, '-');
   const jsonlDir = join(projectsDir, encodedCwd);
 
@@ -62,13 +56,6 @@ function makeToolOpts(
       ...env,
       FAKE_CLAUDE_JSONL_DIR: jsonlDir,
       FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
-    },
-    deps: {
-      jsonl: {
-        ...jsonlAdapter,
-        discoverSessionJsonl: (opts) =>
-          jsonlAdapter.discoverSessionJsonl({ ...opts, projectsRoot: projectsDir }),
-      },
     },
   };
 }
@@ -81,7 +68,7 @@ describe('umbel_spawn', () => {
   test('umbel_spawn with bad name propagates UmbelUsageError', async () => {
     const env = await setup();
 
-    const tools = createMcpTools({
+    const tools = await mcpTools({
       ...makeToolOpts(env, tmpDir),
     });
 
@@ -105,41 +92,27 @@ describe('umbel_spawn — with fake claude', () => {
     const encodedCwd = tmpDir.replace(/[^a-zA-Z0-9]/g, '-');
     const jsonlDir = join(projectsDir, encodedCwd);
 
-    // Inject claudeBin via a modified deps that wraps spawn
+    // Inject bin via a modified deps that wraps spawn
     const { spawn: originalSpawn } = await import('../../src/operations/spawn.ts');
     const fakeBin = join(import.meta.dir, '../fixtures/fake-claude.sh');
 
-    const tools = createMcpTools({
+    const tools = await mcpTools({
       env: {
         ...env,
         FAKE_CLAUDE_JSONL_DIR: jsonlDir,
         FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
-      },
-      deps: {
-        jsonl: {
-          ...jsonlAdapter,
-          discoverSessionJsonl: (opts) =>
-            jsonlAdapter.discoverSessionJsonl({ ...opts, projectsRoot: projectsDir }),
-        },
       },
     });
 
-    // Call spawn operation directly with claudeBin, then verify the tool
+    // Call spawn operation directly with bin, then verify the tool
     const spawnResult = await originalSpawn({
       name,
       cwd: tmpDir,
-      claudeBin: fakeBin,
+      bin: fakeBin,
       env: {
         ...env,
         FAKE_CLAUDE_JSONL_DIR: jsonlDir,
         FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
-      },
-      deps: {
-        jsonl: {
-          ...jsonlAdapter,
-          discoverSessionJsonl: (opts) =>
-            jsonlAdapter.discoverSessionJsonl({ ...opts, projectsRoot: projectsDir }),
-        },
       },
     });
 
@@ -160,7 +133,7 @@ describe('umbel_spawn — with fake claude', () => {
 describe('umbel_send', () => {
   test('send to non-existent session propagates error', async () => {
     const env = await setup();
-    const tools = createMcpTools(makeToolOpts(env, tmpDir));
+    const tools = await mcpTools(makeToolOpts(env, tmpDir));
 
     await expect(
       tools.umbel_send({ name: `bogus-${RUN_ID}`, prompt: 'hello' }),
@@ -175,9 +148,9 @@ describe('umbel_send', () => {
 describe('umbel_status', () => {
   test('status with no name returns array (empty when no sessions)', async () => {
     const env = await setup();
-    const tools = createMcpTools(makeToolOpts(env, tmpDir));
+    const tools = await mcpTools(makeToolOpts(env, tmpDir));
 
-    const result = await tools.umbel_status({});
+    const result = await tools.umbel_status();
     const entries = JSON.parse(result.content[0]?.text ?? 'null');
     expect(Array.isArray(entries)).toBe(true);
   });
@@ -190,9 +163,9 @@ describe('umbel_status', () => {
 describe('umbel_ls', () => {
   test('ls returns array of sessions', async () => {
     const env = await setup();
-    const tools = createMcpTools(makeToolOpts(env, tmpDir));
+    const tools = await mcpTools(makeToolOpts(env, tmpDir));
 
-    const result = await tools.umbel_ls({} as never);
+    const result = await tools.umbel_ls();
     const entries = JSON.parse(result.content[0]?.text ?? 'null');
     expect(Array.isArray(entries)).toBe(true);
   });
@@ -210,7 +183,7 @@ describe('umbel_ls', () => {
     const spawnOpts = (name: string): Parameters<typeof spawnSession>[0] => ({
       name,
       cwd: tmpDir,
-      claudeBin: fakeBin,
+      bin: fakeBin,
       env: {
         ...env,
         FAKE_CLAUDE_JSONL_DIR: jsonlDir,
@@ -224,23 +197,23 @@ describe('umbel_ls', () => {
     await spawnSession(spawnOpts(gone));
     await kill({ name: gone, env });
 
-    const tools = createMcpTools(makeToolOpts(env, tmpDir));
+    const tools = await mcpTools(makeToolOpts(env, tmpDir));
 
-    const listed = JSON.parse(
-      (await tools.umbel_ls({} as never)).content[0]?.text ?? '[]',
-    ) as Array<{ name: string }>;
+    const listed = JSON.parse((await tools.umbel_ls()).content[0]?.text ?? '[]') as Array<{
+      name: string;
+    }>;
     const listedNames = listed.map((e) => e.name);
     expect(listedNames).toContain(live);
     expect(listedNames).not.toContain(gone);
 
     const every = JSON.parse(
-      (await tools.umbel_ls({ all: true } as never)).content[0]?.text ?? '[]',
+      (await tools.umbel_ls({ all: true })).content[0]?.text ?? '[]',
     ) as Array<{ name: string; alive: boolean }>;
     expect(every.map((e) => e.name)).toContain(gone);
     expect(every.find((e) => e.name === gone)?.alive).toBe(false);
 
     // status with no name lists the same set; a named status still answers.
-    const statusAll = JSON.parse((await tools.umbel_status({})).content[0]?.text ?? '[]') as Array<{
+    const statusAll = JSON.parse((await tools.umbel_status()).content[0]?.text ?? '[]') as Array<{
       name: string;
     }>;
     expect(statusAll.map((e) => e.name)).not.toContain(gone);
@@ -285,7 +258,7 @@ describe('umbel_ls', () => {
     const spawnOpts = (name: string, cwd: string): Parameters<typeof spawnSession>[0] => ({
       name,
       cwd,
-      claudeBin: fakeBin,
+      bin: fakeBin,
       env: {
         ...env,
         FAKE_CLAUDE_JSONL_DIR: join(projectsDir, 'jsonl'),
@@ -298,7 +271,7 @@ describe('umbel_ls', () => {
     await spawnSession(spawnOpts(inRepo, repo));
     await spawnSession(spawnOpts(offGit, plain));
 
-    const tools = createMcpTools(makeToolOpts(env, tmpDir));
+    const tools = await mcpTools(makeToolOpts(env, tmpDir));
     const listed = JSON.parse(
       (await tools.umbel_ls({ repo: worktree })).content[0]?.text ?? '[]',
     ) as Array<{ name: string; repo: string | null }>;
@@ -309,154 +282,24 @@ describe('umbel_ls', () => {
 });
 
 // ---------------------------------------------------------------------------
-// umbel_read (session with null jsonlPath returns empty string)
+// umbel_read
 // ---------------------------------------------------------------------------
 
 describe('umbel_read', () => {
-  test('read session with null jsonlPath and no transcript-path returns empty content', async () => {
+  test('a worker that has not answered yet is an error, never an empty answer', async () => {
     const env = await setup();
     const name = sessionName('readnull');
-
-    // Create a session with null jsonlPath
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
-    const { newSession } = await import('../../src/adapters/tmux.ts');
-    const { SessionSchema } = await import('../../src/core/types.ts');
-
-    await ensureSessionDir(name, env);
-    await newSession({ name, cwd: '/tmp', cmd: ['bash'] });
-    CREATED.push(name);
-
-    const session = SessionSchema.parse({
-      name,
-      cwd: '/tmp',
-      anonymous: true,
-      createdAt: Date.now(),
-      jsonlPath: null,
-    });
-    await writeMeta(name, session, env);
-
-    const tools = createMcpTools(makeToolOpts(env, tmpDir));
-    const result = await tools.umbel_read({ name });
-    // null jsonlPath AND no events/transcript-path → empty text
-    expect(result.content[0]?.text).toBe('');
+    await recordedSession(name, env);
+    const tools = await mcpTools(makeToolOpts(env, tmpDir));
+    await expect(tools.umbel_read({ name })).rejects.toThrow('has not answered');
   });
 
-  // Regression — handler must fall back to events/transcript-path when
-  // meta.jsonlPath is null. Pre-fix this returned '' even though the data
-  // was available via the fallback chain. See actions.test.ts comment.
-  test('read with null jsonlPath but events/transcript-path written → resolves and returns text', async () => {
-    const env = await setup();
-    const name = sessionName('readfb');
-
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
-    const { newSession } = await import('../../src/adapters/tmux.ts');
-    const { SessionSchema } = await import('../../src/core/types.ts');
-    const { mkdir, writeFile } = await import('node:fs/promises');
-
-    await ensureSessionDir(name, env);
-    await newSession({ name, cwd: '/tmp', cmd: ['bash'] });
-    CREATED.push(name);
-
-    // Write a real JSONL elsewhere and point events/transcript-path at it.
-    const jsonlPath = join(tmpDir, `${name}.jsonl`);
-    const jsonl = JSON.stringify({
-      type: 'assistant',
-      message: {
-        role: 'assistant',
-        content: [{ type: 'text', text: 'Resolved from fallback.' }],
-        stop_reason: 'end_turn',
-      },
-    });
-    await writeFile(jsonlPath, jsonl, 'utf8');
-
-    const eventsDir = join(tmpDir, 'sessions', name, 'events');
-    await mkdir(eventsDir, { recursive: true });
-    await writeFile(join(eventsDir, 'transcript-path'), jsonlPath, 'utf8');
-
-    const session = SessionSchema.parse({
-      name,
-      cwd: '/tmp',
-      provider: 'claude',
-      anonymous: false,
-      createdAt: Date.now(),
-      jsonlPath: null,
-    });
-    await writeMeta(name, session, env);
-
-    const tools = createMcpTools(makeToolOpts(env, tmpDir));
-    const result = await tools.umbel_read({ name });
-    expect(result.content[0]?.text).toBe('Resolved from fallback.');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// umbel_read (session with a real jsonlPath returns the last assistant message)
-// ---------------------------------------------------------------------------
-
-describe('umbel_read — with jsonl', () => {
-  test('read session with jsonlPath returns last assistant message', async () => {
-    const env = await setup();
-    const name = sessionName('readjsonl');
-
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
-    const { newSession } = await import('../../src/adapters/tmux.ts');
-    const { SessionSchema } = await import('../../src/core/types.ts');
-
-    await ensureSessionDir(name, env);
-    await newSession({ name, cwd: '/tmp', cmd: ['bash'] });
-    CREATED.push(name);
-
-    // Create a fake JSONL file with a valid assistant message
-    const { mkdir, writeFile } = await import('node:fs/promises');
-    const encodedCwd = tmpDir.replace(/[^a-zA-Z0-9]/g, '-');
-    const jsonlDir = join(projectsDir, encodedCwd);
-    await mkdir(jsonlDir, { recursive: true });
-
-    const jsonlPath = join(jsonlDir, `${name}.jsonl`);
-    // Write JSONL with a shape-B assistant message (top-level role+content+stop_reason)
-    const assistantEntry = JSON.stringify({
-      type: 'message',
-      role: 'assistant',
-      content: [{ type: 'text', text: 'Hello from mcp-read test' }],
-      stop_reason: 'end_turn',
-    });
-    await writeFile(jsonlPath, `${assistantEntry}\n`, 'utf8');
-
-    const session = SessionSchema.parse({
-      name,
-      cwd: '/tmp',
-      anonymous: false,
-      createdAt: Date.now(),
-      jsonlPath,
-    });
-    await writeMeta(name, session, env);
-
-    const tools = createMcpTools(makeToolOpts(env, tmpDir));
-    const result = await tools.umbel_read({ name });
-    expect(result.content[0]?.text).toContain('Hello from mcp-read test');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// umbel_read — token usage rides beside the text, additively
-// ---------------------------------------------------------------------------
-
-describe('umbel_read — usage', () => {
-  test('structuredContent carries the turn usage and the text is unchanged', async () => {
+  // A client shown structured content may show that alone, and once it held the
+  // usage and no answer (umbel#183).
+  test('the answer is in the text and in structuredContent, beside the turn usage', async () => {
     const env = await setup();
     const name = sessionName('readusage');
-
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
-    const { SessionSchema } = await import('../../src/core/types.ts');
-
-    await ensureSessionDir(name, env);
-
-    const { mkdir, writeFile } = await import('node:fs/promises');
-    const encodedCwd = tmpDir.replace(/[^a-zA-Z0-9]/g, '-');
-    const jsonlDir = join(projectsDir, encodedCwd);
-    await mkdir(jsonlDir, { recursive: true });
-
-    const jsonlPath = join(jsonlDir, `${name}.jsonl`);
+    await recordedSession(name, env);
     const prompt = JSON.stringify({
       type: 'user',
       message: { role: 'user', content: [{ type: 'text', text: 'go' }] },
@@ -472,23 +315,14 @@ describe('umbel_read — usage', () => {
         usage: { input_tokens: 11, output_tokens: 3 },
       },
     });
-    await writeFile(jsonlPath, `${prompt}\n${answer}\n`, 'utf8');
+    await hookedTranscript(name, env, `${prompt}\n${answer}\n`);
 
-    const session = SessionSchema.parse({
-      name,
-      cwd: '/tmp',
-      provider: 'claude',
-      anonymous: false,
-      createdAt: Date.now(),
-      jsonlPath,
-    });
-    await writeMeta(name, session, env);
-
-    const tools = createMcpTools(makeToolOpts(env, tmpDir));
+    const tools = await mcpTools(makeToolOpts(env, tmpDir));
     const result = await tools.umbel_read({ name });
 
     expect(result.content[0]?.text).toBe('Token usage answer.');
     expect(result.structuredContent).toEqual({
+      text: 'Token usage answer.',
       usage: { inputTokens: 11, outputTokens: 3, model: 'fake-model' },
     });
   });
@@ -503,11 +337,10 @@ describe('umbel_capture', () => {
     const env = await setup();
     const name = sessionName('captest');
 
-    const { newSession } = await import('../../src/adapters/tmux.ts');
-    await newSession({ name, cwd: '/tmp', cmd: ['bash'] });
+    await bareSession(name, env);
     CREATED.push(name);
 
-    const tools = createMcpTools(makeToolOpts(env, tmpDir));
+    const tools = await mcpTools(makeToolOpts(env, tmpDir));
     const result = await tools.umbel_capture({ name, lines: 10 });
     // Content is a string (pane text)
     expect(typeof result.content[0]?.text).toBe('string');
@@ -519,14 +352,13 @@ describe('umbel_capture', () => {
 // ---------------------------------------------------------------------------
 
 describe('umbel_logs', () => {
-  test('logs returns empty string when log file absent', async () => {
+  test('a session whose hooks have not fired reads empty; one that does not exist is an error', async () => {
     const env = await setup();
     const name = sessionName('logstest');
-
-    const tools = createMcpTools(makeToolOpts(env, tmpDir));
-    // No session created — log file doesn't exist — should return ''
-    const result = await tools.umbel_logs({ name });
-    expect(result.content[0]?.text).toBe('');
+    await recordedSession(name, env);
+    const tools = await mcpTools(makeToolOpts(env, tmpDir));
+    expect((await tools.umbel_logs({ name })).content[0]?.text).toBe('');
+    await expect(tools.umbel_logs({ name: `${name}x` })).rejects.toThrow('Session not found');
   });
 });
 
@@ -539,24 +371,10 @@ describe('umbel_kill', () => {
     const env = await setup();
     const name = sessionName('killmcp');
 
-    const { newSession, hasSession } = await import('../../src/adapters/tmux.ts');
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
-    const { SessionSchema } = await import('../../src/core/types.ts');
-
-    await ensureSessionDir(name, env);
-    await newSession({ name, cwd: '/tmp', cmd: ['bash'] });
+    await bareSession(name, env);
     CREATED.push(name);
 
-    const session = SessionSchema.parse({
-      name,
-      cwd: '/tmp',
-      anonymous: true,
-      createdAt: Date.now(),
-      jsonlPath: null,
-    });
-    await writeMeta(name, session, env);
-
-    const tools = createMcpTools(makeToolOpts(env, tmpDir));
+    const tools = await mcpTools(makeToolOpts(env, tmpDir));
     const result = await tools.umbel_kill({ names: [name], dryRun: false, purge: true });
 
     expect(JSON.parse(result.content[0]?.text ?? '')).toEqual([{ name, outcome: 'killed' }]);
@@ -580,27 +398,13 @@ describe('umbel_wait', () => {
     const env = await setup();
     const name = sessionName('waitmcp');
 
-    const { newSession } = await import('../../src/adapters/tmux.ts');
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
-    const { SessionSchema } = await import('../../src/core/types.ts');
-
-    await ensureSessionDir(name, env);
-    await newSession({ name, cwd: '/tmp', cmd: ['bash'] });
+    await bareSession(name, env);
     CREATED.push(name);
-
-    const session = SessionSchema.parse({
-      name,
-      cwd: '/tmp',
-      anonymous: true,
-      createdAt: Date.now(),
-      jsonlPath: null,
-    });
-    await writeMeta(name, session, env);
 
     const ac = new AbortController();
     ac.abort(); // Already aborted before calling wait
 
-    const tools = createMcpTools({
+    const tools = await mcpTools({
       ...makeToolOpts(env, tmpDir),
       signal: ac.signal,
     });
@@ -622,20 +426,8 @@ describe('umbel_wait', () => {
     cmd: string[],
   ): Promise<string> {
     const name = sessionName(suffix);
-    const { newSession } = await import('../../src/adapters/tmux.ts');
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
-    const { SessionSchema } = await import('../../src/core/types.ts');
-    await ensureSessionDir(name, env);
-    await newSession({ name, cwd: '/tmp', cmd }, env);
+    await bareSession(name, env, cmd);
     CREATED.push(name);
-    const session = SessionSchema.parse({
-      name,
-      cwd: '/tmp',
-      anonymous: true,
-      createdAt: Date.now(),
-      jsonlPath: null,
-    });
-    await writeMeta(name, session, env);
     return name;
   }
 
@@ -645,7 +437,7 @@ describe('umbel_wait', () => {
   test('ends at the timeout it is given', async () => {
     const env = await setup();
     const name = await liveWorker(env, 'waitto', ['bash']);
-    const tools = createMcpTools(makeToolOpts(env, tmpDir));
+    const tools = await mcpTools(makeToolOpts(env, tmpDir));
 
     const started = Date.now();
     const result = await tools.umbel_wait({ name, until: 'stop', timeout: '1s' });
@@ -661,7 +453,7 @@ describe('umbel_wait', () => {
       '-c',
       'sleep 0.3; echo READY-98; exec sleep 60',
     ]);
-    const tools = createMcpTools(makeToolOpts(env, tmpDir));
+    const tools = await mcpTools(makeToolOpts(env, tmpDir));
 
     const result = await tools.umbel_wait({
       name,
@@ -676,7 +468,7 @@ describe('umbel_wait', () => {
   test('waits for the file it is given', async () => {
     const env = await setup();
     const name = await liveWorker(env, 'waitfile', ['bash']);
-    const tools = createMcpTools(makeToolOpts(env, tmpDir));
+    const tools = await mcpTools(makeToolOpts(env, tmpDir));
     const file = join(tmpDir, 'done-98');
     setTimeout(() => void Bun.write(file, 'x'), 300);
 
@@ -687,9 +479,38 @@ describe('umbel_wait', () => {
 
   test('refuses until=pattern without a pattern', async () => {
     const env = await setup();
-    const tools = createMcpTools(makeToolOpts(env, tmpDir));
+    const tools = await mcpTools(makeToolOpts(env, tmpDir));
     await expect(
       tools.umbel_wait({ name: sessionName('nopat'), until: 'pattern' }),
     ).rejects.toThrow('pattern');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A call is refused rather than read without the part it misspelt
+// ---------------------------------------------------------------------------
+
+describe('unknown arguments', () => {
+  // `kill` with `name` for `names` dropped the name and took every session its
+  // repo selected (umbel#181).
+  test('umbel_kill refuses `name`, and nothing is killed', async () => {
+    const env = await setup();
+    const name = sessionName('strict');
+    await bareSession(name, env);
+    CREATED.push(name);
+    const tools = await mcpTools(makeToolOpts(env, tmpDir));
+    await expect(tools.umbel_kill({ name, repo: '/tmp' })).rejects.toThrow('name');
+    expect(await hasSession(name)).toBe(true);
+  });
+
+  test('a dry run says would-kill, and kills nothing (umbel#182)', async () => {
+    const env = await setup();
+    const name = sessionName('dry');
+    await bareSession(name, env);
+    CREATED.push(name);
+    const tools = await mcpTools(makeToolOpts(env, tmpDir));
+    const { content } = await tools.umbel_kill({ names: [name], dryRun: true });
+    expect(JSON.parse(content[0]?.text ?? '')).toEqual([{ name, outcome: 'would-kill' }]);
+    expect(await hasSession(name)).toBe(true);
   });
 });

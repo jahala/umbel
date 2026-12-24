@@ -1,15 +1,17 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  ensureSessionDir,
+  createSession,
   eventsDir,
   listSessionNames,
+  readDead,
   readMeta,
   rmSession,
   sessionDir,
   stateDir,
+  writeDead,
   writeMeta,
 } from '../../src/adapters/fs-state.ts';
 import { SessionNotFoundError } from '../../src/core/errors.ts';
@@ -38,7 +40,6 @@ function makeSession(name: string): Session {
     providerFiles: [],
     anonymous: false,
     createdAt: Date.now(),
-    jsonlPath: null,
     repo: null,
     baseHead: null,
     baseUrl: null,
@@ -72,18 +73,26 @@ describe('eventsDir', () => {
   });
 });
 
-describe('ensureSessionDir', () => {
+describe('createSession', () => {
   test('creates session dir and events subdir', async () => {
     const env = await setup();
-    await ensureSessionDir('newsession', env);
+    await createSession('newsession', env);
     const { statSync } = await import('node:fs');
     expect(statSync(join(tmpDir, 'sessions', 'newsession')).isDirectory()).toBe(true);
   });
 
-  test('is idempotent — no error on second call', async () => {
+  // A name used before must not hand its next worker the old one's death, its
+  // transcript or its bound session id.
+  test('starts a name that was used before from nothing', async () => {
     const env = await setup();
-    await ensureSessionDir('idempotent', env);
-    await expect(ensureSessionDir('idempotent', env)).resolves.toBeUndefined();
+    await createSession('again', env);
+    await writeMeta('again', makeSession('again'), env);
+    await writeDead('again', { at: 1 }, env);
+
+    await createSession('again', env);
+
+    expect(await readdir(join(tmpDir, 'sessions', 'again'))).toEqual(['events']);
+    expect(await readDead('again', env)).toBeNull();
   });
 });
 
@@ -92,21 +101,20 @@ describe('writeMeta + readMeta', () => {
     const env = await setup();
     const name = 'roundtrip';
     const session = makeSession(name);
-    await ensureSessionDir(name, env);
+    await createSession(name, env);
     await writeMeta(name, session, env);
     const read = await readMeta(name, env);
     expect(read.name).toBe(session.name);
     expect(read.cwd).toBe(session.cwd);
     expect(read.anonymous).toBe(session.anonymous);
     expect(read.createdAt).toBe(session.createdAt);
-    expect(read.jsonlPath).toBeNull();
   });
 
   test('writeMeta is atomic — temp file then rename', async () => {
     const env = await setup();
     const name = 'atomic';
     const session = makeSession(name);
-    await ensureSessionDir(name, env);
+    await createSession(name, env);
 
     // Write initial version
     await writeMeta(name, session, env);
@@ -131,7 +139,7 @@ describe('rmSession', () => {
   test('removes the session directory', async () => {
     const env = await setup();
     const name = 'todelete';
-    await ensureSessionDir(name, env);
+    await createSession(name, env);
     await writeMeta(name, makeSession(name), env);
     await rmSession(name, env);
     const { existsSync } = await import('node:fs');
@@ -155,7 +163,7 @@ describe('listSessionNames', () => {
     const env = await setup();
     const names = ['alpha', 'beta', 'gamma'];
     for (const n of names) {
-      await ensureSessionDir(n, env);
+      await createSession(n, env);
       await writeMeta(n, makeSession(n), env);
     }
     const result = await listSessionNames(env);
@@ -166,7 +174,7 @@ describe('listSessionNames', () => {
     const env = await setup();
     const names = ['charlie', 'alice', 'bob'];
     for (const n of names) {
-      await ensureSessionDir(n, env);
+      await createSession(n, env);
       await writeMeta(n, makeSession(n), env);
     }
     const result1 = await listSessionNames(env);

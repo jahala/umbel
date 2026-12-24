@@ -2,8 +2,9 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { capturePane, hasSession, TMUX_CALL_TIMEOUT_MS } from '../../src/adapters/tmux.ts';
+import { capturePane, TMUX_CALL_TIMEOUT_MS } from '../../src/adapters/tmux.ts';
 import { TmuxError } from '../../src/core/errors.ts';
+import { hasSession } from '../support/tmux.ts';
 
 // ---------------------------------------------------------------------------
 // umbel#98: every deadline umbel keeps is evaluated between tmux calls, and a

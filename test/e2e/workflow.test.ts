@@ -3,7 +3,6 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as jsonlAdapter from '../../src/adapters/jsonl.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { SessionDeadError } from '../../src/core/errors.ts';
 import { runWorkflow } from '../../src/faces/workflow.ts';
@@ -45,7 +44,7 @@ afterEach(async () => {
 
 // discoverSessionJsonl over the flat dir: fake-claude writes
 // ${FAKE_CLAUDE_JSONL_DIR}/<its session id>.jsonl, with no per-cwd folder.
-async function sessionAwareDiscover(opts: {
+async function _sessionAwareDiscover(opts: {
   sessionName: string;
   cwd: string;
   workerSession: string;
@@ -77,17 +76,11 @@ function makeWorkflowOpts(
 ): Parameters<typeof runWorkflow>[0] {
   return {
     file,
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: {
       ...env,
       FAKE_CLAUDE_JSONL_DIR: jsonlDir,
       FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
-    },
-    deps: {
-      jsonl: {
-        ...jsonlAdapter,
-        discoverSessionJsonl: sessionAwareDiscover,
-      },
     },
   };
 }
@@ -192,7 +185,7 @@ steps:
 
     const failOpts = {
       ...makeWorkflowOpts(env, yamlFile),
-      claudeBin: failingClaude,
+      bin: failingClaude,
     };
 
     const result = await runWorkflow(failOpts);
@@ -268,7 +261,7 @@ steps:
   - run: ${step2}
     needs: [${step1}]
     prompt: "step two fails"
-    wait: { kind: timeout, ms: 500 }
+    wait: { timeout: 500ms }
 `;
 
     const yamlFile = join(tmpDir, 'cleanup.yaml');
@@ -316,11 +309,6 @@ steps:
       signal: ac.signal,
       deps: {
         ...makeWorkflowOpts(env, yamlFile).deps,
-        jsonl: {
-          ...jsonlAdapter,
-          // Session discover quickly so we get to the wait phase before abort
-          discoverSessionJsonl: sessionAwareDiscover,
-        },
       },
     };
 

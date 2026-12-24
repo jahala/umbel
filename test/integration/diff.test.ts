@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UmbelUsageError } from '../../src/core/errors.ts';
-import { SessionSchema } from '../../src/core/types.ts';
 import { diff } from '../../src/operations/diff.ts';
+import { hookedTranscript, recordedSession } from '../support/session.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
@@ -22,15 +22,11 @@ afterEach(async () => {
 async function setupClaudeSession(opts: {
   name: string;
   turns?: string[];
-  jsonlPath?: string | null;
 }): Promise<{ env: Record<string, string | undefined> }> {
   tmpDir = await mkdtemp(join(tmpdir(), 'umbel-diff-test-'));
   const env = { UMBEL_STATE: tmpDir };
 
-  const sessionDir = join(tmpDir, 'sessions', opts.name);
-  await mkdir(join(sessionDir, 'events'), { recursive: true });
-
-  const jsonlPath = opts.jsonlPath ?? join(tmpDir, `${opts.name}.jsonl`);
+  await recordedSession(opts.name, env);
 
   if (opts.turns !== undefined) {
     const lines: string[] = [];
@@ -52,18 +48,8 @@ async function setupClaudeSession(opts: {
         }),
       );
     }
-    await writeFile(jsonlPath, lines.join('\n'), 'utf8');
+    await hookedTranscript(opts.name, env, lines.join('\n'));
   }
-
-  const meta = SessionSchema.parse({
-    name: opts.name,
-    cwd: '/tmp',
-    provider: 'claude',
-    anonymous: false,
-    createdAt: Date.now(),
-    jsonlPath: opts.jsonlPath === null ? null : jsonlPath,
-  });
-  await writeFile(join(sessionDir, 'meta.json'), JSON.stringify(meta), 'utf8');
 
   return { env };
 }
@@ -73,8 +59,8 @@ async function setupClaudeSession(opts: {
 // ---------------------------------------------------------------------------
 
 describe('diff operation', () => {
-  test('returns "(no transcript yet)" when jsonlPath is null', async () => {
-    const { env } = await setupClaudeSession({ name: 's1', jsonlPath: null });
+  test('returns "(no transcript yet)" when no hook has named one', async () => {
+    const { env } = await setupClaudeSession({ name: 's1' });
     expect(await diff({ name: 's1', env })).toBe('(no transcript yet)');
   });
 
@@ -150,66 +136,5 @@ describe('diff operation', () => {
       turns: ['a', 'b'],
     });
     await expect(diff({ name: 's9', env, from: -10 })).rejects.toBeInstanceOf(UmbelUsageError);
-  });
-
-  // ---------------------------------------------------------------------------
-  // Regression: meta.jsonlPath=null + events/transcript-path written
-  // ---------------------------------------------------------------------------
-  // Same bug class as actions: after Stop, stop.sh writes events/transcript-path
-  // but meta.json.jsonlPath remains null. diff() must use resolveJsonlPath, not
-  // session.jsonlPath directly. See test/integration/actions.test.ts comment.
-
-  test('meta.jsonlPath=null + events/transcript-path → resolves and diffs (not "(no transcript yet)")', async () => {
-    const turn0 = JSON.stringify({
-      type: 'user',
-      message: { role: 'user', content: [{ type: 'text', text: 'q1' }] },
-    });
-    const turn0reply = JSON.stringify({
-      type: 'assistant',
-      message: {
-        role: 'assistant',
-        content: [{ type: 'text', text: 'alpha' }],
-        stop_reason: 'end_turn',
-      },
-    });
-    const turn1 = JSON.stringify({
-      type: 'user',
-      message: { role: 'user', content: [{ type: 'text', text: 'q2' }] },
-    });
-    const turn1reply = JSON.stringify({
-      type: 'assistant',
-      message: {
-        role: 'assistant',
-        content: [{ type: 'text', text: 'beta' }],
-        stop_reason: 'end_turn',
-      },
-    });
-    const jsonl = [turn0, turn0reply, turn1, turn1reply].join('\n');
-
-    tmpDir = await mkdtemp(join(tmpdir(), 'umbel-diff-fallback-'));
-    const env = { UMBEL_STATE: tmpDir };
-    const name = 'sfallback';
-    const sessionDir = join(tmpDir, 'sessions', name);
-    await mkdir(join(sessionDir, 'events'), { recursive: true });
-
-    const transcriptPath = join(tmpDir, `${name}.jsonl`);
-    await writeFile(transcriptPath, jsonl, 'utf8');
-    await writeFile(join(sessionDir, 'events', 'transcript-path'), transcriptPath, 'utf8');
-
-    const meta = SessionSchema.parse({
-      name,
-      cwd: '/tmp',
-      provider: 'claude',
-      anonymous: false,
-      createdAt: Date.now(),
-      jsonlPath: null,
-    });
-    await writeFile(join(sessionDir, 'meta.json'), JSON.stringify(meta), 'utf8');
-
-    const out = await diff({ name, env });
-
-    expect(out).not.toContain('(no transcript yet)');
-    expect(out).toContain('-alpha');
-    expect(out).toContain('+beta');
   });
 });

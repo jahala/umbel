@@ -17,17 +17,12 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  capturePane,
-  hasSession,
-  killSession,
-  listSessions,
-  newSession,
-  paneState,
-} from '../../src/adapters/tmux.ts';
+import { capturePane, killSession, newSession, paneState } from '../../src/adapters/tmux.ts';
 import { SessionNotCreatedError } from '../../src/core/errors.ts';
 import { spawn } from '../../src/operations/spawn.ts';
 import { waitFor } from '../../src/operations/wait.ts';
+import { bareSession } from '../support/session.ts';
+import { hasSession, listSessions } from '../support/tmux.ts';
 
 const RUN_ID = randomBytes(4).toString('hex');
 
@@ -125,7 +120,7 @@ describe("waitFor — liveness reads the worker's pane", () => {
     const env = await setup();
     const name = sessionName('waitdead');
     CREATED.push(name);
-    await newSession({ name, cwd: '/tmp', cmd: ['sh', '-c', 'echo bye; exit 3'] });
+    await bareSession(name, env, ['sh', '-c', 'echo bye; exit 3']);
 
     expect((await settledPaneState(name)).dead).toBe(true);
     // The premise this test exists for: the session outlives the worker, so
@@ -133,7 +128,7 @@ describe("waitFor — liveness reads the worker's pane", () => {
     expect(await hasSession(name)).toBe(true);
 
     const start = Date.now();
-    const result = await waitFor({ name, sinceMtime: Date.now(), env, defaultTimeoutMs: 5_000 });
+    const result = await waitFor({ name, sinceMtime: Date.now(), env, timeoutMs: 5_000 });
 
     expect(result.reason).toBe('dead');
     expect(result.stopped).toBe(false);
@@ -157,7 +152,7 @@ describe('spawn — the startup check reads the pane', () => {
       await spawn({
         name,
         cwd: '/tmp',
-        claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+        bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
         env: {
           ...env,
           FAKE_CLAUDE_EXIT_AT_START: '3',
