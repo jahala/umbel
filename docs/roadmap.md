@@ -26,6 +26,10 @@ Umbel is ready for a first release when every line below holds.
   provider with no other dependency, so what is left is an entry point and a promise
   to keep it stable.
 
+- **A lighter MCP server** (#85). Its 13 tools cost a session about 2,230 tokens before
+  anyone speaks, and the garden asks for 900. Done when `garden.json` says 900 or less.
+  Tools would have to go, so which ones is the owner's choice.
+
 ## Waiting on something
 
 - Redaction of captures and logs (#82) waits for the shared redactor in
