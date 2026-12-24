@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>umbel · map</title>
+<link rel="stylesheet" href="./loop.css">
+<body>
+<noscript>This page renders its markdown payload with JavaScript — enable JS, or read the raw payload in the page source.</noscript>
+<script type="text/markdown" id="loop">
+# umbel — the project loop
+
+**Goal.** Umbel lets any coding agent run other agents as its subagents, whichever company makes them. An agent can start one, give it work, watch it, answer its questions, correct it and stop it, just as a person would at the keyboard, and it works the same whichever tool the agent runs in. That rests on every unit of work being honest about its end: it hands back the worker's own words, its actions, its diff, or a typed reason it did not finish, and a worker that died, wedged or never started its turn leaves evidence. The caller owns the graph; umbel owns transport, completion detection, liveness, output parsing and provider quirks.
+
+This map is the tier-one order of 2026-09-12 from the umbrella (jahala/plotplot): the defects pleach hit while conducting real builds through umbel, one loop per issue, shaped checks-first and built by pleach driving umbel — umbel building umbel is the dogfood.
+
+## Tests
+- [x] (human) the goal above states the real bet, not a placeholder @822bde21ede316 · by human:jahala
+
+## Children #run-any-agent #steer-and-read #ways-in
+#opencode-config-survives #wedged-worker #prompt-lands #dead-worker-evidence
+
+## For #host-agent#second-model
+
+## Tried
+- 2026-09-11 map initialized by tend2 init
+- 2026-09-11 goal written from docs/positioning.md; children are the tier-one issues in the umbrella's order: #53 (opencode config), then #67 (wedged worker), #77 (codex paste never submitted), #73 (a dead worker leaves nothing). #72 (trust dialog) closed without a loop — fixed by ab0469f before it was filed, re-verified against Claude Code 2.1.268.
+- 2026-09-11 #opencode-config-survives landed on master (501c781, jahala/umbel#80); #wedged-worker (jahala/umbel#67) placed next.
+- 2026-09-15 #wedged-worker landed on master (b772dbb, jahala/umbel#83); #prompt-lands (jahala/umbel#77) placed next, with the codex 0.154.0 startup recordings as test/fixtures/codex-0.154-startup.txt.
+- 2026-09-16 #prompt-lands landed on master (06aee5a, jahala/umbel#87); #dead-worker-evidence (jahala/umbel#73) placed last in the tier, aligned with the runner contract (contracts/runner.md on jahala/plotplot): dead keeps reason and exit code 125 and gains exitCode and a message.
+- 2026-09-18 hand hotfix, recorded as a deviation from the conducted path: `umbel read` returned nothing for codex-cli 0.154.0 sessions because the reader looked only for event_msg/agent_message, which that version no longer writes (jahala/umbel#97). Fixed by the quadrat agent on cape-town's ruling, test first from a real rollout, landed on master (3e2f5fe, jahala/umbel#99). It could not be conducted because every conducted node needs the audit lane the fault breaks; pleach relays the auditor's verdict through `read`
+- 2026-12-24 goal rewritten from the owner's own words: an agent runs and steers agents from other vendors, as a person would, whatever harness it is in. The reliable unit of work, the old goal, is what that rests on
+</script>
+<script src="./loop.js"></script>

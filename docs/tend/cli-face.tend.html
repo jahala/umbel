@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cli-face · umbel</title>
+<link rel="stylesheet" href="./loop.css">
+<body>
+<noscript>This page renders its markdown payload with JavaScript — enable JS, or read the raw payload in the page source.</noscript>
+<script type="text/markdown" id="loop">
+# The same verbs from a shell
+**Goal.** A person or a script runs every verb from a shell, with an answer on stdout, everything else on stderr and an exit code that says what happened.
+
+## Why it exists
+A script has no MCP client. `umbel -p` stands in for `claude -p`, and works for every provider.
+
+## How
+docs/cli-reference.md. One zod schema per verb in `src/faces/verbs.ts` serves the CLI and MCP.
+
+## Tests
+- [x] (code) Every verb runs, refuses what it does not know, and returns its exit code · test/integration/cli-inproc.test.ts @314139c00723d5 · by cli
+- [x] (code) Every flag is in its verb's help, and the other way round · test/unit/verb-help.test.ts @31f3c3f3db26dc · by cli
+- [x] (code) `umbel -p` answers on stdout and leaves no worker it was not asked to keep · test/e2e/p-mode.test.ts @4b5217217f3509 · by cli
+
+## Needs #worker-lifecycle #send-and-read #wait-verdict
+
+## For #supervisor#leave-it-running
+
+## Tried
+- 2026-12-24 rewritten from the page of June 2026, which described an umbel that has since changed. The older page is in git, in docs/tend/features/.
+</script>
+<script src="./loop.js"></script>

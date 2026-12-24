@@ -71,8 +71,7 @@ bun run install:bin                               # put this build on your PATH
 
 ## Planning
 
-Planned work lives in `docs/tend2/`. Run `tend2 next docs/tend2` for what is next.
-Only `tend2 verify` writes a pass; for this repository it needs
+Planned work lives in `docs/tend/`. Run `tend next docs/tend` for what is next. Only
+`tend verify` writes a pass; for this repository it needs
 `--runner "bun test --timeout 60000 ./{evidence}"`. A change to a feature's behaviour
-updates its page in the same pull request. `docs/tend/` is the older map
-([roadmap](docs/roadmap.md)).
+updates its page in the same pull request.

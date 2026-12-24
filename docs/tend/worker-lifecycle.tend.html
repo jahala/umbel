@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>worker-lifecycle · umbel</title>
+<link rel="stylesheet" href="./loop.css">
+<body>
+<noscript>This page renders its markdown payload with JavaScript — enable JS, or read the raw payload in the page source.</noscript>
+<script type="text/markdown" id="loop">
+# Start a worker, see it, end it
+**Goal.** A caller starts a named worker in a directory, sees what it is doing and what it changed, and ends it, with nothing left behind that nobody asked for.
+
+## Why it exists
+An agent nobody can find is a subscription running for no one. An agent that inherits a whole shell carries every key in it.
+
+## How
+docs/architecture.md, "A worker's life" and "What is on disk".
+
+## Tests
+- [x] (code) `spawn` returns once the worker is there: a live tmux session and a record of it · test/integration/spawn.test.ts @ed6049be6c89a7 · by cli
+- [x] (code) A failed start leaves no session, files or record · test/integration/spawn-exit-codes.test.ts @6283ec5f78414e · by cli
+- [x] (code) A worker inherits a short named list of variables, and no value reaches a command line or the disk · test/integration/spawn-env.test.ts @2cbc7eeac9e769 · by cli
+- [x] (code) No worker runs on the default tmux socket · test/integration/tmux-isolation.test.ts @7eebf04b0e927e · by cli
+- [x] (code) A CLI that needs a person to sign in is refused at spawn, with exit 126 · test/integration/spawn-sign-in.test.ts @f7c94bbd920a50 · by cli
+- [x] (code) `status` says whether a worker is busy, idle, asking or dead · test/integration/status.test.ts @0987e51913f31e · by cli
+- [x] (code) `kill` ends workers by name, by prefix or by repository, and ending one twice is no error · test/integration/kill-many.test.ts @7e7c8494901b16 · by cli
+- [x] (code) `prune` clears finished workflow runs, and old codex transcripts only when asked · test/integration/prune-stores.test.ts @b836f85328d35a · by cli
+
+## Needs #provider-contract
+
+## For #host-agent#second-model #supervisor#tidy-fleet
+
+## Tried
+- 2026-12-24 rewritten from the page of June 2026, which described an umbel that has since changed. The older page is in git, in docs/tend/features/.
+</script>
+<script src="./loop.js"></script>

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>provider-contract · umbel</title>
+<link rel="stylesheet" href="./loop.css">
+<body>
+<noscript>This page renders its markdown payload with JavaScript — enable JS, or read the raw payload in the page source.</noscript>
+<script type="text/markdown" id="loop">
+# Five CLIs behind one contract
+**Goal.** claude, codex, gemini, opencode and agy are driven by the same verbs, and what differs between them lives in one file for each.
+
+## Why it exists
+The CLIs change often. When one does, the repair should be in one place, and an option a CLI would ignore should be refused.
+
+## How
+docs/providers.md says what each CLI does and when it was last checked. The contract is `src/core/providers/types.ts`.
+
+## Tests
+- [x] (code) A name nobody knows is refused with the list of those umbel does · test/unit/providers/registry.test.ts @603ed008019e09 · by cli
+- [x] (code) Each provider says how it runs with no person there · test/unit/unattended.test.ts @a6f619c8cb1565 · by cli
+- [x] (code) A startup dialog is answered on the option the cursor is on, for a bounded number of tries · test/integration/dismiss-dialogs.test.ts @2adc4922978a84 · by cli
+- [x] (code) Imports point one way, from the faces down to the core · test/unit/layers.test.ts @0e5975365abe6d · by cli
+- [x] (code) agy runs through its streaming mode and ends its turns like the others · test/e2e/agy-provider.test.ts @f63ce756eaa321 · by cli
+
+## For #host-agent#second-model
+
+## Tried
+- 2026-12-24 rewritten from the page of June 2026, which described an umbel that has since changed. The older page is in git, in docs/tend/features/.
+- 2026-12-24 gemini cannot be run on this account (#149), so its real CLI is unproven.
+</script>
+<script src="./loop.js"></script>

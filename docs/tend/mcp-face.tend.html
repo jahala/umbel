@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mcp-face · umbel</title>
+<link rel="stylesheet" href="./loop.css">
+<body>
+<noscript>This page renders its markdown payload with JavaScript — enable JS, or read the raw payload in the page source.</noscript>
+<script type="text/markdown" id="loop">
+# Seven tools an agent can hold in its head
+**Goal.** An agent that mounts umbel gets seven tools for under 900 tokens, and the rest of the reference when it asks for it.
+
+## Why it exists
+Tool descriptions are paid for in every session, used or not. Thirteen tools cost 2,227 tokens (D-13).
+
+## How
+`src/faces/mcp.ts` holds the tools and `src/faces/mcp-help.ts` what `umbel_help` answers.
+
+## Tests
+- [x] (code) The tools cost what garden.json says, within 900 tokens · test/integration/garden.test.ts @e8b024e4dde301 · by cli
+- [x] (code) The server lists its tools, answers calls, and exits when its client goes · test/e2e/mcp-smoke.test.ts @09ab8e63ec9fd2 · by cli
+- [x] (code) Every field a tool declares reaches the operation, and an unknown one is refused · test/integration/mcp-inproc.test.ts @5a207b8e241634 · by cli
+- [x] (code) `umbel_help` covers the lifecycle, workflows and every provider · test/unit/mcp-help.test.ts @a66036505bc5b8 · by cli
+
+## Needs #worker-lifecycle #send-and-read #wait-verdict
+
+## For #host-agent#learn-it
+
+## Tried
+- 2026-12-24 rewritten from the page of June 2026, which described an umbel that has since changed. The older page is in git, in docs/tend/features/.
+</script>
+<script src="./loop.js"></script>

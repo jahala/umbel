@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>supervisor · umbel</title>
+<link rel="stylesheet" href="./loop.css">
+<body>
+<noscript>This page renders its markdown payload with JavaScript — enable JS, or read the raw payload in the page source.</noscript>
+<script type="text/markdown" id="loop">
+# The developer who starts agents and leaves
+**Who.** A developer who starts agents from a shell, a script or cron, closes the lid, and reads the results later.
+
+## Jobs
+- When I start agents from a script, I want each command to end with a code I can branch on, so I can leave them alone. #leave-it-running · guessed
+- When many workers have run, I want to see which are alive and clear the rest, so nothing is left running or filling the disk. #tidy-fleet · from issues 73, 94, 153 and 170
+- When the same steps run again and again, I want them in a file, so no agent has to be told them each time. #same-again · guessed
+</script>
+<script src="./loop.js"></script>

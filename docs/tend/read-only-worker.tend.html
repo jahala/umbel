@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>read-only-worker · umbel</title>
+<link rel="stylesheet" href="./loop.css">
+<body>
+<noscript>This page renders its markdown payload with JavaScript — enable JS, or read the raw payload in the page source.</noscript>
+<script type="text/markdown" id="loop">
+# A worker that can look but not touch
+**Goal.** A worker started with `--read-only` cannot change the repository it looks at, whatever its prompt, its CLI or a command it starts tries to do.
+
+## Why it exists
+An audit worker told to change nothing ran a checkout in the conductor's own copy (#92). The next commit landed on a detached HEAD, and its push pushed nothing.
+
+## How
+The operating system refuses the write: seatbelt on a Mac, bubblewrap on Linux. `src/core/confine.ts` holds the rules. D-14 in docs/decisions.md says why.
+
+## Tests
+- [x] (code) Every write to the repository is refused, git state included, while reads, scratch and temporary files work · test/integration/read-only.test.ts @06253055638a74 · by cli
+- [x] (code) The rules close other projects, and stay right when the repository or umbel's state sits inside an open directory · test/unit/confine.test.ts @69896932885e20 · by cli
+
+## Needs #worker-lifecycle
+
+## For #host-agent#trust-the-tree
+
+## Tried
+- 2026-12-24 rewritten from the page of June 2026, which described an umbel that has since changed. The older page is in git, in docs/tend/features/.
+- 2026-12-24 Tried on the real claude, codex, opencode and agy: each finished its turn with every write to the repository refused. gemini is refused, since it reads its hooks from the directory it works in.
+</script>
+<script src="./loop.js"></script>
