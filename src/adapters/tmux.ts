@@ -3,6 +3,7 @@ import type { Env } from '../core/env.ts';
 import { TmuxError } from '../core/errors.ts';
 import { type Executed, execute, NoAnswerError } from './exec.ts';
 import { stateDir } from './fs-state.ts';
+import { endGroup } from './procs.ts';
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -298,13 +299,23 @@ export async function paneStates(env: Env = {}): Promise<Map<string, PaneState>>
 // killSession — idempotent (swallows "no such session" errors)
 // ---------------------------------------------------------------------------
 
+// tmux only hangs up on what runs in the session, and forgets it. gemini 0.46.0
+// lives on after that, on no list and with nobody to stop it, so the worker's
+// process group is seen to its end. A pane's process leads its own group.
 export async function killSession(name: string, env: Env = {}): Promise<void> {
+  const session = ['-t', target(name)];
+  let pane: PaneState;
   try {
-    await tmux(['kill-session', '-t', target(name)], env);
+    const { stdout } = await tmux(
+      ['list-panes', '-s', ...session, '-F', PANE_FORMAT, ';', 'kill-session', ...session],
+      env,
+    );
+    pane = parsePane(stdout.split('\n')[0] ?? '');
   } catch (err) {
     if (isNoTarget(err)) return;
     throw err;
   }
+  if (pane.pid !== undefined) await endGroup(pane.pid);
 }
 
 // ---------------------------------------------------------------------------

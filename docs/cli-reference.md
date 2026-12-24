@@ -37,7 +37,7 @@ With `--json`, a verb that fails prints one line on stderr instead of `umbel: <m
 
 A worker's pane is kept after its death. `remain-on-exit` is set on the tmux session, so when the process exits the pane stays, holding its last screen. How the process ended is umbel's own record: the worker is launched through `~/.umbel/hooks/launch.sh`, which writes `~/.umbel/sessions/<name>/events/exit` (`{"exitCode":N}` or `{"signal":"SIGTERM"}`) the moment it ends. `wait` settles `dead` with `exitCode` from that record and the exact final screen from the pane, and writes both to `~/.umbel/sessions/<name>/events/dead`. tmux's own pane status is read only when `events/exit` is absent, such as after a SIGKILL; some tmux builds record none.
 
-`kill` tears down the tmux session but keeps the directory as a tombstone, so `capture`, `logs`, `actions` and `read` still answer for a worker that is gone; `kill --purge` removes it instead. `umbel prune` is the sweep: it removes the directory and the tmux remains of every dead session, and never touches a live one.
+`kill` tears down the tmux session, sees the worker's processes end, by force if they are still there after a few seconds, and keeps the directory as a tombstone, so `capture`, `logs`, `actions` and `read` still answer for a worker that is gone; `kill --purge` removes it instead. `umbel prune` is the sweep: it removes the directory and the tmux remains of every dead session, and never touches a live one.
 
 ---
 

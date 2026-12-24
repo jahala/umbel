@@ -130,7 +130,9 @@ The same table is pinned as a contract with jahala/plotplot in
 `test/fixtures/contracts/pins.json`.
 
 **Read** returns the turn's final message, `actions` what the worker did, and `diff`
-what changed between turns. **Kill** ends the worker.
+what changed between turns. **Kill** ends the worker, and
+returns once its processes are gone: tmux hangs up on them, and what is left of the
+worker's process group is asked to end, then made to.
 
 ## The mechanisms that make it reliable
 

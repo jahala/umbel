@@ -100,6 +100,8 @@ fake under `test/fixtures/`, and record a real transcript to test against.
   project's settings stay as they are and still apply.
 - **The input box shows before gemini takes prompts.** One typed in between is lost.
   `SessionStart` fires when it does, so spawn waits for that hook.
+- **It outlives a hangup**, which is all tmux gives it when its session is killed.
+  `kill` therefore sees the worker's process group to its end.
 - **The folder is trusted with `--skip-trust`.** The trust dialog restarts the CLI.
 - **The session file is a log of edits.** A message is written again under the same `id`
   as it grows, `$set.messages` replaces them all, and `$rewindTo` drops the tail. A

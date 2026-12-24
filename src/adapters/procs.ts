@@ -19,3 +19,39 @@ export function isRunning(pid: number): boolean {
     return (err as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
+
+// How long a process group gets to go after each step, before the next.
+const HANGUP_GRACE_MS = 1500;
+const TERM_GRACE_MS = 3000;
+const GONE_POLL_MS = 25;
+
+// False once the group is empty. A signal is refused only for what is not the
+// user's own, or already ended, and neither is this worker's to wait for.
+function signalGroup(leader: number, signal: NodeJS.Signals | 0): boolean {
+  try {
+    process.kill(-leader, signal);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function groupGone(leader: number, withinMs: number): Promise<boolean> {
+  const by = Date.now() + withinMs;
+  while (signalGroup(leader, 0)) {
+    if (Date.now() >= by) return false;
+    await Bun.sleep(GONE_POLL_MS);
+  }
+  return true;
+}
+
+// Sees a process group end that has been hung up on: asks it to, then makes it.
+export async function endGroup(leader: number): Promise<void> {
+  // To kill(2), group 0 is umbel's own and group 1 is every process of the user.
+  if (leader <= 1) return;
+  if (await groupGone(leader, HANGUP_GRACE_MS)) return;
+  signalGroup(leader, 'SIGTERM');
+  if (await groupGone(leader, TERM_GRACE_MS)) return;
+  signalGroup(leader, 'SIGKILL');
+  await groupGone(leader, TERM_GRACE_MS);
+}

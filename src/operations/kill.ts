@@ -42,13 +42,8 @@ export async function kill(opts: KillOpts): Promise<void> {
 
   await d.tmux.killSession(opts.name, env);
 
-  if (opts.purge === true) {
-    // The launch wrapper writes events/exit as the worker goes down, which is
-    // after the session is torn down; removing the directory first would race
-    // that write.
-    if (meta !== undefined) await awaitExitRecord(d, opts.name, env);
-    await d.fs.rmSession(opts.name, env);
-  }
+  // The worker has gone, and its wrapper has written the last record there is.
+  if (opts.purge === true) await d.fs.rmSession(opts.name, env);
 }
 
 // ---------------------------------------------------------------------------
@@ -160,18 +155,6 @@ async function inspect(
   const pane = await d.tmux.paneState(name, env);
   if (meta === undefined && !pane.exists) return { name, outcome: 'not-found' };
   return { name, outcome: pane.exists && !pane.dead ? 'killed' : 'already-dead' };
-}
-
-// A worker the wrapper cannot record (SIGKILL, launched before the wrapper)
-// never writes one, so the wait is bounded.
-const EXIT_RECORD_WAIT_MS = 1000;
-const EXIT_RECORD_POLL_MS = 25;
-
-async function awaitExitRecord(d: Deps, name: string, env: Env): Promise<void> {
-  const by = Date.now() + EXIT_RECORD_WAIT_MS;
-  while ((await d.fs.readExit(name, env).catch(() => null)) === null && Date.now() < by) {
-    await Bun.sleep(EXIT_RECORD_POLL_MS);
-  }
 }
 
 // ---------------------------------------------------------------------------
