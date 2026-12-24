@@ -18,7 +18,7 @@ const MAX_DIALOG_ATTEMPTS = 3;
 
 export type StartupScreens = Pick<
   AgentProvider,
-  'startupDialogs' | 'readyMatch' | 'readySettleMs' | 'signInMatch' | 'signInCause'
+  'startupDialogs' | 'readyMatch' | 'readyEvent' | 'readySettleMs' | 'signInMatch' | 'signInCause'
 >;
 
 // The line of the CLI's sign-in screen, and the cause it shows beside it.
@@ -34,18 +34,26 @@ export interface SignInScreen {
 // past it (umbel#105). A CLI that never shows its ready screen is left as it is;
 // spawn then checks that it lives.
 export async function watchStartup(
-  d: Pick<Deps, 'tmux'>,
+  d: Pick<Deps, 'tmux' | 'fs'>,
   name: string,
   screens: StartupScreens,
   env: Env = {},
   readyTimeoutMs = READY_TIMEOUT_MS,
 ): Promise<SignInScreen | undefined> {
-  const { startupDialogs: dialogs = [], readyMatch, readySettleMs, signInMatch } = screens;
+  const {
+    startupDialogs: dialogs = [],
+    readyMatch,
+    readyEvent,
+    readySettleMs,
+    signInMatch,
+  } = screens;
   if (dialogs.length === 0 && readyMatch === undefined && signInMatch === undefined)
     return undefined;
   const deadline = Date.now() + (readyMatch === undefined ? DIALOGS_TIMEOUT_MS : readyTimeoutMs);
   const attempts = new Map<number, number>();
   const exhausted = new Set<number>();
+  const takesPrompts = async (): Promise<boolean> =>
+    readyEvent === undefined || (await d.fs.eventMtime(name, readyEvent, env)) > 0;
   // The ready screen and when it was first seen unchanged. Any change, a dialog,
   // or losing the ready line starts the count again.
   let settling: { screen: string; since: number } | undefined;
@@ -79,15 +87,15 @@ export async function watchStartup(
     }
 
     if (readyMatch === undefined) {
-      // A CLI with a sign-in screen is watched to the deadline: gemini 0.46.0
-      // paints its sign-in panel about 1.4 s after the trust dialog is answered,
-      // on a pane that holds still until then (umbel#166).
+      // A CLI with a sign-in screen is watched to the deadline, since the screen
+      // can paint on a pane that has held still for a while (umbel#166).
       if (attempts.size >= dialogs.length && signInMatch === undefined) return undefined;
     } else if (!readyMatch.test(screen)) {
       settling = undefined;
     } else {
       if (settling?.screen !== screen) settling = { screen, since: Date.now() };
-      if (Date.now() - settling.since >= (readySettleMs ?? 0)) return undefined;
+      if (Date.now() - settling.since >= (readySettleMs ?? 0) && (await takesPrompts()))
+        return undefined;
     }
     await Bun.sleep(POLL_MS);
   }

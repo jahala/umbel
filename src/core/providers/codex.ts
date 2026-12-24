@@ -83,9 +83,8 @@ export const CodexProvider: AgentProvider = {
     // isolated, shared CODEX_HOME under the state dir: auth.json is symlinked from
     // the user's real CODEX_HOME (no secret copy; token refresh shared) and
     // config.toml is copied once (carries model/endpoint/MCP, kept isolated so
-    // codex's trust writes don't touch the user's global config). These three files
-    // are `shared` — set up idempotently, never recorded per-session or cleaned on
-    // kill. umbel's startup dialogs trust the hooks on first use.
+    // codex's trust writes don't touch the user's global config). umbel's startup
+    // dialogs trust the hooks on first use.
     //
     // Schema: codex-rs/config/src/hook_config.rs (HooksFile, MatcherGroup,
     // HookHandlerConfig). timeout is in seconds, and matcher is optional.
@@ -130,17 +129,15 @@ export const CodexProvider: AgentProvider = {
       args,
       env: { CODEX_HOME: codexHome },
       files: [
-        { path: join(codexHome, 'hooks.json'), content: hooksJson, mode: 0o644, shared: true },
+        { path: join(codexHome, 'hooks.json'), content: hooksJson, mode: 0o644 },
         {
           path: join(codexHome, 'auth.json'),
           symlinkTo: join(opts.userCodexHome, 'auth.json'),
-          shared: true,
         },
         {
           path: join(codexHome, 'config.toml'),
           copyFrom: join(opts.userCodexHome, 'config.toml'),
           ifAbsent: true,
-          shared: true,
         },
       ],
     };

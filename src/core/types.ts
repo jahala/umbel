@@ -29,7 +29,6 @@ export const SessionSchema = z.object({
   // cannot constrain to a Claude-only enum here.
   model: z.string().optional(),
   provider: ProviderNameSchema.default('claude'),
-  providerFiles: z.array(z.string()).default([]),
   anonymous: z.boolean(),
   createdAt: z.number().int().nonnegative(),
   // The repository the worker runs in, as the top-level of its MAIN working

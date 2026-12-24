@@ -15,17 +15,17 @@ fake under `test/fixtures/`, and record a real transcript to test against.
 
 | | claude | codex | gemini | opencode | agy |
 |---|---|---|---|---|---|
-| Hooks arrive by | `--settings` JSON | `hooks.json` in a shared `CODEX_HOME` | `<cwd>/.gemini/settings.json` | a plugin file | none: its output is streamed |
+| Hooks arrive by | `--settings` JSON | `hooks.json` in a shared `CODEX_HOME` | a settings file in umbel's state | a plugin file | none: its output is streamed |
 | End of turn | `Stop` | `Stop` | `AfterAgent` | `session.status` idle | a `result` line |
-| Start of turn reported | yes | no | no | yes | no |
+| Start of turn reported | yes | no | yes | yes | no |
 | Needs a person | `Notification` | `PermissionRequest` | `Notification` | `permission.updated` | never asks |
-| Session bound by | `SessionStart` | `SessionStart` | nothing | its first event | nothing to bind |
+| Session bound by | `SessionStart` | `SessionStart` | `SessionStart` | its first event | nothing to bind |
 | Transcript | JSONL file | JSONL rollout | JSONL file | `opencode export` | its own output |
-| `--unattended` | `bypassPermissions` | `--dangerously-bypass-approvals-and-sandbox` | `--approval-mode yolo --skip-trust` | `--auto` | `--dangerously-skip-permissions` |
+| `--unattended` | `bypassPermissions` | `--dangerously-bypass-approvals-and-sandbox` | `--approval-mode yolo` | `--auto` | `--dangerously-skip-permissions` |
 | `--permission-mode` | any mode | `bypassPermissions` | refused | refused | refused |
 | `--allowed-tools` | yes | refused | refused | refused | refused |
-| `--read-only` | yes | yes | refused: its settings go in the cwd | yes | yes |
-| Last checked | 2.1.358 | 0.154.0 | 0.46.0, screens only | 1.18.18 | 1.6.4 |
+| `--read-only` | yes | yes | yes | yes | yes |
+| Last checked | 2.1.358 | 0.154.0 | 0.46.0, with a scripted model | 1.18.18 | 1.6.4 |
 
 ## Rules for every screen pattern
 
@@ -89,11 +89,25 @@ fake under `test/fixtures/`, and record a real transcript to test against.
 
 ## gemini
 
-- The account used to build umbel is refused by the CLI, so nothing past the sign-in
-  screen has been checked on a real one (#149). The tool-call shapes are a guess.
-- **`.gemini/settings.json` is written into the worker's directory** and removed by
-  `kill`. A project's own file there is overwritten.
-- **No session binding**, so a gemini that a gemini worker starts can end its turn.
+- **How it was checked.** Google's service refuses the account umbel is built with, so
+  the real CLI was run against a local server that plays the model:
+  `GEMINI_API_KEY=none` and `GOOGLE_GEMINI_BASE_URL` pointing at it. That covers the
+  CLI, its screens, hooks and transcript. A turn answered by Google's own service, and
+  its sign-in, have not been seen.
+- **Hooks in a project's `.gemini/settings.json` do not run** on 0.46.0.
+  `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` names a settings file it reads before all others,
+  and hooks there do. umbel keeps that file in its own state, so the user's and the
+  project's settings stay as they are and still apply.
+- **The input box shows before gemini takes prompts.** One typed in between is lost.
+  `SessionStart` fires when it does, so spawn waits for that hook.
+- **The folder is trusted with `--skip-trust`.** The trust dialog restarts the CLI.
+- **The session file is a log of edits.** A message is written again under the same `id`
+  as it grows, `$set.messages` replaces them all, and `$rewindTo` drops the tail. A
+  reply's `content` is a string, and its tools are in `toolCalls`.
+- **A failed shell command has status `success`.** The exit code is in its output text.
+- **A turn the API refused** ends with an `error` record, and `AfterAgent` still fires.
+  `wait` settles `provider-error` with the API's own sentence. A 429 is retried for
+  minutes first, and the worker looks busy meanwhile.
 - The sign-in menu also opens when a credential refresh fails. The failure is a row
   of that menu, and umbel reports it (#166).
 - Timeouts in its hook config are in milliseconds. codex counts seconds.

@@ -84,6 +84,7 @@ sessions/<name>/
 spawning/<name>          the pid of a spawn in progress
 hooks/                   the scripts every worker's CLI calls
 codex-home/              the CODEX_HOME all codex workers share
+gemini/                  the settings file that gives every gemini worker its hooks
 hosts.json               hosts added with `umbel host add`
 remote/<name>.json       a session that runs on a host
 workflows/<run>/         a workflow run's file, status and outputs
@@ -129,8 +130,7 @@ The same table is pinned as a contract with jahala/plotplot in
 `test/fixtures/contracts/pins.json`.
 
 **Read** returns the turn's final message, `actions` what the worker did, and `diff`
-what changed between turns. **Kill** ends the worker and removes the files its
-launch wrote into the project.
+what changed between turns. **Kill** ends the worker.
 
 ## The mechanisms that make it reliable
 
@@ -155,9 +155,8 @@ claude believe it is another claude's child.
 environment names its umbel session, so a CLI the worker starts inherits it, and its
 end of turn would look like the worker's. The CLI's start event binds its session id
 in `events/worker-session`, and later events must carry that id. claude rebinds on
-each of its own starts, so `/clear` is followed. codex and opencode keep the first
-binding, so a worker that starts a new session of its own stops reporting. gemini
-has no binding.
+each of its own starts, so `/clear` is followed. codex, gemini and opencode keep the first
+binding, so a worker that starts a new session of its own stops reporting.
 
 **A stop is not yet an answer** (#86). claude fires its Stop hook 200 to 400 ms
 before it writes the turn's last message. Each provider's `turnEnded` says whether

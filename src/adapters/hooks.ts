@@ -62,20 +62,19 @@ printf '%s stop\\n' "$(date +%s%N)" >> "$state/events/log"
 `;
 
 // ---------------------------------------------------------------------------
-// TURN_START_HOOK_SCRIPT — claude accepted a submitted prompt
+// TURN_START_HOOK_SCRIPT — the CLI accepted a submitted prompt
 // ---------------------------------------------------------------------------
 
-// The counterpart of the Stop hook. Claude's UserPromptSubmit event fires when
-// a prompt is submitted and a turn begins, so `send` can prove the prompt
-// landed instead of trusting that the keys reached the input box. It fires
-// immediately even when the prompt is queued onto a turn already running
-// (verified on 2.1.306). `send` snapshots this file's mtime before typing.
+// The counterpart of the Stop hook. claude's UserPromptSubmit and gemini's
+// BeforeAgent fire when a prompt is submitted and a turn begins, so `send` can
+// prove the prompt landed instead of trusting that the keys reached the input
+// box. claude's fires immediately even when the prompt is queued onto a turn
+// already running (verified on 2.1.306). `send` snapshots this file's mtime
+// before typing.
 export const TURN_START_HOOK_SCRIPT: string = `#!/usr/bin/env bash
 set -euo pipefail
 state="\${UMBEL_STATE:?}/sessions/\${UMBEL_SESSION_ID:?}"
-mkdir -p "$state/events"
-cat >/dev/null || true
-touch "$state/events/turn-start"
+${WORKER_IDENTITY_GUARD}touch "$state/events/turn-start"
 printf '%s turn-start\\n' "$(date +%s%N)" >> "$state/events/log"
 `;
 

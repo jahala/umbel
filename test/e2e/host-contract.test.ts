@@ -156,7 +156,6 @@ const VARYING_KEYS = new Set([
   'sinceMtime',
   'at',
   'host',
-  'providerFiles',
 ]);
 
 function normalize(value: unknown, target: Target, name: string): unknown {

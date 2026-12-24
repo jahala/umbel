@@ -15,8 +15,8 @@ has died. So the promise rests on a reliable boundary around **one unit of agent
 umbel turns a stochastic agent, on any provider, that might crash and that returns prose,
 into a call that hands back a result the caller can branch on.
 
-Two limits today. "Any agent" is five CLIs: claude, codex, opencode, agy and gemini, the
-last not yet proven (#149), and each new one needs an adapter. "Whichever tool" needs one
+Two limits today. "Any agent" is five CLIs: claude, codex, opencode, agy and gemini,
+and each new one needs an adapter. "Whichever tool" needs one
 that can connect to an MCP server or run a command.
 
 ## Where it sits
@@ -94,7 +94,7 @@ it valid:
 ## Today (shipped)
 
 `spawn`/`send`/`wait`/`read`/`kill` + `status`/`ls`/`actions`/`diff`/`capture`/`logs`/
-`attach`/`run`/`-p` on the CLI, and the per-worker ones over MCP in seven tools; providers claude/codex/gemini/opencode;
+`attach`/`run`/`-p` on the CLI, and the per-worker ones over MCP in seven tools; providers claude/codex/gemini/opencode/agy;
 hook-based completion + dead-session liveness; structured reads (`actions`/`diff`/
 truncation); custom Anthropic-compatible endpoints (DeepSeek/OpenRouter/local) via env.
 

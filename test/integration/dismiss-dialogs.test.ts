@@ -169,22 +169,6 @@ describe('watchStartup (CodexProvider specs)', () => {
 });
 
 describe('watchStartup (GeminiProvider specs)', () => {
-  test('dismisses the gemini folder-trust dialog with Enter', async () => {
-    // Real gemini 0.44 pane text (welcome banner co-renders above the dialog).
-    const { sent, tmux } = makeFakeTmux([
-      "Gemini CLI v0.44.0\nTips for getting started\n│ Do you trust the files in this folder? │\n● 1. Trust folder\n  2. Trust parent folder\n  3. Don't trust",
-      // After Enter, gemini advances (next prompt / main UI); single dialog →
-      // loop exits as soon as it fires regardless.
-      'Gemini CLI v0.44.0\n> Type your message',
-    ]);
-
-    await watchStartup({ tmux } as never, 'sess', {
-      startupDialogs: GeminiProvider.startupDialogs,
-    });
-
-    expect(sent).toEqual([['Enter']]);
-  });
-
   // umbel#166: the same panel, with the failure gemini shows inside it.
   test('returns the sign-in line and the failure the panel shows', async () => {
     const screen = readFileSync(
@@ -204,26 +188,6 @@ describe('watchStartup (GeminiProvider specs)', () => {
     });
   });
 
-  // Real 0.46.0 timing in a fresh folder: Enter on the trust dialog, then the
-  // pane holds still for about 1.4 s before the sign-in panel paints. With no
-  // readyMatch the loop used to stop as soon as the trust dialog was answered,
-  // so spawn reported a worker that was waiting on a sign-in screen.
-  test('keeps watching for the sign-in panel after the trust dialog is answered', async () => {
-    const screen = readFileSync(
-      join(import.meta.dir, '../fixtures/sign-in/gemini-0.46.0-sign-in-error.txt'),
-      'utf8',
-    );
-    const trust =
-      "Gemini CLI v0.46.0\n│ Do you trust the files in this folder? │\n● 1. Trust folder\n  2. Trust parent folder\n  3. Don't trust";
-    const loading = 'Gemini CLI v0.46.0\nTips for getting started';
-    const { sent, tmux } = makeFakeTmux([trust, loading, loading, loading, loading, screen]);
-
-    const result = await watchStartup({ tmux } as never, 'sess', GeminiProvider);
-
-    expect(sent).toEqual([['Enter']]);
-    expect(result?.line).toBe('How would you like to authenticate for this project?');
-  });
-
   test('returns only the line when the panel shows no failure', async () => {
     const screen = readFileSync(
       join(import.meta.dir, '../fixtures/sign-in/gemini-0.46.0-sign-in.txt'),
@@ -239,21 +203,17 @@ describe('watchStartup (GeminiProvider specs)', () => {
     });
   });
 
-  test('gemini banner alone (no trust dialog) sends nothing', async () => {
-    // Already-trusted: banner present but no trust prompt. Must NOT mistake
-    // the banner for a dialog (regression guard for the deliberately-dropped
-    // banner readyMatch). With no readyMatch + no matching dialog the loop
-    // polls to its internal timeout (~8s) before returning — hence the
-    // explicit per-test timeout below. (Follow-up: add a verified authed
-    // main-UI readyMatch to make this fast.)
-    const { sent, tmux } = makeFakeTmux([
-      'Gemini CLI v0.44.0\nTips for getting started\n> Type your message',
-    ]);
+  test('the recorded input box ends the watch of a begun session, with nothing typed', async () => {
+    const screen = readFileSync(
+      join(import.meta.dir, '../fixtures/gemini/0.46.0-ready.txt'),
+      'utf8',
+    );
+    const { sent, tmux } = makeFakeTmux(['Gemini CLI v0.46.0', screen]);
+    const fs = { eventMtime: async () => 1 };
 
-    await watchStartup({ tmux } as never, 'sess', GeminiProvider);
-
+    expect(await watchStartup({ tmux, fs } as never, 'sess', GeminiProvider)).toBeUndefined();
     expect(sent).toEqual([]);
-  }, 12_000);
+  });
 });
 
 describe('watchStartup (dialog-less warm-up via readyMatch)', () => {

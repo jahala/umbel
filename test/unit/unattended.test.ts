@@ -57,15 +57,8 @@ describe('unattended — per-provider flag mapping', () => {
     expect(geminiArgs(true)).toContain('yolo');
   });
 
-  // gemini is the one provider with a separate trust escape flag, and every
-  // fleet worktree is a brand-new directory — so unattended must cover it too.
-  test('gemini also skips the workspace-trust prompt', () => {
-    expect(geminiArgs(true)).toContain('--skip-trust');
-  });
-
   test('gemini prompts normally when attended', () => {
     expect(geminiArgs()).not.toContain('--approval-mode');
-    expect(geminiArgs()).not.toContain('--skip-trust');
   });
 
   test('opencode auto-approves permissions', () => {

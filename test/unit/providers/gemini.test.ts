@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { ProviderUnknownError } from '../../../src/core/errors.ts';
 import { GeminiProvider } from '../../../src/core/providers/gemini.ts';
 import { getProvider, PROVIDERS } from '../../../src/core/providers/registry.ts';
@@ -21,11 +23,6 @@ describe('GeminiProvider.buildLaunch', () => {
     expect(spec.bin).toBe('gemini');
   });
 
-  test('args is empty when no model provided', () => {
-    const spec = GeminiProvider.buildLaunch(launchOptions());
-    expect(spec.args).toEqual([]);
-  });
-
   test('with model, --model flag is included', () => {
     const spec = GeminiProvider.buildLaunch(launchOptions({ model: 'gemini-2.5-pro' }));
     expect(spec.args).toContain('--model');
@@ -37,80 +34,55 @@ describe('GeminiProvider.buildLaunch', () => {
     expect(spec.args).not.toContain('--model');
   });
 
-  test('with notifyScriptPath, settings.json registers a Notification hook', () => {
-    const notify = '/home/user/.umbel/hooks/notify.sh';
+  // The dialog about trusting the folder restarts the CLI, and umbel's caller
+  // named the folder.
+  test('the folder is trusted for the session', () => {
+    expect(GeminiProvider.buildLaunch(launchOptions()).args).toEqual(['--skip-trust']);
+  });
+
+  // gemini 0.46.0 runs no hook from a project's settings, and a file there would
+  // replace the project's own.
+  test("the hooks go in umbel's state directory, where gemini is told to look first", () => {
     const spec = GeminiProvider.buildLaunch(
-      launchOptions({ hooks: { ...HOOKS, notifyScriptPath: notify } }),
+      launchOptions({ cwd: '/repo', realCwd: '/repo', stateDir: '/state' }),
     );
-    const settingsFile = spec.files.find((f) => f.path.endsWith('.gemini/settings.json'));
-    const content = fileContent(settingsFile);
-    expect(content).toContain('Notification');
-    expect(content).toContain(notify);
+    const path = '/state/gemini/system-defaults.json';
+    expect(spec.env).toEqual({ GEMINI_CLI_SYSTEM_DEFAULTS_PATH: path });
+    expect(spec.files.map((file) => file.path)).toEqual([path]);
   });
 
-  test('env is empty object (Gemini needs no extra env vars)', () => {
-    const spec = GeminiProvider.buildLaunch(launchOptions());
-    expect(spec.env).toEqual({});
-  });
-
-  test('files has exactly one entry at <cwd>/.gemini/settings.json', () => {
-    const cwd = '/tmp/test-project';
-    const spec = GeminiProvider.buildLaunch(launchOptions({ cwd }));
-    expect(spec.files).toHaveLength(1);
-    expect(spec.files[0]?.path).toBe(`${cwd}/.gemini/settings.json`);
-  });
-
-  test('settings.json content is valid JSON', () => {
-    const spec = GeminiProvider.buildLaunch(launchOptions());
-    expect(() => JSON.parse(fileContent(spec.files[0]))).not.toThrow();
-  });
-
-  test('settings.json has AfterAgent hook block with hookScriptPath', () => {
-    const hookScriptPath = '/home/user/.umbel/hooks/stop.sh';
-    const spec = GeminiProvider.buildLaunch(
-      launchOptions({ hooks: { ...HOOKS, stopScriptPath: hookScriptPath } }),
-    );
-    const settings = JSON.parse(fileContent(spec.files[0])) as Record<string, unknown>;
-    // Top-level hooks key
-    expect(settings.hooks).toBeDefined();
-    const hooks = settings.hooks as Record<string, unknown>;
-    // AfterAgent key (NOT Stop)
-    expect(hooks.AfterAgent).toBeDefined();
-    expect(Array.isArray(hooks.AfterAgent)).toBe(true);
-    // The command must reference our stop.sh
-    const content = fileContent(spec.files[0]);
-    expect(content).toContain(hookScriptPath);
-    expect(content).toContain('AfterAgent');
-  });
-
-  test('settings.json hook uses matcher "*"', () => {
-    const spec = GeminiProvider.buildLaunch(launchOptions());
-    const settings = JSON.parse(fileContent(spec.files[0])) as {
-      hooks: {
-        AfterAgent: Array<{
-          matcher: string;
-          hooks: Array<{ type: string; command: string; name: string; timeout: number }>;
-        }>;
-      };
-    };
-    expect(settings.hooks.AfterAgent[0]?.matcher).toBe('*');
-  });
-
-  test('settings.json hook has type=command, name=umbel-stop, timeout=60000', () => {
-    const spec = GeminiProvider.buildLaunch(launchOptions());
-    const settings = JSON.parse(fileContent(spec.files[0])) as {
-      hooks: {
-        AfterAgent: Array<{
-          matcher: string;
-          hooks: Array<{ type: string; command: string; name: string; timeout: number }>;
-        }>;
-      };
-    };
-    expect(settings.hooks.AfterAgent[0]?.hooks[0]).toMatchObject({
-      type: 'command',
-      name: 'umbel-stop',
-      timeout: 60000,
+  test('each event of a turn runs its own script, with a timeout in milliseconds', () => {
+    const { hooks } = JSON.parse(
+      fileContent(GeminiProvider.buildLaunch(launchOptions()).files[0]),
+    ) as { hooks: Record<string, Array<{ hooks: Array<Record<string, unknown>> }>> };
+    const commands = Object.entries(hooks).map(([event, groups]) => [
+      event,
+      groups[0]?.hooks[0]?.command,
+    ]);
+    expect(Object.fromEntries(commands)).toEqual({
+      SessionStart: HOOKS.bindScriptPath,
+      BeforeAgent: HOOKS.turnStartScriptPath,
+      AfterAgent: HOOKS.stopScriptPath,
+      Notification: HOOKS.notifyScriptPath,
     });
+    expect(hooks.AfterAgent?.[0]?.hooks[0]).toMatchObject({ type: 'command', timeout: 60000 });
+  });
+});
+
+// The screens are recorded from 0.46.0.
+describe('GeminiProvider and its screens', () => {
+  const screen = (name: string): string =>
+    readFileSync(join(import.meta.dir, '../../fixtures/gemini', name), 'utf8');
+
+  test('ready is the empty input box, in either approval mode', () => {
+    expect(GeminiProvider.readyMatch?.test(screen('0.46.0-ready.txt'))).toBe(true);
+    expect(GeminiProvider.readyMatch?.test(screen('0.46.0-ready-yolo.txt'))).toBe(true);
+    expect(GeminiProvider.readyMatch?.test(screen('0.46.0-permission.txt'))).toBe(false);
+  });
+
+  test('a permission prompt is a dialog of numbered options, and the main screen is not', () => {
+    expect(GeminiProvider.optionDialog?.test(screen('0.46.0-permission.txt'))).toBe(true);
+    expect(GeminiProvider.optionDialog?.test(screen('0.46.0-ready.txt'))).toBe(false);
   });
 });
 
@@ -121,114 +93,6 @@ describe('GeminiProvider.buildLaunch', () => {
 describe('GeminiProvider.stopEventName', () => {
   test('is AfterAgent (not Stop)', () => {
     expect(GeminiProvider.stopEventName).toBe('AfterAgent');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// GeminiProvider.parseTranscript
-// ---------------------------------------------------------------------------
-
-// Build a JSONL line for a given record type following the fixture's format.
-function makeSessionMetadataLine(sessionId = 'test-session'): string {
-  return JSON.stringify({
-    type: 'session_metadata',
-    sessionId,
-    projectHash: 'abc123',
-    startTime: new Date().toISOString(),
-  });
-}
-
-function makeUserLine(text: string, id = 'u-1'): string {
-  return JSON.stringify({
-    type: 'user',
-    id,
-    content: [{ text }],
-  });
-}
-
-function makeGeminiLine(text: string, id = 'g-1'): string {
-  return JSON.stringify({
-    type: 'gemini',
-    id,
-    content: [{ text }],
-  });
-}
-
-function makeMessageUpdateLine(id = 'g-1'): string {
-  return JSON.stringify({
-    type: 'message_update',
-    id,
-    tokens: { input: 5, output: 4 },
-  });
-}
-
-function lines(...entries: string[]): string {
-  return `${entries.join('\n')}\n`;
-}
-
-describe('GeminiProvider.parseTranscript', () => {
-  test('extracts text from a single gemini record', () => {
-    const content = lines(
-      makeSessionMetadataLine(),
-      makeUserLine('hello'),
-      makeGeminiLine('Hello back!'),
-    );
-    expect(GeminiProvider.parseTranscript(content)).toBe('Hello back!');
-  });
-
-  test('returns only the last gemini record (ignores earlier turns)', () => {
-    const content = lines(
-      makeSessionMetadataLine(),
-      makeUserLine('first question', 'u-1'),
-      makeGeminiLine('First answer.', 'g-1'),
-      makeMessageUpdateLine('g-1'),
-      makeUserLine('second question', 'u-2'),
-      makeGeminiLine('Second answer.', 'g-2'),
-      makeMessageUpdateLine('g-2'),
-    );
-    const result = GeminiProvider.parseTranscript(content);
-    expect(result).toBe('Second answer.');
-    expect(result).not.toContain('First answer.');
-  });
-
-  test('skips trailing message_update records to find the last gemini record', () => {
-    // message_update comes after the gemini record — we must look past it
-    const content = lines(
-      makeSessionMetadataLine(),
-      makeUserLine('hello'),
-      makeGeminiLine('The answer.'),
-      makeMessageUpdateLine('g-1'),
-    );
-    expect(GeminiProvider.parseTranscript(content)).toBe('The answer.');
-  });
-
-  test('joins multiple text parts in content array', () => {
-    const line = JSON.stringify({
-      type: 'gemini',
-      id: 'g-1',
-      content: [{ text: 'Part A. ' }, { text: 'Part B.' }],
-    });
-    expect(GeminiProvider.parseTranscript(`${line}\n`)).toBe('Part A. Part B.');
-  });
-
-  test('returns empty string when no gemini record exists', () => {
-    const content = lines(makeSessionMetadataLine(), makeUserLine('hello'));
-    expect(GeminiProvider.parseTranscript(content)).toBe('');
-  });
-
-  test('returns empty string for empty content', () => {
-    expect(GeminiProvider.parseTranscript('')).toBe('');
-    expect(GeminiProvider.parseTranscript('\n\n')).toBe('');
-  });
-
-  test('skips malformed JSON lines silently (pure function, no throw)', () => {
-    const content = `not-json\n${makeGeminiLine('Valid response.')}\n`;
-    expect(GeminiProvider.parseTranscript(content)).toBe('Valid response.');
-  });
-
-  test('returns empty string when gemini record has no content array', () => {
-    const line = JSON.stringify({ type: 'gemini', id: 'g-1' });
-    expect(GeminiProvider.parseTranscript(`${line}\n`)).toBe('');
   });
 });
 

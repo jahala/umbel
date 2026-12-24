@@ -204,19 +204,6 @@ describe('codex-provider — end-to-end turn', () => {
 // ---------------------------------------------------------------------------
 
 describe('codex-provider — shared codex-home lifecycle', () => {
-  test('meta.providerFiles excludes the shared codex-home files', async () => {
-    const env = await setup();
-    const cwd = await mkdtemp(join(tmpdir(), 'umbel-codex-cwd-'));
-    try {
-      const { session } = await spawn(makeSpawnOpts(env, cwd));
-      CREATED.push(session.name);
-      // codex's hooks/auth/config are shared across workers — never tracked.
-      expect(session.providerFiles).toEqual([]);
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
-  });
-
   test('kill leaves the shared codex-home in place (other workers depend on it)', async () => {
     const env = await setup();
     const cwd = await mkdtemp(join(tmpdir(), 'umbel-codex-cwd-'));

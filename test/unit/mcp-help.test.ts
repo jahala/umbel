@@ -32,7 +32,7 @@ describe('helpForTopic', () => {
     expect(text).toContain('umbel run');
   });
 
-  test('providers topic enumerates all three with stopEventName and hazards', () => {
+  test('providers topic says how each CLI is given its hooks', () => {
     const text = helpForTopic('providers');
     expect(text.length).toBeGreaterThan(500);
     expect(text).toContain('claude');
@@ -41,7 +41,7 @@ describe('helpForTopic', () => {
     expect(text).toContain('AfterAgent');
     expect(text).toContain('hooks.json');
     expect(text).toContain('settings.json');
-    expect(text).toContain('OVERWRITES');
+    expect(text).toContain('GEMINI_CLI_SYSTEM_DEFAULTS_PATH');
   });
 
   test('unknown topic returns an error string listing valid topics', () => {

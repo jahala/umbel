@@ -18,15 +18,16 @@ docs/providers.md says what each CLI does and when it was last checked. The cont
 
 ## Tests
 - [x] (code) A name nobody knows is refused with the list of those umbel does · test/unit/providers/registry.test.ts @603ed008019e09 · by cli
-- [x] (code) Each provider says how it runs with no person there · test/unit/unattended.test.ts @a6f619c8cb1565 · by cli
-- [x] (code) A startup dialog is answered on the option the cursor is on, for a bounded number of tries · test/integration/dismiss-dialogs.test.ts @2adc4922978a84 · by cli
+- [x] (code) Each provider says how it runs with no person there · test/unit/unattended.test.ts @a6f619ca9ab60c · by cli
+- [x] (code) A startup dialog is answered on the option the cursor is on, for a bounded number of tries · test/integration/dismiss-dialogs.test.ts @2adc492fa95bf8 · by cli
 - [x] (code) Imports point one way, from the faces down to the core · test/unit/layers.test.ts @0e5975365abe6d · by cli
 - [x] (code) agy runs through its streaming mode and ends its turns like the others · test/e2e/agy-provider.test.ts @f63ce756eaa321 · by cli
+- [x] (code) gemini answers turn after turn, reports a refused one, and leaves the project's own settings alone · test/integration/gemini-provider.test.ts @d4f76df05222a3 · by cli
 
 ## For #host-agent#second-model
 
 ## Tried
 - 2026-12-24 rewritten from the page of June 2026, which described an umbel that has since changed. The older page is in git, in docs/tend/features/.
-- 2026-12-24 gemini cannot be run on this account (#149), so its real CLI is unproven.
+- 2026-12-24 gemini: Google refuses this account, so the real 0.46.0 was run against a local server that played the model. No gemini worker could have worked before: its hooks never ran, its first prompt was lost, and its transcript was misread. All three are fixed on recordings of that run. Google's own service is still unseen.
 </script>
 <script src="./loop.js"></script>

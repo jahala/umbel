@@ -8,7 +8,7 @@
 
 **Umbel lets any coding agent run other agents as its subagents, whichever company makes them.** Your agent can start one, give it work, watch it, answer its questions, correct it and stop it, just as you would at the keyboard. It works the same whichever tool your agent runs in, as long as that tool can connect to an MCP server or run a command.
 
-It drives `claude`, `codex`, `opencode`, `agy` and `gemini` (not yet proven, [#149](https://github.com/jahala/umbel/issues/149)) in tmux, from a CLI, an MCP server or a YAML workflow. One binary, one provider abstraction — subscription-billed for claude/codex/gemini, bring-any-model for opencode.
+It drives `claude`, `codex`, `opencode`, `agy` and `gemini` in tmux, from a CLI, an MCP server or a YAML workflow. One binary, one provider abstraction — subscription-billed for claude/codex/gemini, bring-any-model for opencode.
 
 ## Claude Code orchestrating Codex (and Gemini, in parallel)
 
