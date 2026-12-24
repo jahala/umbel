@@ -77,6 +77,11 @@ function cliEnv(): Env {
 }
 
 // Runs a fake CLI in place of whichever provider was asked for. Tests use it.
+const transcriptCount = (found: readonly { bytes: number }[]): string => {
+  const megabytes = found.reduce((sum, { bytes }) => sum + bytes, 0) / 1e6;
+  return `${found.length} transcripts (${megabytes.toFixed(1)} MB)`;
+};
+
 const binOverride = (): string | undefined => process.env.UMBEL_CLAUDE_BIN;
 
 export async function runCli(argv: readonly string[]): Promise<number> {
@@ -221,17 +226,23 @@ const VERBS: Record<VerbName, (argv: readonly string[]) => Promise<number>> = {
     const { unreachable, ...swept } = await pruneEverywhere({
       ...pruneRequest(args),
       env: cliEnv(),
+      bin: binOverride(),
     });
     if (json) {
       printJson(swept);
     } else {
-      const { removed, kept, live, notFound } = swept;
-      for (const name of removed) print(`${args.dryRun ? 'would remove' : 'removed'} ${name}\n`);
+      const { removed, kept, live, notFound, runs, transcripts } = swept;
+      const took = args.dryRun ? 'would remove' : 'removed';
+      for (const name of removed) print(`${took} ${name}\n`);
+      for (const id of runs) print(`${took} workflow run ${id}\n`);
+      for (const { provider, id } of transcripts) print(`${took} ${provider} transcript ${id}\n`);
       for (const name of live) print(`kept ${name} (live)\n`);
       for (const name of notFound) print(`not found ${name}\n`);
       const counts = [
         `${removed.length} ${args.dryRun ? 'to remove' : 'removed'}`,
         `${kept.length} kept`,
+        ...(runs.length > 0 ? [`${runs.length} workflow runs`] : []),
+        ...(transcripts.length > 0 ? [transcriptCount(transcripts)] : []),
         ...(live.length > 0 ? [`${live.length} live`] : []),
         ...(notFound.length > 0 ? [`${notFound.length} not found`] : []),
       ];

@@ -12,13 +12,10 @@ Umbel is ready for a first release when every line below holds.
 | Every verb works on the real CLIs | claude, codex, opencode and agy pass the smoke suite (24 December 2026) | run it again when a CLI's version moves |
 | gemini is supported | not proven | a gemini account that the CLI accepts (#149), or drop the claim |
 | A stranger can install it | from source only | tag 0.1.0, then a Homebrew formula |
-| The state folder does not grow for ever | sessions: `umbel prune`. Workflow runs and codex rollouts: no | prune covers both (below) |
+| The state folder does not grow for ever | `umbel prune` clears dead sessions, workflow runs and, when asked, old codex transcripts | codex's own databases and caches are codex's |
 
 ## Ready to build
 
-- **Prune workflow runs and codex rollouts.** `workflows/` and `codex-home/` only
-  grow, and the second holds 3 GB on the machine umbel is built on. Done when `umbel prune` removes those of sessions that are gone, and
-  `--dry-run` lists them.
 - **One map instead of two.** `docs/tend/` is the older format. Done when its features
   are carried into `docs/tend2/` and the folder is gone.
 - **The transcript readers as a library** (#64). They are now one pure file per

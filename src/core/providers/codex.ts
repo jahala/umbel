@@ -3,6 +3,8 @@ import { pendingInputLine } from '../pending-input.ts';
 import { codexTranscript } from './codex-transcript.ts';
 import type { AgentProvider, ProviderLaunchSpec } from './types.ts';
 
+const codexHomeIn = (stateDir: string): string => join(stateDir, 'codex-home');
+
 export const CodexProvider: AgentProvider = {
   ...codexTranscript,
 
@@ -67,6 +69,18 @@ export const CodexProvider: AgentProvider = {
   // run it (jahala/umbel#77); send presses Enter again while it is on the pane.
   pendingInput: (screen) => pendingInputLine(screen, /\[Pasted Content \d+ chars\]/),
 
+  // Every codex worker shares one CODEX_HOME. codex keeps a part of each session
+  // in its databases, so its own delete clears more than the rollout file. It
+  // takes the id alone, and only with --force when no person is there to ask
+  // (0.154.0).
+  transcriptStore: {
+    dir: (stateDir) => join(codexHomeIn(stateDir), 'sessions'),
+    sessionId: (path) =>
+      /\/rollout-[^/]*-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/.exec(path)?.[1],
+    remove: (bin, id) => [bin, 'delete', '--force', id],
+    env: (stateDir) => ({ CODEX_HOME: codexHomeIn(stateDir) }),
+  },
+
   buildLaunch(opts): ProviderLaunchSpec {
     // Hook delivery via a global $CODEX_HOME/hooks.json — NOT <cwd>/.codex/hooks.json,
     // which codex silently ignores inside linked git worktrees (verified against
@@ -115,7 +129,7 @@ export const CodexProvider: AgentProvider = {
     // `projects."<path>".trust_level` was ignored by 0.154.0.
     args.push('-c', `projects={${JSON.stringify(opts.realCwd)}={trust_level="trusted"}}`);
 
-    const codexHome = join(opts.stateDir, 'codex-home');
+    const codexHome = codexHomeIn(opts.stateDir);
     return {
       bin: 'codex',
       args,

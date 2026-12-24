@@ -95,6 +95,9 @@ export const VerbSchemas = {
     // Grace period for a tombstone, e.g. '24h'. Omitted, every dead session
     // is swept.
     olderThan: z.string().optional(),
+    // Old codex transcripts too. They hold whole conversations, so they go only
+    // when asked for, and only by age.
+    transcripts: z.boolean().default(false),
   }).strict(),
   attach: verb({
     name: SessionNameSchema,

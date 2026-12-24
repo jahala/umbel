@@ -341,4 +341,15 @@ export interface AgentProvider extends TranscriptReader {
   // (umbel#169, umbel#172). Matched against the error message, which carries the
   // command and its stderr.
   readonly busyStoreMatch?: RegExp;
+
+  // Optional: the transcripts this CLI keeps in a home umbel made for it, which
+  // nothing else would ever clear. `umbel prune --transcripts` deletes the old
+  // ones by the CLI's own command. Omit where the user's own sessions live too.
+  readonly transcriptStore?: {
+    dir(stateDir: string): string;
+    // The CLI's id for the session a transcript file holds. PURE.
+    sessionId(path: string): string | undefined;
+    remove(bin: string, sessionId: string): string[];
+    env(stateDir: string): Record<string, string>;
+  };
 }

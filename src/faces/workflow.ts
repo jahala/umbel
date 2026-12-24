@@ -4,7 +4,7 @@ import type { Env } from '../core/env.ts';
 import { UmbelUsageError } from '../core/errors.ts';
 import { LOCAL_HOST, resolveHost } from '../core/host.ts';
 import { generateSessionName } from '../core/id.ts';
-import type { WorkflowSpec, WorkflowStep } from '../core/types.ts';
+import type { WorkflowRun, WorkflowSpec, WorkflowStep } from '../core/types.ts';
 import { mapPaths } from '../core/wait.ts';
 import { parseWorkflow, type StepOutputs, substitute, topoSort } from '../core/workflow.ts';
 import type { Deps } from '../operations/deps.ts';
@@ -52,14 +52,13 @@ export async function runWorkflow(opts: RunWorkflowOpts): Promise<WorkflowRunRes
   const waves = topoSort(spec.steps);
 
   const runId = generateSessionName('wf');
-  const dir = join(d.fs.stateDir(env), 'workflows', runId);
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, 'workflow.yaml'), yaml, 'utf8');
+  const dir = d.fs.runDir(runId, env);
   const run: Run = { spec, baseDir: dirname(resolve(opts.file)), dir, outputs: {}, env, d, opts };
 
-  const record = async (status: 'running' | 'completed' | 'failed'): Promise<void> =>
-    await d.fs.writeJson(dir, 'status.json', { runId, status });
+  const record = async (status: WorkflowRun['status']): Promise<void> =>
+    await d.fs.writeRun({ runId, status, pid: process.pid }, env);
   await record('running');
+  await writeFile(join(dir, 'workflow.yaml'), yaml, 'utf8');
 
   for (const wave of waves) {
     const failedStep = await runWave(wave, run);

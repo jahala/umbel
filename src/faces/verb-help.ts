@@ -257,9 +257,9 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
     ],
   },
   prune: {
-    summary: 'Sweep dead sessions by name or by --prefix / --repo (--dry-run lists)',
+    summary: 'Sweep dead sessions and finished workflow runs (--dry-run lists)',
     usage:
-      'umbel prune [--json] [<name>... | --prefix PREFIX [--repo PATH]] [--older-than DURATION]',
+      'umbel prune [--json] [<name>... | --prefix PREFIX [--repo PATH]] [--older-than DURATION] [--transcripts]',
     positionals: [
       {
         token: '[NAME...]',
@@ -277,7 +277,11 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
       {
         field: 'olderThan',
         arg: 'DURATION',
-        description: 'Keep sessions that died more recently than this, e.g. 24h.',
+        description: 'Keep what ended more recently than this, e.g. 24h or 30d.',
+      },
+      {
+        field: 'transcripts',
+        description: 'Delete codex transcripts not written to since --older-than, too.',
       },
       { field: 'dryRun', flag: '--dry-run', description: 'List the targets and remove nothing.' },
       { flag: '--json', description: 'Print the sweep as one JSON object, a list per outcome.' },
