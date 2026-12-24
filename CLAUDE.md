@@ -67,7 +67,8 @@ bun run install:bin                               # put this build on your PATH
 - Before and after a change to hooks, launch flags, typing or transcript reading, try
   the real CLI. The fakes only know what we taught them.
 - For a real opencode, give the probe its own `XDG_DATA_HOME`.
-- gemini cannot be run on this account (#149). Say so; do not claim it works.
+- Google refuses this account, so run the real gemini against a local scripted model
+  (docs/providers.md) and never claim more than that shows.
 
 ## Planning
 
