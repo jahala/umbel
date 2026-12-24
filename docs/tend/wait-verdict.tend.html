@@ -18,8 +18,8 @@ docs/architecture.md, "A worker's life". The CLIs' own hooks answer first, and t
 
 ## Tests
 - [x] (code) A wait settles stop, input, idle, dead or timeout by what happened to the worker · test/integration/wait.test.ts @b15b68ee617aea · by cli
-- [ ] (code) claude's usage limit settles `input`, with the line that names the reset time · test/e2e/wait-limit.test.ts
-- [ ] (code) A turn that codex's provider refused settles `provider-error` at once with its reason, and the next turn is judged on its own · test/e2e/wait-failed-turn.test.ts
+- [x] (code) claude's usage limit settles `input`, with the line that names the reset time · test/e2e/wait-limit.test.ts @499d7f420b756b · by cli
+- [x] (code) A turn that codex's provider refused settles `provider-error` at once with its reason, and the next turn is judged on its own · test/e2e/wait-failed-turn.test.ts @6a207c7bcdb999 · by cli
 - [ ] (code) opencode's stop for a turn its provider refused settles `provider-error`, not `stop` · test/e2e/opencode-turn-end.test.ts
 - [x] (code) Each reason has its own exit code, the one the contract names · test/unit/runner-contract.test.ts @e254f2c18d8cd3 · by cli
 - [x] (code) The deadline ends a wait even when tmux does not answer · test/unit/wait-deadline.test.ts @8174a9a2ad445a · by cli

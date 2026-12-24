@@ -17,7 +17,7 @@ A script has no MCP client. `umbel -p` stands in for `claude -p`, and works for 
 docs/cli-reference.md. One zod schema per verb in `src/faces/verbs.ts` serves the CLI and MCP.
 
 ## Tests
-- [ ] (code) Every verb runs, refuses what it does not know, and returns its exit code · test/integration/cli-inproc.test.ts
+- [x] (code) Every verb runs, refuses what it does not know, and returns its exit code · test/integration/cli-inproc.test.ts @314139c00723d5 · by cli
 - [x] (code) Every flag is in its verb's help, and the other way round · test/unit/verb-help.test.ts @31f3c3f3db26dc · by cli
 - [x] (code) `umbel -p` answers on stdout and leaves no worker it was not asked to keep · test/e2e/p-mode.test.ts @4b5217217f3509 · by cli
 
