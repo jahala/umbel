@@ -59,8 +59,10 @@ subscription.
 ## Review and merge
 
 - One pull request per change. The commit body says why.
-- `master` is always releasable. Merge only on a green CI. Nothing enforces that on
-  GitHub yet: the "Protect master" ruleset exists and is switched off.
+- `master` is always releasable. GitHub refuses a merge until `static`, the three
+  `test` jobs and `review` pass, and refuses to delete or rewrite the branch: the
+  "Protect master" ruleset. A job that is renamed must be renamed there too, or no pull
+  request can merge.
 - A change that makes a document false fixes it in the same pull request.
 - `.githooks/` holds the weeder guard. It refuses a commit that removes tests unless
   the message says why with a `Weeder-allow:` line. It must be switched on once per
