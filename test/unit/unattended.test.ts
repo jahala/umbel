@@ -71,3 +71,32 @@ describe('unattended — per-provider flag mapping', () => {
     expect(spec.args).not.toContain('--auto');
   });
 });
+
+// A question in a dialog waits for a person at the keys, with a prompt that no
+// unattended flag covers. Without the tool the worker asks in its answer.
+describe('no provider opens a question dialog', () => {
+  test('claude is started without AskUserQuestion, whatever else it may do', () => {
+    for (const options of [{}, { unattended: true }, { allowedTools: 'Read' }]) {
+      const { args } = ClaudeProvider.buildLaunch(launchOptions(options));
+      const settings = JSON.parse(args[args.indexOf('--settings') + 1] ?? '{}');
+      expect(settings.permissions.deny).toEqual(['AskUserQuestion']);
+    }
+  });
+
+  test("opencode denies it beside the caller's own permissions", () => {
+    const denied = (value?: string): unknown =>
+      JSON.parse(
+        OpenCodeProvider.reconcileEnv?.(value === undefined ? {} : { OPENCODE_PERMISSION: value })
+          .OPENCODE_PERMISSION ?? 'null',
+      );
+    expect(denied()).toEqual({ question: 'deny' });
+    expect(denied('{"bash":"ask"}')).toEqual({ bash: 'ask', question: 'deny' });
+    expect(denied('not json')).toEqual({ question: 'deny' });
+  });
+
+  test('gemini leaves its tool out', () => {
+    const [file] = GeminiProvider.buildLaunch(launchOptions()).files;
+    const settings = JSON.parse(file !== undefined && 'content' in file ? file.content : '{}');
+    expect(settings.tools).toEqual({ exclude: ['ask_user'] });
+  });
+});

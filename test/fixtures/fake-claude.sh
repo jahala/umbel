@@ -204,9 +204,11 @@ for arg in "$@"; do
 done
 TURN_START_HOOK=''
 START_HOOK=''
+PERMISSION_HOOK=''
 if [[ -n "$SETTINGS_JSON" ]]; then
   TURN_START_HOOK=$(printf '%s' "$SETTINGS_JSON" | jq -r '.hooks.UserPromptSubmit[0].hooks[0].command // empty' 2>/dev/null || true)
   START_HOOK=$(printf '%s' "$SETTINGS_JSON" | jq -r '.hooks.SessionStart[0].hooks[0].command // empty')
+  PERMISSION_HOOK=$(printf '%s' "$SETTINGS_JSON" | jq -r '.hooks.PermissionRequest[0].hooks[0].command // empty')
 fi
 if [[ "${FAKE_CLAUDE_NO_START_EVENT:-}" == "1" ]]; then START_HOOK=''; fi
 
@@ -312,14 +314,25 @@ write_turn() {
 
   # One dialog per tool, the next one up the moment the last is answered. A
   # dialog acts on a single key, as 2.1.358's does: a digit picks that option, an
-  # Enter takes the highlighted one.
+  # Enter takes the highlighted one. PermissionRequest names the tool and what it
+  # wants as the dialog opens. The Notification follows when nobody has answered
+  # (6 s later on the real one), and names neither.
   if [[ -n "$ASK_TOOL" ]]; then
-    local tool answer
+    local tool answer reminder
     for tool in ${ASK_TOOL//,/ }; do
+      jq -cn --arg id "$SESSION_ID" --arg tool "$tool" \
+        '{session_id: $id, hook_event_name: "PermissionRequest", tool_name: $tool, tool_input: {command: "touch a-file"}}' |
+        bash -c "${PERMISSION_HOOK:-cat >/dev/null}"
+      sleep_ms "${FAKE_CLAUDE_DIALOG_MS:-0}"
       printf ' %s command\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n' "$tool"
-      printf '{"session_id":"%s","hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission to use %s"}' \
-        "${SESSION_ID}" "$tool" | bash "$NOTIFY_HOOK"
+      {
+        sleep 1
+        printf '{"session_id":"%s","hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission"}' \
+          "${SESSION_ID}" | bash "$NOTIFY_HOOK"
+      } </dev/null &
+      reminder=$!
       IFS= read -rsn1 answer
+      kill "$reminder" 2>/dev/null || true
       printf '\033[2J\033[H%s answered: %s\n' "$tool" "${answer:-Enter}"
     done
   fi

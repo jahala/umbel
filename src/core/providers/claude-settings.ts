@@ -34,14 +34,21 @@ export function claudeSettings(opts: LaunchOptions): string {
       // no tool to match on, so it takes no matcher.
       UserPromptSubmit: [run(hooks.turnStartScriptPath)],
       // Fired when claude waits on a person, so a waiter returns 'input'
-      // instead of hanging to the timeout.
+      // instead of hanging to the timeout. PermissionRequest comes as the dialog
+      // opens and says what is asked. The Notification comes 6 s later and does
+      // not (2.1.358).
+      PermissionRequest: [run(hooks.notifyScriptPath, '')],
       Notification: [
         run(hooks.notifyScriptPath, 'permission_prompt'),
         run(hooks.notifyScriptPath, 'idle_prompt'),
+        // An MCP server's form.
+        run(hooks.notifyScriptPath, 'elicitation_dialog'),
       ],
     },
     statusLine: { type: 'command', command: hooks.statusLineScriptPath },
-    permissions:
-      allow === undefined && defaultMode === undefined ? undefined : { allow, defaultMode },
+    // Its dialog can hold several questions, some with several answers, which only
+    // a person at the keys can fill in, and it opens unattended too. Without the
+    // tool claude asks in its answer, and the reply is an ordinary prompt.
+    permissions: { allow, defaultMode, deny: ['AskUserQuestion'] },
   });
 }

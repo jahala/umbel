@@ -42,7 +42,7 @@ async function umbel(args: string[], env: Record<string, string>) {
   return { stdout, stderr, code };
 }
 
-async function askingWorker(tools = 'Bash') {
+async function askingWorker(tools = 'Bash', extra: Record<string, string> = {}) {
   const root = await mkdtemp(join(tmpdir(), 'umbel-ask-'));
   const state = join(root, 'state');
   const cwd = join(root, 'cwd');
@@ -54,6 +54,7 @@ async function askingWorker(tools = 'Bash') {
     FAKE_CLAUDE_HOOK: join(state, 'hooks', 'stop.sh'),
     FAKE_CLAUDE_NOTIFY_HOOK: join(state, 'hooks', 'notify.sh'),
     FAKE_CLAUDE_ASK: tools,
+    ...extra,
   };
   WORKERS.push({ name, env, root });
   const flags = Object.entries(fake).flatMap(([k, v]) => ['--env', `${k}=${v}`]);
@@ -105,7 +106,8 @@ describe('a worker that asks for permission', () => {
 
     // Reported once. A caller whose person answers in the pane waits again and
     // must not be told about the same prompt forever.
-    const second = await umbel(['wait', '--json', w.name, '--timeout', '1s'], w.env);
+    // Nor by claude's own reminder, which comes when nobody has answered.
+    const second = await umbel(['wait', '--json', w.name, '--timeout', '3s'], w.env);
     expect(JSON.parse(second.stdout)).toMatchObject({ reason: 'timeout' });
   }, 60_000);
 
@@ -149,5 +151,29 @@ describe('a worker that asks for permission', () => {
     expect(refused.stderr).toContain("must be one option's number");
     const pane = await umbel(['capture', w.name], w.env);
     expect(pane.stdout).not.toContain('answered');
+  }, 60_000);
+
+  test('a permission prompt says what it is for', async () => {
+    const w = await askingWorker();
+    await umbel(['send', w.name, 'make a file'], w.env);
+    const asked = await umbel(['wait', '--json', w.name, '--timeout', '20s'], w.env);
+    expect(JSON.parse(asked.stdout)).toMatchObject({
+      inputReason: 'permission',
+      message: 'Bash: touch a-file',
+    });
+  }, 60_000);
+
+  // The report can come before the dialog is on the screen.
+  test('an answer sent before the dialog has painted still answers it', async () => {
+    const w = await askingWorker('Bash,Write', { FAKE_CLAUDE_DIALOG_MS: '2000' });
+    await umbel(['send', w.name, 'make a file'], w.env);
+    await umbel(['wait', w.name, '--timeout', '20s'], w.env);
+    expect(await umbel(['send', w.name, '1'], w.env)).toMatchObject({ code: 0, stderr: '' });
+    await umbel(['wait', w.name, '--timeout', '20s'], w.env);
+    // Typed as text it would come with an Enter, which the next dialog takes.
+    await Bun.sleep(3000);
+    const pane = await umbel(['capture', w.name], w.env);
+    expect(pane.stdout).toContain('Bash answered: 1');
+    expect(pane.stdout).not.toContain('Write answered');
   }, 60_000);
 });

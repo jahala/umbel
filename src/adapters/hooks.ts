@@ -84,14 +84,24 @@ printf '%s turn-start\\n' "$(date +%s%N)" >> "$state/events/log"
 
 // The inverse of the Stop hook: the worker needs input (a permission prompt, or
 // it has gone idle). APPENDS one JSON line per event to events/notification
-// ({ts, hook_event_name, notification_type, message, tool_name}) — append, not
-// overwrite, so a transient permission prompt is never clobbered by a later idle
-// ping. mtime advance = signal; core/notification.ts classifies the latest line.
+// ({ts, hook_event_name, notification_type, message, tool_name, tool_input}) —
+// append, not overwrite, so a transient permission prompt is never clobbered by a
+// later idle ping. mtime advance = signal; core/notification.ts classifies the
+// latest line. Of a tool's input only what is short is kept: a Write holds a file.
+// claude's permission_prompt that follows an unanswered PermissionRequest is the
+// same prompt again, saying less, so it is dropped.
 export const NOTIFY_HOOK_SCRIPT: string = `#!/usr/bin/env bash
 set -euo pipefail
 state="\${UMBEL_STATE:?}/sessions/\${UMBEL_SESSION_ID:?}"
-${WORKER_IDENTITY_GUARD}if command -v jq >/dev/null 2>&1; then
-  printf '%s' "$payload" | jq -c '{ts: (now*1000|floor), hook_event_name: (.hook_event_name // null), notification_type: (.notification_type // null), message: (.message // null), tool_name: (.tool_name // null)}' >> "$state/events/notification" 2>/dev/null || true
+${WORKER_IDENTITY_GUARD}asked="$state/events/notification"
+if command -v jq >/dev/null 2>&1; then
+  if [ -f "$asked" ] && [ ! "$state/events/sent" -nt "$asked" ] && [ ! "$state/events/stop" -nt "$asked" ]; then
+    latest=$(tail -n 1 "$asked")
+    if printf '%s' "$payload" | jq -e --arg latest "$latest" '.notification_type == "permission_prompt" and ($latest | fromjson | .hook_event_name) == "PermissionRequest"' >/dev/null 2>&1; then
+      exit 0
+    fi
+  fi
+  printf '%s' "$payload" | jq -c '{ts: (now*1000|floor), hook_event_name: (.hook_event_name // null), notification_type: (.notification_type // null), message: (.message // null), tool_name: (.tool_name // null), tool_input: (.tool_input | if type == "object" then with_entries(select(.value | tostring | length <= 4000)) else null end)}' >> "$asked" 2>/dev/null || true
 else
   printf '{"ts":%s}\\n' "$(( $(date +%s) * 1000 ))" >> "$state/events/notification"
 fi

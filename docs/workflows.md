@@ -52,7 +52,7 @@ A worker's name has the form `^[a-z0-9][a-z0-9-]{0,62}$`.
 | `model` | no | As for `umbel spawn --model`. |
 | `allowedTools` | no | As for `umbel spawn --allowed-tools`. |
 | `permissionMode` | no | As for `umbel spawn --permission-mode`. |
-| `unattended` | no | As for `umbel spawn --unattended`: the provider asks nobody for permission. A step fails when its worker asks a question, so most workflows want this. |
+| `unattended` | no | As for `umbel spawn --unattended`: the provider asks nobody for permission. Without it a step fails at its first permission prompt, so most workflows want this. |
 | `readOnly` | no | As for `umbel spawn --read-only`: the system refuses the worker's writes, except in `$UMBEL_SCRATCH`. |
 | `env` | no | Variables for this worker, as for `umbel spawn --env`. A value is a literal, or `{fromEnv: NAME}` for umbel's own `$NAME`; use the second form for a secret. |
 | `host` | no | The host the worker runs on, added with `umbel host add`. `cwd` is then a path on that host, and outputs can only be `assistant_last_message`. |

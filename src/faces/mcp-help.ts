@@ -59,9 +59,10 @@ umbel_wait returns { reason, message?, paneSnapshot?, runningCommands?, usage? }
            cacheReadTokens, cacheWriteTokens, model), when the provider reports them;
            absent for a provider or format that records none.
   input  → the worker is BLOCKED on a prompt (a permission ask, or idle). \`message\`
-           is the question — answer it with umbel_send ("1", "yes", or a
-           clarification), then umbel_wait again. This is the ping: you do NOT hang
-           to the timeout when a worker needs you. When the pane shows the
+           says what it wants, as in "Bash: npm install". Answer with umbel_send
+           ("1", or the option's number), then umbel_wait again. A worker with a
+           QUESTION asks in its answer instead: reason stop, umbel_read, then
+           umbel_send your reply. When the pane shows the
            provider's usage-limit dialog, \`message\` is that dialog line, reset
            time included: it is not a question, so re-queue the work for the reset
            instead of replying. When the provider refused the turn (an exhausted

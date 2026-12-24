@@ -57,9 +57,9 @@ describe('claudeSettings', () => {
     expect(jsonStr).toContain('Bash');
   });
 
-  test('without allowedTools does not include permissions block', () => {
+  test('without allowedTools allows nothing by itself', () => {
     const json = claudeSettings(launchOptions());
-    expect(JSON.parse(json).permissions).toBeUndefined();
+    expect(JSON.parse(json).permissions).toEqual({ deny: ['AskUserQuestion'] });
   });
 
   test('with notifyScriptPath includes a Notification block for permission + idle prompts', () => {

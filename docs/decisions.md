@@ -87,3 +87,14 @@ agy 1.6.4: each finished its turn, with every write to the repository refused.
 Reads and the network stay open, which #92 had asked to limit as well. A CLI cannot
 work without the network, and a reader that has to ask before it opens a file outside
 the worktree stops an unattended audit.
+
+## D-15 · A worker asks its questions in words (25 December 2026)
+
+claude, opencode and gemini each have a tool that opens a dialog of questions. A caller
+could not finish a claude dialog with a second question or with several answers, since
+`send` presses one key. opencode's fired no event, so the worker looked busy until the
+deadline. Both opened unattended. umbel now starts all three without the tool: the
+question is the worker's answer, and the reply is a prompt.
+
+Driving the dialogs was the other way. Each CLI draws its own and changes it between
+versions, and an agent has no use for options it could be told in a sentence.

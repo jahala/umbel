@@ -68,6 +68,14 @@ describe('classifyNotification', () => {
     expect(c.tool).toBe('shell');
   });
 
+  test('PermissionRequest → permission, saying what the tool would do', () => {
+    const asking = (tool_name: string, tool_input: object) =>
+      classifyNotification(line({ hook_event_name: 'PermissionRequest', tool_name, tool_input }));
+    expect(asking('Bash', { command: 'touch a' }).message).toBe('Bash: touch a');
+    expect(asking('Write', { file_path: '/a.txt' }).message).toBe('Write: /a.txt');
+    expect(asking('mcp__x__y', { q: 1 }).message).toBe('mcp__x__y');
+  });
+
   test('gemini ToolPermission → permission', () => {
     const c = classifyNotification(
       line({

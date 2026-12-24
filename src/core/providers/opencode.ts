@@ -1,3 +1,4 @@
+import { parseObject } from '../json.ts';
 import { PLUGIN_SOURCE } from './opencode-plugin.ts';
 import { opencodeTranscript } from './opencode-transcript.ts';
 import type { AgentProvider, ProviderLaunchSpec } from './types.ts';
@@ -41,6 +42,14 @@ export const OpenCodeProvider: AgentProvider = {
       // per-cwd config files. Nothing to write into the session cwd.
       files: [],
     };
+  },
+
+  // Its question dialog fires no event umbel sees, so a worker that asked was busy
+  // until the deadline, unattended or not. Without the tool opencode asks in its
+  // answer. What the caller permits or denies besides is kept.
+  reconcileEnv(env) {
+    const caller = parseObject(env.OPENCODE_PERMISSION ?? '{}') ?? {};
+    return { ...env, OPENCODE_PERMISSION: JSON.stringify({ ...caller, question: 'deny' }) };
   },
 
   exportTranscript(sessionId: string): readonly string[] {
