@@ -4,9 +4,10 @@
 #   UMBEL_SESSION_ID       (passed by umbel at spawn time)
 #   FAKE_CODEX_DELAY       optional, ms to sleep before responding (default 0)
 #   FAKE_CODEX_JSONL_DIR   optional, write JSONL here instead of $CODEX_HOME/sessions/...
-#   FAKE_CODEX_ERROR       optional, print this line to the pane on a prompt, then hang
-#                          forever: no turn, no hook (a provider error at its prompt)
-#   FAKE_CODEX_ERROR_THEN_CONTINUE optional, 1 = after the error line sleep 1 s and run the turn
+#   FAKE_CODEX_RETRY_LINE  optional, print this error line on a prompt and stay still for
+#                          5 s, as codex does between retries, then run the turn
+#   FAKE_CODEX_FAILED_TURN optional, a recorded rollout: the first prompt ends the way
+#                          that one did, with an error in its transcript and no hook
 #   FAKE_CODEX_SWALLOW_ENTERS optional, N = on a prompt print codex's pasted-input placeholder
 #                          and swallow N further Enters (empty stdin lines) before the turn starts
 #   FAKE_CODEX_STDIN_LOG   optional, append every stdin line read here (one line per read)
@@ -45,9 +46,9 @@ json_str() {
 }
 
 DELAY="${FAKE_CODEX_DELAY:-0}"
-ERROR_LINE="${FAKE_CODEX_ERROR:-}"
-ERROR_THEN_CONTINUE="${FAKE_CODEX_ERROR_THEN_CONTINUE:-0}"
+RETRY_LINE="${FAKE_CODEX_RETRY_LINE:-}"
 SWALLOW_ENTERS="${FAKE_CODEX_SWALLOW_ENTERS:-}"
+FAILED_TURN="${FAKE_CODEX_FAILED_TURN:-}"
 STDIN_LOG="${FAKE_CODEX_STDIN_LOG:-}"
 STARTUP="${FAKE_CODEX_STARTUP:-}"
 # codex mints its own id for every session, whatever umbel called the worker.
@@ -128,6 +129,14 @@ write_turn() {
     "${now}" >> "${JSONL_FILE}"
 
   fire_hook
+}
+
+# The recorded lines with the time they are written now: umbel compares it with
+# the time of its own send.
+fail_turn() {
+  fire_session_start
+  jq -c '.timestamp = (now | strftime("%Y-%m-%dT%H:%M:%S.999Z"))' "$FAILED_TURN" >> "${JSONL_FILE}"
+  FAILED_TURN=''
 }
 
 log_stdin() {
@@ -275,12 +284,13 @@ while IFS= read -r line || [[ -n "${line:-}" ]]; do
     printf '\033[1A\033[J'
     echo "• Working"
   fi
-  if [[ -n "$ERROR_LINE" ]]; then
-    echo "$ERROR_LINE"
-    if [[ "$ERROR_THEN_CONTINUE" != "1" ]]; then
-      while true; do sleep 3600; done
-    fi
-    sleep 1
+  if [[ -n "$RETRY_LINE" ]]; then
+    echo "$RETRY_LINE"
+    sleep 5
+  fi
+  if [[ -n "$FAILED_TURN" ]]; then
+    fail_turn
+    continue
   fi
   write_turn "${line:-}"
 done

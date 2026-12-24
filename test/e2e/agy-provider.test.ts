@@ -62,15 +62,19 @@ async function spawnAgy(extraArgs: string[] = [], fakeEnv: Record<string, string
   return { worker, spawned };
 }
 
-async function turn(w: Worker, prompt: string) {
+async function sendAndWait(w: Worker, prompt: string) {
   const sent = await runCli(['send', '--json', w.name, prompt], w.env);
   expect(sent.stderr).toBe('');
   expect(sent.code).toBe(0);
   const { sinceMtime } = JSON.parse(sent.stdout) as { sinceMtime: number };
-  const waited = await runCli(
+  return await runCli(
     ['wait', '--json', '--since', String(sinceMtime), '--timeout', '20s', w.name],
     w.env,
   );
+}
+
+async function turn(w: Worker, prompt: string) {
+  const waited = await sendAndWait(w, prompt);
   expect(waited.code).toBe(0);
   expect((JSON.parse(waited.stdout.trim()) as { reason: string }).reason).toBe('stop');
   return (await runCli(['read', w.name], w.env)).stdout.trimEnd();
@@ -105,10 +109,16 @@ describe('umbel with --provider agy', () => {
     expect(manifest.bashCommands).toEqual(['pwd', 'pwd']);
   }, 60_000);
 
-  test('a turn agy ends with an error still stops, and read returns the error', async () => {
+  test('a turn agy ends with an error is a failure that names it, and read returns it', async () => {
     const { worker } = await spawnAgy([], { FAKE_AGY_ERROR: '1' });
 
-    expect(await turn(worker, 'go')).toBe('fake agy failure');
+    const waited = await sendAndWait(worker, 'go');
+    expect(waited.code).toBe(122);
+    expect(JSON.parse(waited.stdout)).toMatchObject({
+      reason: 'provider-error',
+      message: 'fake agy failure',
+    });
+    expect((await runCli(['read', worker.name], worker.env)).stdout).toContain('fake agy failure');
   }, 30_000);
 
   test('spawn refuses an agy that opens on its sign-in screen, with exit 126', async () => {

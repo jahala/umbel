@@ -118,7 +118,7 @@ answer the next dialog.
 | Reason | Exit | Meaning |
 |---|---|---|
 | `stop`, `file`, `pattern` | 0 | what the caller waited for |
-| `provider-error` | 122 | the CLI printed its error line and went still |
+| `provider-error` | 122 | the provider refused the turn, or it ended in an error |
 | `idle` | 123 | nothing moved for `--idle-timeout` |
 | `timeout` | 124 | the deadline passed |
 | `dead` | 125 | the worker's process ended |

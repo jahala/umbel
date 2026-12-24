@@ -1,6 +1,6 @@
 import { isObject, type Json, num, obj, objects, parseObject, str } from '../json.ts';
 import { actionTally } from './action-tally.ts';
-import type { TranscriptReader } from './types.ts';
+import type { TranscriptReader, TurnFailure } from './types.ts';
 import { sumUsage } from './usage.ts';
 
 // `opencode export <session>`: one JSON object whose `messages` each hold
@@ -56,6 +56,14 @@ const isRunning = (part: Json): boolean => {
   return part.type === 'tool' && (status === 'pending' || status === 'running');
 };
 
+// A reply its provider refused keeps the error in place of an answer. An abort is
+// a person's doing.
+function replyFailure(info: Json): TurnFailure | undefined {
+  if (!isObject(info.error) || info.error.name === 'MessageAbortedError') return undefined;
+  const message = str(obj(info.error.data).message) ?? '';
+  return { message: message.trim() || `opencode ended the turn with ${info.error.name}` };
+}
+
 export const opencodeTranscript: TranscriptReader = {
   parseTranscript(content) {
     return answersIn(currentTurn(messagesIn(content))).at(-1) ?? '';
@@ -75,10 +83,15 @@ export const opencodeTranscript: TranscriptReader = {
     if (info.role === 'user') return false;
     if (info.role !== 'assistant' || !isObject(info.time)) return true;
     if (num(obj(info.time).completed) === undefined) return false;
+    if (replyFailure(info) !== undefined) return true;
     // 'tool-calls' means the run loop continues with another step.
     if (typeof info.finish !== 'string' || info.finish === 'tool-calls') return false;
     if (!Array.isArray(last.parts)) return true;
     return !objects(last.parts).some(isRunning) && textOf(last).trim() !== '';
+  },
+
+  turnFailure(content) {
+    return replyFailure(obj(currentTurn(messagesIn(content)).at(-1)?.info));
   },
 
   // One Turn per assistant message that carries text.

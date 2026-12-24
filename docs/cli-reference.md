@@ -22,7 +22,7 @@ umbel --version                  Show version (0.0.1)
 | 1 | It failed: the session is dead or unknown, tmux did not start the worker, no turn began, the worker cannot be run unattended or read-only |
 | 2 | It was refused as asked: an unknown verb, flag or extra argument, a missing value, a duration that does not parse, an option the provider would ignore, the name of a running worker |
 | 69 | Host unreachable — a host's command could not run, did not answer in time, or answered with something that is not umbel's (`HostUnreachableError`). Any verb on a session that runs on a host can return it. |
-| 122 | `wait` provider-error — a provider error on the pane, then stillness |
+| 122 | `wait` provider-error — the provider refused the turn, or it ended in an error |
 | 123 | `wait` idle — pane, events directory and transcript tree all still for `--idle-timeout`, with no model request in flight |
 | 124 | `wait` timeout — hard deadline hit |
 | 125 | `wait` dead — the target worker died before completing its turn |
@@ -249,7 +249,7 @@ The MCP tool `umbel_wait` takes the same fields as the flags (`until`, `file`, `
 | stop | 0 | Turn completed: `umbel read` the result. When the provider's transcript does not show the turn closed within 5 s of the stop, the result also carries `message`: the worker stopped, but its final message was not in the transcript; read may return an earlier message. A worker whose turn ended with an empty answer (opencode, umbel#167) reports this rather than a handback that is not there. |
 | file | 0 | The path given to `--file` appeared on disk. |
 | pattern | 0 | A line in the pane matched the `--pattern` regex. |
-| provider-error | 122 | The pane shows a provider error (codex `unexpected status 404`, claude `API Error`) and then stays still. The matched line is the `message`; the pane prints to stderr. Fail or recast the attempt; waiting longer will not help. |
+| provider-error | 122 | The provider refused the turn, or it ended in an error. `message` is the provider's own line, and the pane prints to stderr. codex, opencode and agy record the failure in their transcript, so it is reported in seconds. claude writes no such record: with `--idle-timeout` its `API Error` line on a pane that then stays still counts. Waiting longer will not help: fail or recast the attempt, or, for a codex usage limit, resume at the time the line names. |
 | idle | 123 | Pane, events directory and transcript tree all still for `--idle-timeout`, and no model request in flight. The `message` names each source and how long it has been still, e.g. `idle 1.6s: pane still 1.6s · events still 1.9s · transcript still 1.8s · subagents none`; a source umbel could not locate reads `unresolved`. Pane prints to stderr. |
 | timeout | 124 | Hard deadline hit; last pane prints to stderr. |
 | dead | 125 | Worker exited before finishing its turn. `exitCode` is the status it exited with, read from `events/exit` (umbel's launch wrapper), with tmux's pane status as the fallback; `paneSnapshot` is its last screen, captured from the dead pane. |

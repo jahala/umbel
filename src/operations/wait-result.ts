@@ -10,7 +10,7 @@ export interface WaitResult {
   // With 'input', what the worker waits on a person for; `message` is its text.
   inputReason?: NeedsInputReason;
   // 'idle' names each watched source and how long it has been still;
-  // 'provider-error' is the pane's error line; 'dead' the cause of death. With
+  // 'provider-error' is the provider's own error; 'dead' the cause of death. With
   // 'stop' it is present only when the worker's final message had not reached
   // the transcript in time, so a read may lag.
   message?: string;
