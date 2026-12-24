@@ -142,6 +142,15 @@ export interface HookScripts {
 // Every method is PURE and total: it takes the transcript's text and never
 // throws on a line it cannot read. Each lives in providers/<name>-transcript.ts.
 
+// A turn the provider refused, or that ended in an error of its own.
+export interface TurnFailure {
+  // The provider's own words, on one line.
+  message: string;
+  // When it happened, in ms. Only a provider that fires no stop for such a turn
+  // needs it: it tells a failure from one that an earlier prompt met.
+  at?: number;
+}
+
 export interface TranscriptReader {
   // Extract the final assistant text from the transcript file. Different
   // JSONL/JSON envelopes per provider.
@@ -154,6 +163,12 @@ export interface TranscriptReader {
   // still open; an unrecognised shape must answer true, or every read stalls.
   // Omit when the provider's format carries no such marker.
   turnEnded?(content: string): boolean;
+
+  // Optional: how the newest turn failed, or undefined when it did not, or when a
+  // later one has started. PURE and total. `wait` settles `provider-error` with
+  // it, where a caller would otherwise be told the turn went well, or nothing at
+  // all until the deadline. Omit when the format does not record a failure.
+  turnFailure?(content: string): TurnFailure | undefined;
 
   // Optional: token usage of the newest COMPLETED turn. PURE and total. An open
   // turn, an unreadable transcript, or a format with no usage answers undefined
@@ -237,7 +252,8 @@ export interface AgentProvider extends TranscriptReader {
   // notification, so wait also reads these lines for its `input` message
   // (umbel#129). Patterns are matched against one trimmed pane line, so a
   // provider anchors its own error marker rather than a bare phrase a worker's
-  // reply can quote. Omit when unknown.
+  // reply can quote. Omit when unknown, and for a provider with turnFailure,
+  // whose transcript tells a retry from a turn that failed.
   readonly errorMatch?: readonly RegExp[];
 
   // Optional: interactive startup dialogs this provider's TUI shows on first

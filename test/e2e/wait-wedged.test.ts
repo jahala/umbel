@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -15,8 +15,7 @@ const FIXTURES = join(import.meta.dir, '..', 'fixtures');
 const ROOT = join(import.meta.dir, '..', '..');
 const RUN_ID = randomBytes(4).toString('hex');
 
-const CODEX_404 =
-  'unexpected status 404 Not Found: The model gpt-5.5 does not exist or you do not have access to it';
+const CLAUDE_529 = '⏺ API Error: 529 overloaded';
 
 interface RunResult {
   code: number;
@@ -52,39 +51,26 @@ afterEach(async () => {
 
 // HOME points into the tmp dir so claude transcript discovery, which the CLI
 // cannot be handed a projects root for, never reads or writes the real ~/.claude.
-async function spawnCli(
-  provider: 'claude' | 'codex',
-  fakeEnv: Record<string, string>,
-): Promise<Worker> {
-  const root = realpathSync(await mkdtemp(join(tmpdir(), `umbel-wedged-${provider}-`)));
+async function spawnClaude(fakeEnv: Record<string, string>): Promise<Worker> {
+  const root = realpathSync(await mkdtemp(join(tmpdir(), 'umbel-wedged-')));
   const state = join(root, 'state');
   const home = join(root, 'home');
   const cwd = join(root, 'cwd');
   await Promise.all([mkdir(state), mkdir(home), mkdir(cwd)]);
-  const name = `w${RUN_ID}${provider}${CREATED.length}`;
+  const name = `w${RUN_ID}${CREATED.length}`;
   const env: Record<string, string> = {
     UMBEL_STATE: state,
     HOME: home,
-    UMBEL_CLAUDE_BIN: join(FIXTURES, `fake-${provider}.sh`),
+    UMBEL_CLAUDE_BIN: join(FIXTURES, 'fake-claude.sh'),
   };
-  const workerEnv: Record<string, string> = { ...fakeEnv };
-  if (provider === 'codex') {
-    const userCodex = join(root, 'codex-home');
-    await mkdir(userCodex);
-    await writeFile(join(userCodex, 'auth.json'), '{"OPENAI_API_KEY":"fake"}');
-    await writeFile(join(userCodex, 'config.toml'), 'model = "fake-model"\n');
-    env.CODEX_HOME = userCodex;
-    workerEnv.FAKE_CODEX_JSONL_DIR = cwd;
-  } else {
-    workerEnv.FAKE_CLAUDE_JSONL_DIR = join(home, '.claude', 'projects', 'work');
-    workerEnv.FAKE_CLAUDE_HOOK = join(state, 'hooks', 'stop.sh');
-  }
+  const workerEnv: Record<string, string> = {
+    ...fakeEnv,
+    FAKE_CLAUDE_JSONL_DIR: join(home, '.claude', 'projects', 'work'),
+    FAKE_CLAUDE_HOOK: join(state, 'hooks', 'stop.sh'),
+  };
   const envFlags = Object.entries(workerEnv).flatMap(([k, v]) => ['--env', `${k}=${v}`]);
 
-  const spawned = await runCli(
-    ['spawn', '--name', name, '--cwd', cwd, '--provider', provider, ...envFlags],
-    env,
-  );
+  const spawned = await runCli(['spawn', '--name', name, '--cwd', cwd, ...envFlags], env);
   expect(spawned.stderr).toBe('');
   expect(spawned.code).toBe(0);
   const worker = { name, env };
@@ -119,23 +105,23 @@ async function sendAndWait(w: Worker, idleTimeout: string) {
 }
 
 describe('umbel wait --json --idle-timeout — wedged vs busy through the CLI', () => {
-  test('codex 404 on the pane exits 122 with provider-error and the error line', async () => {
-    const w = await spawnCli('codex', { FAKE_CODEX_ERROR: CODEX_404 });
+  test("claude's error on the pane exits 122 with provider-error and the error line", async () => {
+    const w = await spawnClaude({
+      FAKE_CLAUDE_ERROR: CLAUDE_529,
+      FAKE_CLAUDE_HANG_MS: '25000',
+    });
 
     // A threshold far above the settle time: provider-error must not wait for idle.
     const r = await sendAndWait(w, '60s');
 
     expect(r.json.reason).toBe('provider-error');
-    const message = r.json.message ?? '';
-    expect(message).toMatch(/unexpected status 404/);
-    // tmux may wrap the line; the message is a trimmed piece of what was printed.
-    expect(CODEX_404).toContain(message);
+    expect(r.json.message).toBe(CLAUDE_529);
     expect(r.code).toBe(122);
     expect(r.elapsedMs).toBeLessThan(15_000);
   }, 40_000);
 
   test('a hung worker exits 123 with idle and a message naming the sources', async () => {
-    const w = await spawnCli('claude', { FAKE_CLAUDE_HANG_MS: '8000' });
+    const w = await spawnClaude({ FAKE_CLAUDE_HANG_MS: '8000' });
 
     const r = await sendAndWait(w, '1500ms');
 
@@ -150,7 +136,7 @@ describe('umbel wait --json --idle-timeout — wedged vs busy through the CLI', 
   }, 40_000);
 
   test('a silent pane over a working subagent exits 0 with stop', async () => {
-    const w = await spawnCli('claude', { FAKE_CLAUDE_SUBAGENT_MS: '4000' });
+    const w = await spawnClaude({ FAKE_CLAUDE_SUBAGENT_MS: '4000' });
 
     const r = await sendAndWait(w, '1500ms');
 
@@ -163,7 +149,7 @@ describe('umbel wait --json --idle-timeout — wedged vs busy through the CLI', 
     // the request is in flight. The idle net must read the transcript's
     // unanswered api-request entry and keep waiting, then settle stop when the
     // answer lands (umbel#117).
-    const w = await spawnCli('claude', { FAKE_CLAUDE_INFLIGHT_MS: '4000' });
+    const w = await spawnClaude({ FAKE_CLAUDE_INFLIGHT_MS: '4000' });
 
     const r = await sendAndWait(w, '1500ms');
 

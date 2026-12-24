@@ -19,7 +19,6 @@ const SETTLE_WITHIN_MS = 10_000;
 
 const CODEX_404 =
   'unexpected status 404 Not Found: The model gpt-5.5 does not exist or you do not have access to it';
-const CODEX_NO_ACCESS = 'The model gpt-5.5 does not exist or you do not have access to it.';
 // As the CLI renders it: its message marker, then the error. matchProviderError
 // keeps the marker on the line it reports.
 const CLAUDE_529 = '⏺ API Error: 529 overloaded';
@@ -78,16 +77,6 @@ async function claudeWorker(fakeEnv: Record<string, string>) {
   return { name: session.name, env, sinceMtime };
 }
 
-// tmux wraps a line wider than the pane, so the matched row may be a fragment of
-// what the provider printed. It must still be a trimmed piece of that line.
-function expectErrorLine(message: string | undefined, printed: string, marker: RegExp): void {
-  expect(message).toBeDefined();
-  const m = message ?? '';
-  expect(m).toMatch(marker);
-  expect(m).toBe(m.trim());
-  expect(printed).toContain(m);
-}
-
 async function timedWait(w: { name: string; env: Record<string, string>; sinceMtime: number }) {
   const startedAt = Date.now();
   const result = await waitFor({
@@ -101,28 +90,6 @@ async function timedWait(w: { name: string; env: Record<string, string>; sinceMt
 }
 
 describe('waitFor — a provider error followed by stillness settles provider-error', () => {
-  test('codex 404 at its prompt settles provider-error with the line, well before idle', async () => {
-    const w = await codexWorker({ FAKE_CODEX_ERROR: CODEX_404 });
-
-    const { result, elapsedMs } = await timedWait(w);
-
-    expect(result.reason).toBe('provider-error');
-    expect(result.stopped).toBe(false);
-    expect(elapsedMs).toBeLessThan(SETTLE_WITHIN_MS);
-    expectErrorLine(result.message, CODEX_404, /unexpected status 404/i);
-    expect(result.paneSnapshot?.replace(/\s+/g, '')).toContain(CODEX_404.replace(/\s+/g, ''));
-  }, 30_000);
-
-  test('codex model-access error without a status code also settles provider-error', async () => {
-    const w = await codexWorker({ FAKE_CODEX_ERROR: CODEX_NO_ACCESS });
-
-    const { result, elapsedMs } = await timedWait(w);
-
-    expect(result.reason).toBe('provider-error');
-    expect(elapsedMs).toBeLessThan(SETTLE_WITHIN_MS);
-    expectErrorLine(result.message, CODEX_NO_ACCESS, /do not have access|does not exist/i);
-  }, 30_000);
-
   test('claude API Error then a still pane settles provider-error', async () => {
     const w = await claudeWorker({ FAKE_CLAUDE_ERROR: CLAUDE_529, FAKE_CLAUDE_HANG_MS: '25000' });
 
@@ -136,11 +103,10 @@ describe('waitFor — a provider error followed by stillness settles provider-er
 });
 
 describe('waitFor — an error line followed by further progress does not settle', () => {
-  test('codex error then a completed turn settles stop', async () => {
-    const w = await codexWorker({
-      FAKE_CODEX_ERROR: CODEX_404,
-      FAKE_CODEX_ERROR_THEN_CONTINUE: '1',
-    });
+  // codex shows the error of each try and stays still until the next one, longer
+  // than any grace. Its transcript says when it has given up (umbel#164).
+  test('an error codex is still retrying does not end the wait', async () => {
+    const w = await codexWorker({ FAKE_CODEX_RETRY_LINE: CODEX_404 });
 
     const { result } = await timedWait(w);
 

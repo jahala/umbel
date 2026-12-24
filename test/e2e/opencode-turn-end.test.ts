@@ -18,7 +18,8 @@ import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
 
 const MAIN = join(import.meta.dir, '../../src/main.ts');
-const FAKE_OPENCODE = join(import.meta.dir, '..', 'fixtures', 'fake-opencode.sh');
+const FIXTURES = join(import.meta.dir, '..', 'fixtures');
+const FAKE_OPENCODE = join(FIXTURES, 'fake-opencode.sh');
 const RUN_ID = randomBytes(4).toString('hex');
 
 // Longer than the time a stop alone would take to settle, and longer than the
@@ -107,7 +108,9 @@ interface WaitPayload {
   message?: string;
 }
 
-async function waitForTurn(w: Worker): Promise<{ payload: WaitPayload; elapsedMs: number }> {
+async function waitForTurn(
+  w: Worker,
+): Promise<{ code: number; payload: WaitPayload; elapsedMs: number }> {
   const sent = await runCli(['send', '--json', w.name, 'do the work'], w.env);
   expect(sent.code).toBe(0);
   const { sinceMtime } = JSON.parse(sent.stdout) as { sinceMtime: number };
@@ -118,16 +121,16 @@ async function waitForTurn(w: Worker): Promise<{ payload: WaitPayload; elapsedMs
     w.env,
   );
   const elapsedMs = Date.now() - started;
-  expect(waited.code).toBe(0);
-  return { payload: JSON.parse(waited.stdout.trim()) as WaitPayload, elapsedMs };
+  return { code: waited.code, payload: JSON.parse(waited.stdout.trim()) as WaitPayload, elapsedMs };
 }
 
 describe('umbel wait on an opencode stop that precedes the handback', () => {
   test('the stop is held until the export holds the final message', async () => {
     const w = await spawnOpencode({ FAKE_OPENCODE_FINAL_AFTER_MS: String(FINAL_AFTER_MS) });
 
-    const { payload, elapsedMs } = await waitForTurn(w);
+    const { code, payload, elapsedMs } = await waitForTurn(w);
 
+    expect(code).toBe(0);
     expect(payload.reason).toBe('stop');
     // The handback arrived, so no lag is reported.
     expect(payload.message).toBeUndefined();
@@ -143,11 +146,24 @@ describe('umbel wait on an opencode stop that precedes the handback', () => {
   test('a turn that ends with no final message is reported, not handed back as done', async () => {
     const w = await spawnOpencode();
 
-    const { payload, elapsedMs } = await waitForTurn(w);
+    const { code, payload, elapsedMs } = await waitForTurn(w);
 
+    expect(code).toBe(0);
     expect(payload.reason).toBe('stop');
     expect(payload.message).toContain('not in the transcript');
     // It held for the whole settle window rather than trusting the stop.
     expect(elapsedMs).toBeGreaterThanOrEqual(4000);
+  }, 60_000);
+
+  // A provider that answers 402 ends the turn, and opencode goes idle as it does
+  // after a good one. Trusting that stop told the caller the work was done.
+  test('a turn the provider refused is a failure, with the reason it gave', async () => {
+    const recorded = join(FIXTURES, 'opencode', '1.18.18-refused-export.json');
+    const w = await spawnOpencode({ FAKE_OPENCODE_FAILED_TURN: recorded });
+
+    const { code, payload } = await waitForTurn(w);
+
+    expect(payload).toMatchObject({ reason: 'provider-error', message: 'Insufficient balance' });
+    expect(code).toBe(122);
   }, 60_000);
 });

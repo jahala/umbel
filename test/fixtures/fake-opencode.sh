@@ -21,6 +21,8 @@
 #                        final one after FAKE_OPENCODE_FINAL_AFTER_MS (umbel#167).
 #   FAKE_OPENCODE_FINAL_AFTER_MS  optional delay before the final export replaces
 #                        the mid-turn one; 0 leaves the turn open forever.
+#   FAKE_OPENCODE_FAILED_TURN  optional recorded export: the turn ends as that
+#                        one did, refused by its provider, and still fires stop
 #
 # This fake stands in for "opencode + umbel's JS plugin" together:
 # - Prints a banner so readyMatch can fire.
@@ -135,6 +137,11 @@ FINAL_EXPORT='{"info":{"id":"ses_fake123"},"messages":[{"info":{"id":"m1","role"
 process_turn() {
   local prompt="$1"
   fire_turn_start
+  if [[ -n "${FAKE_OPENCODE_FAILED_TURN:-}" ]]; then
+    write_export "$(<"${FAKE_OPENCODE_FAILED_TURN}")"
+    fire_stop
+    return
+  fi
   write_export "$OPEN_EXPORT"
   if [[ "$DELAY" -gt 0 ]]; then
     sleep_ms "$DELAY"

@@ -132,7 +132,11 @@ async function describe(
   return {
     ...session,
     alive,
-    state: workerState(alive, needsInputReason, session, marks),
+    // A turn that failed has ended, whether or not its CLI fired a stop for it.
+    state: workerState(alive, needsInputReason, session, {
+      ...marks,
+      stop: Math.max(marks.stop, worked.failedAt ?? 0),
+    }),
     lastActivityAt: lastActivityAt > 0 ? lastActivityAt : undefined,
     reportedModel:
       session.model === undefined ? (parseStatuslineModel(statusline) ?? worked.model) : undefined,
@@ -173,7 +177,7 @@ async function readWork(
   transcript: string,
   d: Deps,
   env: Env,
-): Promise<{ model?: string; awaitingSince?: string }> {
+): Promise<{ model?: string; awaitingSince?: string; failedAt?: number }> {
   try {
     let content: string | undefined;
     if (provider.exportTranscript === undefined) {
@@ -185,6 +189,7 @@ async function readWork(
     return {
       model: provider.extractUsage?.(content)?.model,
       awaitingSince: alive ? provider.requestInFlight?.(content) : undefined,
+      failedAt: provider.turnFailure?.(content)?.at,
     };
   } catch {
     // An unreadable transcript is no reason to fail a listing.

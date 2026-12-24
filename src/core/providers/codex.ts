@@ -16,11 +16,6 @@ export const CodexProvider: AgentProvider = {
 
   stopEventName: 'Stop',
 
-  // Seen on codex workers that then sat at their prompt with a live session
-  // (jahala/umbel#67): "unexpected status 404 Not Found: ..." on 2026-09-09 and
-  // "... does not exist or you do not have access to it" on 2026-09-10.
-  errorMatch: [/unexpected status \d{3}/i, /does not exist or you do not have access/i],
-
   // Codex's TUI shows up to three gates at startup: the update dialog (only
   // when an update is pending), the directory trust dialog (only if a codex
   // ignores the trust buildLaunch passes), and "Hooks need review" (whenever

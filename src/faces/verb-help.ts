@@ -192,7 +192,10 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
     ],
     exitCodes: [
       { code: 0, meaning: 'The condition was met: stop, file or pattern.' },
-      { code: 122, meaning: 'provider-error: the pane shows a provider error, then stillness.' },
+      {
+        code: 122,
+        meaning: 'provider-error: the provider refused the turn, or it ended in an error.',
+      },
       { code: 123, meaning: 'idle: nothing moved for --idle-timeout.' },
       { code: 124, meaning: 'timeout: the hard deadline was hit.' },
       { code: 125, meaning: 'dead: the worker exited before finishing its turn.' },
