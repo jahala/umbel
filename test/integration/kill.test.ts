@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isRunning } from '../../src/adapters/procs.ts';
 import { killSession, newSession } from '../../src/adapters/tmux.ts';
 import { kill } from '../../src/operations/kill.ts';
 import { spawn } from '../../src/operations/spawn.ts';
@@ -163,4 +164,38 @@ describe('kill — plain tmux session', () => {
     await kill({ name, env });
     expect(await hasSession(name)).toBe(false);
   });
+});
+
+// ---------------------------------------------------------------------------
+// kill — a worker that does not go when its terminal does
+// ---------------------------------------------------------------------------
+
+describe('kill — a worker that ignores signals', () => {
+  // tmux only hangs up. gemini 0.46.0 outlived that, and each kill left one
+  // running with nothing on any list to show it.
+  test.each([
+    ['the hangup', 'HUP'],
+    ['the hangup and the request to end', 'HUP TERM'],
+  ])(
+    'ends one that ignores %s',
+    async (_what, signals) => {
+      const env = await setup();
+      const bin = join(tmpDir, 'stubborn.sh');
+      const pidFile = join(tmpDir, 'pid');
+      await writeFile(
+        bin,
+        `#!/usr/bin/env bash\ntrap '' ${signals}\necho $$ > '${pidFile}'\necho '? for shortcuts'\nwhile :; do sleep 0.2; done\n`,
+      );
+      await chmod(bin, 0o755);
+      const { session } = await spawn({ cwd: tmpDir, bin, env });
+      const pid = Number(await Bun.file(pidFile).text());
+      expect(isRunning(pid)).toBe(true);
+
+      await kill({ name: session.name, env });
+      const survived = isRunning(pid);
+      if (survived) process.kill(pid, 'SIGKILL');
+      expect(survived).toBe(false);
+    },
+    30_000,
+  );
 });
