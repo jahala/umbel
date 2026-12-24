@@ -98,7 +98,7 @@ type WriteType = typeof process.stdout.write;
 
 // The CLI reads its state root from the real environment, so the temp root has
 // to be there as well as in the env passed to the operations.
-async function cli(argv: string[]): Promise<{ code: number; stdout: string }> {
+async function cli(argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   const previous = process.env.UMBEL_STATE;
   restoreState = () => {
     if (previous === undefined) delete process.env.UMBEL_STATE;
@@ -106,19 +106,23 @@ async function cli(argv: string[]): Promise<{ code: number; stdout: string }> {
   };
   process.env.UMBEL_STATE = state;
 
-  let stdout = '';
-  const origStdout = process.stdout.write.bind(process.stdout) as WriteType;
-  (process.stdout as { write: unknown }).write = (chunk: unknown) => {
-    stdout += typeof chunk === 'string' ? chunk : String(chunk);
-    return true;
-  };
-  let code = 1;
+  const printed = { stdout: '', stderr: '' };
+  const restore = (['stdout', 'stderr'] as const).map((name) => {
+    const stream = process[name] as { write: unknown };
+    const original = process[name].write.bind(process[name]) as WriteType;
+    stream.write = (chunk: unknown) => {
+      printed[name] += typeof chunk === 'string' ? chunk : String(chunk);
+      return true;
+    };
+    return () => {
+      stream.write = original;
+    };
+  });
   try {
-    code = await runCli(argv);
+    return { code: await runCli(argv), ...printed };
   } finally {
-    process.stdout.write = origStdout;
+    for (const put of restore) put();
   }
-  return { code, stdout };
 }
 
 // ---------------------------------------------------------------------------
@@ -231,7 +235,11 @@ describe('ls', () => {
     expect(none.stdout).not.toContain(offGit.name);
 
     // A bare --repo is refused, not read as "every repository".
-    expect((await cli(['ls', '--repo'])).code).toBe(2);
+    expect(await cli(['ls', '--repo'])).toEqual({
+      code: 2,
+      stdout: '',
+      stderr: 'umbel: ls: --repo needs a value: --repo PATH\n',
+    });
   }, 60_000);
 
   test('a session with no recorded repository shows a dash', async () => {

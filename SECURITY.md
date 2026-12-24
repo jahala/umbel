@@ -14,19 +14,22 @@ Only the latest minor release receives security updates. Older versions don't.
 
 ## Threat model
 
-`umbel` is a developer tool that:
+`umbel` is a developer tool that runs as you, on your machine. It opens no network port and accepts no connection. It:
 
-- Drives interactive agent CLIs (`claude`, `codex`, `gemini`) over `tmux`.
-- Installs a single global Stop/AfterAgent hook script at `$UMBEL_STATE/hooks/stop.sh` (default `~/.umbel/`).
-- Writes per-session metadata to `$UMBEL_STATE/sessions/<name>/`.
-- Writes provider hook config inside the worker's `cwd` (`<cwd>/.codex/hooks.json`, `<cwd>/.gemini/settings.json`). Known hazard: if you have your own Codex/Gemini hooks config in that `cwd`, umbel will overwrite it on spawn (v4 plan: move provider config out of `cwd` via `CODEX_HOME`/equivalent).
+- runs agent CLIs (`claude`, `codex`, `gemini`, `opencode`, `agy`) in a `tmux` server of its own;
+- installs its hook scripts in `$UMBEL_STATE/hooks/` (default `~/.umbel/`) and keeps each session's record in `$UMBEL_STATE/sessions/<name>/`;
+- keeps a `CODEX_HOME` for its codex workers in `$UMBEL_STATE/codex-home/`, with a link to your `auth.json`;
+- writes one plugin file in opencode's global plugin directory, which does nothing for an opencode you start yourself;
+- writes `<cwd>/.gemini/settings.json` for a gemini worker and removes it on `kill`. A file of your own there is overwritten.
 
-It does **not** open network ports, accept inbound connections, or run as root. All side effects are local-fs + tmux + child processes. The trust boundary is the user's own shell.
+**What umbel protects.** A worker inherits a short, named list of your environment variables. The values reach it through a tmux buffer, never on a command line, and are never written to disk.
+
+**What it does not protect.** A worker is not sandboxed. It can do what your user can do. `--unattended` turns off the CLI's own permission prompts, so give such a worker a disposable worktree and check its work before you use it. A host added with `umbel host add` is a command umbel runs, so add only ones you trust.
 
 ## Automated security testing
 
-- **Unit + integration tests** on every push (`bun test`, ~430 tests).
-- **Type checking + lint** on every push (`bun run typecheck`, `bun run lint`).
+- **Unit, integration and end-to-end tests** on every pull request (`bun run test`).
+- **Type checking + lint** on every pull request (`bun run typecheck`, `bun run lint`).
 - **Dependency Review** on PRs that touch `package.json` / `bun.lock` — gated on `moderate` severity (public repo only).
 - **OpenSSF Scorecard** weekly, results uploaded to the Code scanning view.
 - **Dependabot** weekly version updates for `npm` and `github-actions`.

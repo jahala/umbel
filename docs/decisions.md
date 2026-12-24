@@ -1,0 +1,69 @@
+# Decisions
+
+Newest last. To change one, add an entry that names the one it replaces.
+
+## D-1 · Drive the interactive CLI, inside tmux, with no daemon (May 2026)
+
+The interactive CLIs are covered by a subscription, and their print modes are billed
+per token. tmux keeps a session alive without a process of ours, so there is nothing
+to supervise or upgrade in place. The price is that screens have to be read at
+startup and when a CLI asks for something.
+
+## D-2 · Completion comes from the CLI's own hook, answers from its transcript (May 2026)
+
+Screens change with every release and wrap text. A hook and a transcript are
+interfaces. Everything umbel hands back as an answer comes from the transcript.
+
+## D-3 · codex workers share one CODEX_HOME that umbel manages (13 June 2026)
+
+codex ignores project hooks inside a linked worktree, which is where most workers
+run. Evidence: [codex-worktree-hooks.md](codex-worktree-hooks.md).
+
+## D-4 · Every state root has its own tmux server (20 August 2026)
+
+Three agents lost four runs to something that ended the shared default server.
+
+## D-5 · The reasons a wait ends are a contract with plotplot (September 2026)
+
+pleach decides by them. A new reason lands in the contract first (#84).
+
+## D-6 · A worker inherits a named list of variables, through a tmux buffer (18 September 2026)
+
+Keys were readable in the process list. Evidence:
+[worker-env-93.md](worker-env-93.md).
+
+## D-7 · agy runs in its streaming mode (24 September 2026)
+
+Its screen has no hooks. Its print mode speaks JSON in both directions and keeps a
+conversation open (#113).
+
+## D-8 · A host is a command prefix that runs another umbel (December 2026)
+
+A command such as `docker exec box umbel` needs no new protocol and no server. Plain
+`ssh` splits a prompt at its spaces, so it needs a wrapper that quotes.
+Cloud hosts that keep provider keys out of the worker are still a trial, on the
+branch `feat/cloud-hosts-secrets`.
+
+## D-9 · Refuse what cannot be done as asked (24 December 2026)
+
+An unknown flag, an extra argument, a misspelt tool field, an option the provider
+would ignore, a duration that does not parse and the name of a running worker are
+all refused before anything happens. Ignoring them had killed a whole repository's
+workers (#181), and a second spawn under a running worker's name ended that worker.
+
+## D-10 · The workflow file uses the wait vocabulary of the CLI (24 December 2026)
+
+A step waits for `stop`, `{file}`, `{pattern}`, `{any}` or `{all}`. The older form
+with `$session` is gone. Relative paths are read from the workflow file's own
+directory.
+
+## D-11 · umbel does not touch the user's opencode config (24 December 2026)
+
+The plugin moved to opencode's plugin directory in October. The code that cleaned up
+the old entries, and the JSONC parser it needed, had nothing left to clean.
+
+## D-12 · The transcript is the one the worker's own hook named (24 December 2026)
+
+Searching by age or directory handed one worker's answer to another. Replaces the
+search added for #68: codex and claude both name the file when the session starts, so
+reading mid-turn still works.

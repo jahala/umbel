@@ -8,7 +8,7 @@
 - `umbel spawn|send|wait|status|kill` (also via MCP) — supervisor verbs for agent-as-supervisor orchestration. `spawn --provider` picks the worker; the provider is recorded in `meta.json` so subsequent verbs auto-route.
 - `umbel run workflow.yaml` — declarative pipelines with per-worker `provider:`.
 
-**Read `docs/architecture-v3.md` before writing code.** It's the canonical multi-CLI design.
+**Read `docs/architecture.md` before writing code.** It is the canonical design.
 
 **Positioning & design filter** (full thesis: [`docs/positioning.md`](docs/positioning.md)). umbel runs *one unit of agent work* reliably and returns a result the caller can branch on; **orchestration belongs to the caller, not umbel.** Apply this filter to every change: **invest in the noun (the worker), not the verb (the orchestration)** — a new capability must be a per-worker primitive on CLI *and* MCP, composable by the caller, not new workflow syntax; if it can't be that, it probably doesn't belong here. Guardrails must be **enforced + external + looped** (check → reject + feedback + retry → halt), never advisory. Anchor identity to the neutral worker **contract**, not the substrate (tmux/subscription) — per-provider adapters absorb the churn; the contract stays stable. Keep the YAML face thin.
 
@@ -150,7 +150,7 @@ Each provider lives in `src/core/providers/<name>.ts` and contributes a `buildLa
 - Launched with `OPENCODE_DISABLE_AUTOUPDATE=1`. The autoupdate check opens a modal seconds after launch that holds the keyboard; the first prompt typed at it reached no input box and no turn started, while `send` reported success (umbel#116). `turnStartEvent: 'turn-start'` makes `send` wait up to 10 s for the busy signal and exit 1 when no turn begins, so a lost prompt is never reported as sent.
 - `readyMatch: /Ask anything\.\.\.|Build · /`; an unlisted `--model` refuses the spawn (checked against `opencode models`).
 
-## Open questions (verify before baking — see docs/architecture-v3.md §14)
+## Open questions (verify before baking)
 
 If you encounter behavior that contradicts the design, STOP and update the architecture doc before working around it.
 

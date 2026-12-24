@@ -61,15 +61,14 @@ Validated: `spawn --provider codex --cwd <wt> --env CODEX_HOME=<umbel-home>` →
 `send` → `events/stop` written, `transcript-path` captured, `wait` settles `stop`.
 
 ### Bonus
-Eliminates the known hazard of umbel overwriting a user's `<cwd>/.codex/hooks.json`,
-and matches the architecture-v3 §"v4 plan is CODEX_HOME-style out-of-cwd config."
+Eliminates the known hazard of umbel overwriting a user's `<cwd>/.codex/hooks.json`.
 
 ## Implementation (as built)
 
 - **Spec** (`core/providers/types.ts`): `ProviderLaunchSpec.files[]` is a union —
   `{content}` | `{symlinkTo}` | `{copyFrom, ifAbsent?}`, each with optional `shared`.
-  `buildLaunch` stays pure (declares intent); spawn's `materializeFile` performs the
-  write/symlink/copy at the I/O edge (symlink/copy are idempotent so the shared home
+  `buildLaunch` stays pure (declares intent); `adapters/launch-files.ts` performs the
+  write/symlink/copy (symlink/copy are idempotent so the shared home
   is safely re-materialized by every worker).
 - **Codex provider** (`core/providers/codex.ts`): `buildLaunch` emits
   `env.CODEX_HOME = <stateDir>/codex-home` plus three `shared` files there —

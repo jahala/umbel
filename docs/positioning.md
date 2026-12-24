@@ -1,7 +1,7 @@
 # umbel — positioning
 
 The strategic spine: what umbel is, where it sits, and the rule that governs what gets
-built. Technical design lives in [`architecture-v3.md`](architecture-v3.md); this is the *why*.
+built. Technical design lives in [`architecture.md`](architecture.md); this is the *why*.
 
 ## What umbel is
 

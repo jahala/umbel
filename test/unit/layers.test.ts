@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { Glob } from 'bun';
 
-// weeder.toml holds which layer may import which. This holds what may touch the
-// world: core computes, operations compose the adapters they are given, and only
-// the adapters read files and start processes.
+// Core computes, operations compose the adapters they are given, and only the
+// adapters read files and start processes. weeder.toml tells the same order to
+// the commit hook, which not every clone has.
 
 const SRC = new URL('../../src/', import.meta.url).pathname;
 const WORLD =
@@ -22,4 +22,26 @@ test('core and operations reach the world only through adapters', async () => {
   expect(await touching('operations')).toEqual([]);
   // The pattern sees the ones that do.
   expect((await touching('adapters')).length).toBeGreaterThan(3);
+});
+
+// Lowest first. A layer imports from itself and the ones before it.
+const LAYERS = ['core', 'adapters', 'operations', 'faces'];
+
+const upward = (file: string, text: string): string[] => {
+  const layerOf = (path: string): number => LAYERS.indexOf(path.split('/')[0] ?? '');
+  return [...text.matchAll(/(?:from|import) ?\(?'(\.[^']+)'/g)]
+    .map(([, target = '']) => new URL(target, `file:///${file}`).pathname.slice(1))
+    .filter((target) => layerOf(target) > layerOf(file))
+    .map((target) => `${file} -> ${target}`);
+};
+
+test('imports point down', async () => {
+  const found: string[] = [];
+  for await (const file of new Glob(`{${LAYERS.join(',')}}/**/*.ts`).scan(SRC)) {
+    found.push(...upward(file, await Bun.file(SRC + file).text()));
+  }
+  expect(found).toEqual([]);
+  expect(
+    upward('core/providers/x.ts', "import { spawn } from '../../operations/spawn.ts';"),
+  ).toEqual(['core/providers/x.ts -> operations/spawn.ts']);
 });
