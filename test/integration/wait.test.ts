@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession, sendText } from '../../src/adapters/tmux.ts';
+import { read } from '../../src/operations/read.ts';
 import { send } from '../../src/operations/send.ts';
 import { spawn } from '../../src/operations/spawn.ts';
 import { waitFor } from '../../src/operations/wait.ts';
@@ -491,4 +492,41 @@ describe('waitFor — idle (no pane activity)', () => {
 
     expect(result.reason).toBe('timeout');
   });
+});
+
+// ---------------------------------------------------------------------------
+// waitFor — with no baseline
+// ---------------------------------------------------------------------------
+
+describe('waitFor — with no sinceMtime', () => {
+  // `umbel send; umbel wait; umbel read` answered the second prompt with the
+  // first one's reply: the stop of the turn before satisfied the wait.
+  test('waits for the turn that is open', async () => {
+    const env = await setup();
+    const name = sessionName('open');
+    const { session } = await spawn(
+      makeSpawnOpts({ ...env, FAKE_CLAUDE_DELAY: '6000' }, tmpDir, { name }),
+    );
+    CREATED.push(session.name);
+
+    for (const prompt of ['first', 'second']) {
+      await send({ name, prompt, env });
+      expect(await waitFor({ name, timeoutMs: 30_000, env })).toMatchObject({ reason: 'stop' });
+      expect((await read({ name, env })).text).toContain(`Response to: ${prompt}`);
+      // A minute passes, so the wait does not still look for this turn's answer.
+      const past = new Date(Date.now() - 60_000);
+      await utimes(join(tmpDir, 'sessions', name, 'events', 'stop'), past, past);
+    }
+  }, 60_000);
+
+  test('returns at once when no turn is open', async () => {
+    const env = await setup();
+    const name = sessionName('shut');
+    const { session } = await spawn(makeSpawnOpts(env, tmpDir, { name }));
+    CREATED.push(session.name);
+
+    await send({ name, prompt: 'only', env });
+    await waitFor({ name, timeoutMs: 30_000, env });
+    expect(await waitFor({ name, timeoutMs: 5_000, env })).toMatchObject({ reason: 'stop' });
+  }, 60_000);
 });

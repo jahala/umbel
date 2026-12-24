@@ -77,10 +77,9 @@ export const VerbSchemas = {
     timeout: z.string().optional(),
     // Opt-in idle net: settle 'idle' if the pane shows no change for this long.
     idleTimeout: z.string().optional(),
-    // Stop-mtime baseline from a prior umbel_send call. Thread this from
-    // umbel_send's sinceMtime return value so send-in-one-process and
-    // wait-in-another are race-free (without it the baseline defaults to 0,
-    // which falsely resolves if the stop file pre-dates the send).
+    // Stop-mtime baseline from a prior umbel_send call, which ties the wait to
+    // that prompt even when another caller prompts the same worker. Without it
+    // the wait is for the turn that is open.
     sinceMtime: z.number().optional(),
   }),
   status: verb({

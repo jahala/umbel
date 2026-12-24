@@ -17,10 +17,10 @@ Guessing from a still screen cannot tell a slow model from a stuck one. Runs hav
 docs/architecture.md, "A worker's life". The CLIs' own hooks answer first, and the screen only backs them up. The reasons are a contract with plotplot (D-5).
 
 ## Tests
-- [x] (code) A wait settles stop, input, idle, dead or timeout by what happened to the worker · test/integration/wait.test.ts @b15b68ee617aea · by cli
+- [x] (code) A wait settles stop, input, idle, dead or timeout by what happened to the worker · test/integration/wait.test.ts @b15b68e1647ae9 · by cli
 - [x] (code) claude's usage limit settles `input`, with the line that names the reset time · test/e2e/wait-limit.test.ts @499d7f420b756b · by cli
 - [x] (code) A turn that codex's provider refused settles `provider-error` at once with its reason, and the next turn is judged on its own · test/e2e/wait-failed-turn.test.ts @6a207c7bcdb999 · by cli
-- [ ] (code) opencode's stop for a turn its provider refused settles `provider-error`, not `stop` · test/e2e/opencode-turn-end.test.ts
+- [x] (code) opencode's stop for a turn its provider refused settles `provider-error`, not `stop` · test/e2e/opencode-turn-end.test.ts @ff251073264a29 · by cli
 - [x] (code) Each reason has its own exit code, the one the contract names · test/unit/runner-contract.test.ts @e254f2c18d8cd3 · by cli
 - [x] (code) The deadline ends a wait even when tmux does not answer · test/unit/wait-deadline.test.ts @8174a9a2ad445a · by cli
 - [x] (code) A worker that sits on a sign-in screen settles `input` · test/e2e/wait-sign-in.test.ts @a836a74ca2057f · by cli
