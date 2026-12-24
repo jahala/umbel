@@ -50,10 +50,12 @@ Three faces, one engine, multiple providers:
 │  faces/      cli  |  mcp  |  workflow  |  -p                 │  ← user surfaces
 ├──────────────────────────────────────────────────────────────┤
 │  operations/  spawn  send  wait  status  kill  resolve-jsonl │  ← composition
+│               remote (the verbs over a host)                 │
 ├──────────────────────────────────────────────────────────────┤
 │  adapters/   tmux  fs-state  hooks  fs-watch  jsonl  procs   │  ← I/O wrappers
+│              host-exec  host-state                           │
 ├──────────────────────────────────────────────────────────────┤
-│  core/       types  errors  wait  workflow  id               │  ← pure
+│  core/       types  errors  wait  workflow  id  host         │  ← pure
 │  core/providers/  types  claude  codex  gemini  index        │  ← NEW: provider abstraction
 └──────────────────────────────────────────────────────────────┘
 ```
@@ -227,7 +229,7 @@ steps:
 
 ### MCP
 
-`umbel_spawn` tool gains `provider` and `env` fields. Same MCP server, same engine.
+`umbel_spawn` tool gains `provider`, `env` and `host` fields. Same MCP server, same engine.
 
 ### Worker environment
 
@@ -270,10 +272,12 @@ billing, so don't export keys you don't want used.
 │     ├─ worker-session            # NEW (umbel#118): the session id bound at startup
 │     └─ log
 ├─ hooks/stop.sh
+├─ hosts.json                      # hosts a caller added: {kind: exec, name, command}
+├─ remote/<name>.json              # a session on a host: {host, session}
 └─ workflows/<run-id>/
 ```
 
-`provider-files/` records what we wrote where, so kill can clean up.
+`provider-files/` records what we wrote where, so kill can clean up. A session on a host keeps its `sessions/<name>/` on that host; this state root holds only its `remote/` record, which `kill --purge` and `prune` remove with it.
 
 ## 10. Session meta.json schema
 
@@ -355,7 +359,7 @@ These get answered when we build each provider.
 
 ## 15. What v3 does NOT do
 
-- No remote/distributed sessions
+- No distributed sessions: one worker runs on one host, and the caller still owns the graph. A worker can run on a host other than this machine: `spawn --host NAME` runs it on an exec host (a command prefix that runs another umbel), and every verb follows the session there with the same results and exit codes (`operations/remote.ts`, `docs/cli-reference.md#host`). A cloud host is planned as the next variant of the same seam. `attach` stays local, and a prefix that re-splits its arguments through a shell (ssh) is not a host yet.
 - No web UI; `umbel status` / `umbel logs` are the UI
 - No automatic worktree management
 - No keystone retry/circuit-breaker primitives

@@ -18,7 +18,13 @@ Verbs are short-lived. Per-session state lives in $UMBEL_STATE/sessions/<name>/ 
 - read: returns the last assistant message from the session's transcript file. Call AFTER wait.
 - kill: tears down one or more sessions and leaves each directory as a tombstone (events/dead, logs, transcript); purge=true removes it. Pass names=[a, b, c], or select live sessions with prefix and/or repo (never both forms). dryRun=true lists the targets and kills nothing. The result reports each session as killed, already dead or not found; one failure does not stop the others. There is no "all": killing every session on a shared machine is the accident this guards against.
 - prune: sweeps tombstones (a dead session's directory and tmux remains) and never touches a live session. Same selectors as kill: names=[a, b], or prefix and/or repo. olderThan="24h" spares records younger than that; dryRun=true lists and removes nothing. A live session a selector matches is reported and left alone.
-- ls: lists live sessions;
+- ls: lists live sessions; each entry's \`host\` says where it runs.
+
+## Hosts
+
+  umbel_spawn { cwd, name, host: "box" } → the worker runs on host "box", a host the user added with \`umbel host add\` (CLI). An unknown host is refused with the list of hosts there are.
+
+Every other tool follows the session to its host and answers as for a local worker. Pass worker variables to a host by name only ({ KEY: { fromEnv: "KEY" } }); a literal value is refused, since it could only travel on a command line. A host that cannot be reached is an error naming the host (CLI exit 69). umbel_wait on a host runs in rounds of up to 50s; one dropped round costs only that round.
 
 ## Anonymous vs named
 
@@ -100,6 +106,9 @@ For multi-step, multi-worker pipelines. Schema is validated by WorkflowSpecSchem
       provider: claude|codex|gemini|opencode|agy # default: claude
       model: string                 # optional; provider validates at spawn
       allowedTools: string          # optional; comma-separated
+      host: string                  # optional; a host added with \`umbel host add\`. On a host:
+                                    #   outputs are assistant_last_message only, and wait is
+                                    #   stop, file or pattern
 
   steps:
     - run: <worker-name>            # required

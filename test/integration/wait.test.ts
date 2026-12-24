@@ -577,6 +577,95 @@ describe('waitFor — input (notification)', () => {
 
     expect(result.reason).toBe('timeout'); // auth_success ignored, not 'input'
   });
+
+  // A caller that waits in rounds (a remote host, an orchestrator looping on a
+  // short --timeout) starts each round after the last one ended. A prompt that
+  // lands in that gap is older than the new round's own baseline, so the round
+  // would wait out its whole deadline beside a worker blocked on it. The caller
+  // passes the baseline the last round ended with, and the prompt still counts.
+  test('a prompt written before the wait counts when the caller passes an older baseline', async () => {
+    const env = await setup();
+    const name = sessionName('notifgap');
+
+    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
+    const { newSession } = await import('../../src/adapters/tmux.ts');
+    const { SessionSchema } = await import('../../src/core/types.ts');
+
+    await ensureSessionDir(name, env);
+    await newSession({ name, cwd: '/tmp', cmd: ['bash'] });
+    CREATED.push(name);
+    await writeMeta(
+      name,
+      SessionSchema.parse({
+        name,
+        cwd: '/tmp',
+        anonymous: true,
+        createdAt: Date.now(),
+        jsonlPath: null,
+      }),
+      env,
+    );
+
+    const baseline = Date.now() - 1_000;
+    const notifPath = join(tmpDir, 'sessions', name, 'events', 'notification');
+    await writeFile(
+      notifPath,
+      `${JSON.stringify({ notification_type: 'permission_prompt', message: 'Allow Bash(ls)?' })}\n`,
+    );
+
+    const result = await waitFor({
+      name,
+      sinceMtime: Date.now(),
+      notificationSince: baseline,
+      env,
+      defaultTimeoutMs: 3_000,
+    });
+
+    expect(result.reason).toBe('input');
+    expect(result.inputReason).toBe('permission');
+  });
+
+  test('a wait that times out reports the prompt baseline it ended with', async () => {
+    const env = await setup();
+    const name = sessionName('notifbase');
+
+    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
+    const { newSession } = await import('../../src/adapters/tmux.ts');
+    const { SessionSchema } = await import('../../src/core/types.ts');
+
+    await ensureSessionDir(name, env);
+    await newSession({ name, cwd: '/tmp', cmd: ['bash'] });
+    CREATED.push(name);
+    await writeMeta(
+      name,
+      SessionSchema.parse({
+        name,
+        cwd: '/tmp',
+        anonymous: true,
+        createdAt: Date.now(),
+        jsonlPath: null,
+      }),
+      env,
+    );
+
+    const notifPath = join(tmpDir, 'sessions', name, 'events', 'notification');
+    await writeFile(
+      notifPath,
+      `${JSON.stringify({ notification_type: 'permission_prompt', message: 'Allow Bash(ls)?' })}\n`,
+    );
+    const { stat } = await import('node:fs/promises');
+    const mtime = (await stat(notifPath)).mtimeMs;
+
+    const result = await waitFor({
+      name,
+      sinceMtime: Date.now(),
+      env,
+      defaultTimeoutMs: 1_000,
+    });
+
+    expect(result.reason).toBe('timeout');
+    expect(result.notificationSince).toBe(mtime);
+  });
 });
 
 // ---------------------------------------------------------------------------

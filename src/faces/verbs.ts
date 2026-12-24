@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { UmbelUsageError } from '../core/errors.ts';
+import { HostNameSchema } from '../core/host.ts';
 import type { WaitCondition } from '../core/types.ts';
 import { EnvValueSchema, ProviderNameSchema, SessionNameSchema } from '../core/types.ts';
 
@@ -72,6 +73,8 @@ export const VerbSchemas = {
     // Per-worker environment overrides, merged over what the worker inherits.
     // Values may be literals or {fromEnv} references (resolved at spawn time).
     env: z.record(z.string(), EnvValueSchema).optional(),
+    // Where the worker runs: a host added with `umbel host add`, or `local`.
+    host: HostNameSchema.optional(),
   }),
   send: z.object({
     name: z.string(),
@@ -90,6 +93,10 @@ export const VerbSchemas = {
     // wait-in-another are race-free (without it the baseline defaults to 0,
     // which falsely resolves if the stop file pre-dates the send).
     sinceMtime: z.number().optional(),
+    // The notificationSince a previous wait printed on timeout. A caller that
+    // waits in rounds passes it on, so a prompt that lands between two rounds
+    // still settles input.
+    notificationSince: z.number().optional(),
   }),
   status: z.object({
     name: z.string().optional(),
@@ -137,6 +144,13 @@ export const VerbSchemas = {
     file: z.string(),
   }),
   mcp: z.object({}),
+  // The hosts a worker can run on. CLI only: a caller names a host it was
+  // told about, and an unknown name is refused with the list.
+  host: z.object({
+    action: z.enum(['add', 'ls', 'rm']),
+    name: HostNameSchema.optional(),
+    command: z.array(z.string().min(1)).optional(),
+  }),
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -185,7 +199,7 @@ export interface VerbHelp {
 export const VERB_HELP: Record<VerbName, VerbHelp> = {
   spawn: {
     summary: 'Create a new session running a provider CLI',
-    usage: 'umbel spawn [NAME] [flags...]',
+    usage: 'umbel spawn [--json] [NAME] [--host HOST] [flags...]',
     positionals: [
       { token: '[NAME]', description: 'Session name; also --name. Default: anon-XXXXXX.' },
     ],
@@ -227,6 +241,12 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
         arg: 'KEY[=VALUE]',
         description: 'Worker variable, repeatable. A bare KEY passes yours by name.',
       },
+      {
+        field: 'host',
+        arg: 'HOST',
+        description: 'Run the worker on this host (see umbel host). Default: local.',
+      },
+      { flag: '--json', description: 'Print {session, jsonlPath} as one JSON object.' },
     ],
     exitCodes: [
       { code: 0, meaning: 'The worker started and is ready.' },
@@ -236,6 +256,7 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
       },
       { code: 2, meaning: 'Usage error: bad flags, unknown provider, unsupported option.' },
       { code: 126, meaning: 'The CLI needs a person to sign in on this machine.' },
+      { code: 69, meaning: "The host's command could not run or did not answer." },
     ],
   },
   send: {
@@ -302,6 +323,12 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
         arg: 'MTIME',
         description: 'The sinceMtime umbel send --json printed.',
       },
+      {
+        field: 'notificationSince',
+        flag: '--notified-since',
+        arg: 'MTIME',
+        description: 'The notificationSince a timed-out wait --json printed, for the next round.',
+      },
     ],
     exitCodes: [
       { code: 0, meaning: 'The condition was met: stop, file or pattern.' },
@@ -336,7 +363,7 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
   },
   kill: {
     summary: 'Kill sessions by name or by --prefix / --repo (--dry-run lists)',
-    usage: 'umbel kill <name>... | --prefix PREFIX [--repo PATH] [flags...]',
+    usage: 'umbel kill [--json] <name>... | --prefix PREFIX [--repo PATH] [flags...]',
     positionals: [
       {
         token: 'NAME...',
@@ -353,6 +380,10 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
       { field: 'repo', arg: 'PATH', description: 'Narrow the kill to one repository.' },
       { field: 'dryRun', flag: '--dry-run', description: 'List the targets and kill nothing.' },
       { field: 'purge', description: "Remove each session's directory too." },
+      {
+        flag: '--json',
+        description: 'Print one {name, outcome} entry per session as a JSON array.',
+      },
     ],
     exitCodes: [
       { code: 0, meaning: 'Every session was killed or already dead.' },
@@ -365,7 +396,8 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
   },
   prune: {
     summary: 'Sweep dead sessions by name or by --prefix / --repo (--dry-run lists)',
-    usage: 'umbel prune [<name>... | --prefix PREFIX [--repo PATH]] [--older-than DURATION]',
+    usage:
+      'umbel prune [--json] [<name>... | --prefix PREFIX [--repo PATH]] [--older-than DURATION]',
     positionals: [
       {
         token: 'NAME...',
@@ -386,6 +418,7 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
         description: 'Keep sessions that died more recently than this, e.g. 24h.',
       },
       { field: 'dryRun', flag: '--dry-run', description: 'List the targets and remove nothing.' },
+      { flag: '--json', description: 'Print the sweep as one JSON object, a list per outcome.' },
     ],
     exitCodes: [
       { code: 0, meaning: 'Every selected session was swept or spared.' },
@@ -426,7 +459,7 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
   },
   diff: {
     summary: 'Text diff between two turns of a session',
-    usage: 'umbel diff <name> [--from N] [--to N]',
+    usage: 'umbel diff [--json] <name> [--from N] [--to N]',
     positionals: [{ token: 'NAME', description: 'Session name.' }],
     flags: [
       { field: 'name', arg: 'NAME', description: 'Session name; also the first positional.' },
@@ -440,21 +473,26 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
         arg: 'N',
         description: 'Target turn index; negative counts from the end. Default: the latest.',
       },
+      { flag: '--json', description: 'Print {text} instead of the bare diff.' },
     ],
   },
   capture: {
     summary: 'Capture the last N tmux pane lines',
-    usage: 'umbel capture <name> [--lines N]',
+    usage: 'umbel capture [--json] <name> [--lines N]',
     positionals: [{ token: 'NAME', description: 'Session name.' }],
     flags: [
       { field: 'name', arg: 'NAME', description: 'Session name; also the first positional.' },
       { field: 'lines', arg: 'N', description: 'Number of pane lines. Default: 100.' },
+      {
+        flag: '--json',
+        description: 'Print {text, source}; source is pane, or dead for a saved screen.',
+      },
     ],
     note: 'For watching a worker. Read its answer with umbel read, never by parsing the pane.',
   },
   logs: {
     summary: "Tail a session's event log",
-    usage: 'umbel logs <name> [--follow]',
+    usage: 'umbel logs [--json] <name> [--follow]',
     positionals: [{ token: 'NAME', description: 'Session name.' }],
     flags: [
       { field: 'name', arg: 'NAME', description: 'Session name; also the first positional.' },
@@ -463,6 +501,7 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
         description: 'Keep printing new entries. Stop with Ctrl-C.',
         also: ['-f'],
       },
+      { flag: '--json', description: 'Print {text} once. Not with --follow.' },
     ],
   },
   run: {
@@ -477,6 +516,35 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
     positionals: [],
     flags: [],
     note: 'Speaks MCP on stdio. A host launches it; it is not for interactive use.',
+  },
+  host: {
+    summary: 'Name the hosts a worker can run on (add, ls, rm)',
+    usage:
+      'umbel host add NAME --command ARGV... | umbel host ls [--json] | umbel host rm NAME [--force]',
+    positionals: [
+      { token: 'ACTION', field: 'action', description: 'add, ls or rm.' },
+      { token: 'NAME', field: 'name', description: 'The host name; local is this machine.' },
+      {
+        token: '--command ARGV...',
+        field: 'command',
+        description: 'With add: everything after it is a command that runs umbel there.',
+      },
+    ],
+    flags: [
+      { flag: '--json', description: 'With ls: print the hosts as a JSON array.' },
+      {
+        flag: '--force',
+        description:
+          "With rm: also drop the records of the host's sessions, for a host that is gone.",
+      },
+    ],
+    exitCodes: [
+      { code: 0, meaning: 'Done.' },
+      { code: 2, meaning: 'Usage error: an unknown host, a taken name, or a host still in use.' },
+    ],
+    note:
+      'A host command runs another umbel, for example `env UMBEL_STATE=/tmp/x umbel`. ' +
+      'Spawn there with umbel spawn --host NAME; every other verb follows the session.',
   },
 };
 
@@ -544,6 +612,7 @@ export interface WaitRequest {
   defaultTimeoutMs?: number;
   idleTimeoutMs?: number;
   sinceMtime?: number;
+  notificationSince?: number;
 }
 
 // PURE. Every face turns its arguments into a wait here. umbel_wait took until,
@@ -573,6 +642,7 @@ export function waitRequest(args: VerbArgs<'wait'>): WaitRequest {
   if (args.timeout !== undefined) out.defaultTimeoutMs = parseDuration(args.timeout);
   if (args.idleTimeout !== undefined) out.idleTimeoutMs = parseDuration(args.idleTimeout);
   if (args.sinceMtime !== undefined) out.sinceMtime = args.sinceMtime;
+  if (args.notificationSince !== undefined) out.notificationSince = args.notificationSince;
   return out;
 }
 // ---------------------------------------------------------------------------

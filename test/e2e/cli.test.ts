@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { readdirSync, realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -306,4 +306,26 @@ describe('cli', () => {
     const reportedRow = shown.stdout.split('\n').find((line) => line.includes(reported));
     expect(reportedRow).toContain('claude-opus-5-5');
   }, 60_000);
+  // `umbel run` started its workflow with no environment, so the run and its
+  // workers went under ~/.umbel whatever UMBEL_STATE said. HOME points into the
+  // test's own folder, so even that failure stays inside it.
+  test('run keeps its workflow under UMBEL_STATE', async () => {
+    const env = await setup();
+    const file = join(tmpDir, 'wf.yaml');
+    await writeFile(
+      file,
+      [
+        'workers:',
+        '  w:',
+        `    cwd: ${join(tmpDir, 'no-such-dir')}`,
+        'steps:',
+        '  - run: w',
+        '    prompt: hi',
+        '',
+      ].join('\n'),
+    );
+    const r = await runCli(['run', file], { ...env, HOME: join(tmpDir, 'home') });
+    expect(r.code).toBe(1);
+    expect(readdirSync(join(tmpDir, 'workflows'))).toHaveLength(1);
+  });
 });
