@@ -5,10 +5,19 @@ built. Technical design lives in [`architecture.md`](architecture.md); this is t
 
 ## What umbel is
 
-The reliable execution boundary for **one unit of agent work**. It turns a stochastic
-agent — on any provider, that might crash, that returns prose — into a clean call:
-**agent-as-a-(soon, verified-)function-call.** You hand it a task; it hands back a
-result you can branch on.
+**Umbel lets any coding agent run other agents as its subagents, whichever company makes
+them.** Your agent can start one, give it work, watch it, answer its questions, correct
+it and stop it, just as you would at the keyboard. It works the same whichever tool your
+agent runs in.
+
+An agent cannot steer another one if it cannot tell whether it has finished, is stuck or
+has died. So the promise rests on a reliable boundary around **one unit of agent work**:
+umbel turns a stochastic agent, on any provider, that might crash and that returns prose,
+into a call that hands back a result the caller can branch on.
+
+Two limits today. "Any agent" is five CLIs: claude, codex, opencode, agy and gemini, the
+last not yet proven (#149), and each new one needs an adapter. "Whichever tool" needs one
+that can connect to an MCP server or run a command.
 
 ## Where it sits
 
