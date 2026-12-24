@@ -40,6 +40,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # ratchet:oven-sh/setup-bun@v2
-      - run: sudo apt-get install -y tmux jq
+      - run: sudo apt-get install -y tmux jq bubblewrap
+      # A read-only worker runs under bubblewrap, which Ubuntu 24.04 otherwise
+      # denies the user namespace it needs.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: bun install --frozen-lockfile
       - run: bun run test:${{ matrix.suite }}
