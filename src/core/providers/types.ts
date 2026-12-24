@@ -8,21 +8,18 @@ export interface ProviderLaunchSpec {
   bin: string; // 'claude' | 'codex' | 'gemini' | absolute path
   args: string[]; // launch flags (model, allowedTools, hook config)
   env: Record<string, string>; // env vars to merge into tmux env (provider-specific)
-  // Files to materialize before launch. Exactly one of content/symlinkTo/copyFrom
-  // per entry:
-  //   • { content }   — write the bytes (provider config: .gemini/settings.json).
+  // Files to materialize before launch, all under umbel's state directory and
+  // shared by its workers, so none is removed when a worker ends. Exactly one of
+  // content/symlinkTo/copyFrom per entry:
+  //   • { content }   — write the bytes (a provider's hooks).
   //   • { symlinkTo } — symlink path → symlinkTo (share a credential, no copy).
   //   • { copyFrom }  — copy copyFrom → path; ifAbsent skips if path already exists,
   //                     and the copy is skipped silently when copyFrom is missing.
-  // `shared: true` marks umbel-managed infra OUTSIDE the worker's cwd (e.g. a
-  // per-provider CODEX_HOME): NOT recorded in meta.providerFiles and NOT removed on
-  // kill (other live workers depend on it). Default (ephemeral) files ARE tracked
-  // and cleaned on session kill. Empty for providers with inline-config flags
-  // (Claude's --settings).
+  // Empty for providers with inline-config flags (Claude's --settings).
   files: Array<
-    | { path: string; content: string; mode?: number; shared?: boolean }
-    | { path: string; symlinkTo: string; shared?: boolean }
-    | { path: string; copyFrom: string; ifAbsent?: boolean; shared?: boolean }
+    | { path: string; content: string; mode?: number }
+    | { path: string; symlinkTo: string }
+    | { path: string; copyFrom: string; ifAbsent?: boolean }
   >;
 }
 
@@ -287,6 +284,11 @@ export interface AgentProvider extends TranscriptReader {
   // spawn stop polling early when the cwd is already trusted (no dialogs
   // appear) instead of waiting out the full timeout.
   readonly readyMatch?: RegExp;
+
+  // Optional: the event that says the CLI takes prompts, for one that shows its
+  // ready screen before it does. bind.sh writes `worker-session` when the CLI's
+  // session begins. Without it readyMatch alone decides.
+  readonly readyEvent?: 'worker-session';
 
   // Optional: milliseconds the pane must stay unchanged, with readyMatch
   // holding and no dialog pending, before spawn declares the worker ready. For

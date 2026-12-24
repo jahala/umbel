@@ -117,10 +117,7 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
     scratch === null
       ? undefined
       : await readOnlyScript(d, {
-          provider: provider.name,
-          cwd,
           realCwd,
-          files: launch.files,
           env: workerEnv,
           home: homedir(),
           stateDir: stateRoot,
@@ -155,12 +152,10 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
     ...launch.args,
   ];
 
-  let providerFiles: string[] = [];
   const unwind = async (): Promise<void> => {
     await d.tmux.killSession(name, env).catch(() => undefined);
     // It holds the worker's environment until the wrapper has read it.
     await d.tmux.deleteBuffer(envBuffer, env);
-    await d.launchFiles.remove(providerFiles);
     await d.fs.rmSession(name, env).catch(() => undefined);
   };
 
@@ -169,7 +164,7 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
   try {
     if (transcript !== undefined) await d.fs.recordTranscriptPath(name, transcript, env);
     if (confined !== undefined) await d.confine.install(sessionDir, confined);
-    providerFiles = await d.launchFiles.write(launch.files);
+    await d.launchFiles.write(launch.files);
     await d.tmux.newSession(
       {
         name,
@@ -191,7 +186,6 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
       cwd,
       model: opts.model,
       provider: provider.name,
-      providerFiles,
       anonymous: opts.anonymous ?? opts.name === undefined,
       createdAt,
       repo,

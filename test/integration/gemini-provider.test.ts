@@ -1,227 +1,85 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { killSession, sendText } from '../../src/adapters/tmux.ts';
-import { GeminiProvider } from '../../src/core/providers/gemini.ts';
-import { defaultDeps } from '../../src/operations/deps.ts';
 import { kill } from '../../src/operations/kill.ts';
+import { read } from '../../src/operations/read.ts';
+import { send } from '../../src/operations/send.ts';
 import { spawn } from '../../src/operations/spawn.ts';
-import { transcriptPath } from '../../src/operations/transcript.ts';
+import { waitFor } from '../../src/operations/wait.ts';
 
-// ---------------------------------------------------------------------------
-// Test isolation
-// ---------------------------------------------------------------------------
+// A gemini worker from start to answer, over a fake in the recorded shape of
+// 0.46.0: hooks only from the file umbel points it at, and its own records.
 
-const RUN_ID = randomBytes(4).toString('hex');
+const FAKE = join(import.meta.dir, '../fixtures/fake-gemini.sh');
+const PROJECT_SETTINGS = '{"theme":"the project\'s own"}\n';
 
-let tmpDir = '';
-
-async function setup(): Promise<Record<string, string | undefined>> {
-  tmpDir = await mkdtemp(join(tmpdir(), 'umbel-gemini-test-'));
-  return { UMBEL_STATE: tmpDir };
-}
-
-function sessionName(suffix: string): string {
-  // Must pass SessionNameSchema: lowercase, starts with letter/digit
-  return `g${RUN_ID}${suffix}`;
-}
-
-const CREATED: string[] = [];
+let dir = '';
+let started: Array<{ name: string; env: Record<string, string> }> = [];
 
 afterEach(async () => {
-  await Promise.all(CREATED.splice(0).map((n) => killSession(n).catch(() => undefined)));
-  if (tmpDir) {
-    await rm(tmpDir, { recursive: true, force: true });
-    tmpDir = '';
-  }
+  for (const worker of started) await kill({ ...worker, purge: true }).catch(() => undefined);
+  started = [];
+  await rm(dir, { recursive: true, force: true });
 });
 
-// ---------------------------------------------------------------------------
-// Helper: build spawn opts for fake-gemini
-// ---------------------------------------------------------------------------
-
-const FAKE_GEMINI = join(import.meta.dir, '../fixtures/fake-gemini.sh');
-
-function makeOpts(
-  env: Record<string, string | undefined>,
-  cwd: string,
-  extra?: Partial<Parameters<typeof spawn>[0]>,
-): Parameters<typeof spawn>[0] {
-  // Use a dedicated transcript dir inside tmpDir so we control where JSONL lands.
-  const transcriptDir = join(tmpDir, 'gemini-transcripts');
-
-  // stop.sh is installed by spawn via ensureGlobalHooks; the path is predictable.
-  const hookPath = join(tmpDir, 'hooks', 'stop.sh');
-
-  return {
+async function worker(extra: Record<string, string> = {}): Promise<{
+  name: string;
+  env: Record<string, string>;
+  settings: string;
+}> {
+  dir = await mkdtemp(join(tmpdir(), 'umbel-gemini-'));
+  const cwd = join(dir, 'project');
+  const settings = join(cwd, '.gemini/settings.json');
+  await mkdir(join(cwd, '.gemini'), { recursive: true });
+  await writeFile(settings, PROJECT_SETTINGS);
+  const name = `g${randomBytes(4).toString('hex')}`;
+  const env = { UMBEL_STATE: join(dir, 'state') };
+  started.push({ name, env });
+  await spawn({
+    name,
     cwd,
     provider: 'gemini',
-    bin: FAKE_GEMINI,
-    env: {
-      ...env,
-      FAKE_GEMINI_TRANSCRIPT_DIR: transcriptDir,
-      FAKE_GEMINI_HOOK: hookPath,
-      // UMBEL_SESSION_ID is set by spawn via tmuxEnv, but fake-gemini also
-      // reads it. It arrives via the tmux session env — no extra action needed.
-    },
-    ...extra,
-  };
+    bin: FAKE,
+    env: { ...env, FAKE_GEMINI_TRANSCRIPT_DIR: join(dir, 'chats'), ...extra },
+  });
+  return { name, env, settings };
 }
 
-// Poll for a file to appear, up to a deadline.
-async function waitForFile(path: string, timeoutMs = 8000): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      await stat(path);
-      return true;
-    } catch {
-      await Bun.sleep(100);
-    }
-  }
-  return false;
+async function turn(name: string, env: Record<string, string>, prompt: string): Promise<string> {
+  const { sinceMtime } = await send({ name, prompt, env });
+  await waitFor({ name, sinceMtime, timeoutMs: 30_000, env });
+  return (await read({ name, env })).text;
 }
 
-// ---------------------------------------------------------------------------
-// settings.json is written at spawn time
-// ---------------------------------------------------------------------------
+describe('a gemini worker', () => {
+  test('answers turn after turn', async () => {
+    const { name, env } = await worker();
+    expect(await turn(name, env, 'what is 2+2')).toBe('Response to: what is 2+2');
+    expect(await turn(name, env, 'and 3+3')).toBe('Response to: and 3+3');
+  }, 90_000);
 
-describe('gemini provider — settings.json written at spawn', () => {
-  test('writes <cwd>/.gemini/settings.json with AfterAgent hook before launch', async () => {
-    const env = await setup();
-    const cwd = tmpDir;
-    const name = sessionName('s');
-    CREATED.push(name);
+  // On the real CLI a prompt typed between the two was lost (0.46.0, 2026-12-24).
+  test('is started once it takes prompts, which is later than its input box shows', async () => {
+    const { name, env } = await worker({ FAKE_GEMINI_START_S: '4' });
+    expect(await turn(name, env, 'hello')).toBe('Response to: hello');
+  }, 60_000);
 
-    await spawn(makeOpts(env, cwd, { name }));
-
-    const settingsPath = join(cwd, '.gemini', 'settings.json');
-    // File must exist right after spawn returns — operations layer wrote it.
-    expect(existsSync(settingsPath)).toBe(true);
-
-    const raw = await readFile(settingsPath, 'utf8');
-    const parsed = JSON.parse(raw) as {
-      hooks: {
-        AfterAgent: Array<{ matcher: string; hooks: Array<{ type: string; command: string }> }>;
-      };
-    };
-
-    expect(parsed.hooks).toBeDefined();
-    expect(parsed.hooks.AfterAgent).toBeDefined();
-    // Verify the hook command references umbel's stop.sh
-    const hookCmd = parsed.hooks.AfterAgent[0]?.hooks[0]?.command;
-    expect(hookCmd).toContain('stop.sh');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Send prompt → hook fires → stop file appears
-// ---------------------------------------------------------------------------
-
-describe('gemini provider — end-of-turn detection', () => {
-  test('stop event file appears after prompt is processed', async () => {
-    const env = await setup();
-    const cwd = tmpDir;
-    const name = sessionName('e');
-    CREATED.push(name);
-
-    await spawn(makeOpts(env, cwd, { name }));
-
-    await sendText(name, 'hello');
-
-    const stopPath = join(tmpDir, 'sessions', name, 'events', 'stop');
-    const found = await waitForFile(stopPath);
-    expect(found).toBe(true);
-  });
-
-  test('transcript-path file is written by hook after Stop fires', async () => {
-    const env = await setup();
-    const cwd = tmpDir;
-    const name = sessionName('tp');
-    CREATED.push(name);
-
-    await spawn(makeOpts(env, cwd, { name }));
-    await sendText(name, 'hello');
-
-    const stopPath = join(tmpDir, 'sessions', name, 'events', 'stop');
-    await waitForFile(stopPath);
-
-    const transcriptPathFile = join(tmpDir, 'sessions', name, 'events', 'transcript-path');
-    const found = await waitForFile(transcriptPathFile);
-    expect(found).toBe(true);
-
-    const transcriptPath = (await readFile(transcriptPathFile, 'utf8')).trim();
-    expect(transcriptPath.length).toBeGreaterThan(0);
-    expect(transcriptPath).toContain('.jsonl');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// transcriptPath + GeminiProvider.parseTranscript
-// ---------------------------------------------------------------------------
-
-describe('gemini provider — transcript resolution and parsing', () => {
-  test('the hook names a transcript that is there', async () => {
-    const env = await setup();
-    const cwd = tmpDir;
-    const name = sessionName('rj');
-    CREATED.push(name);
-
-    await spawn(makeOpts(env, cwd, { name }));
-    await sendText(name, 'hello');
-
-    const stopPath = join(tmpDir, 'sessions', name, 'events', 'stop');
-    await waitForFile(stopPath);
-
-    const jsonlPath = await transcriptPath(name, defaultDeps, env);
-    expect(jsonlPath).toBeTruthy();
-    expect(jsonlPath).toMatch(/\.jsonl$/);
-    expect(existsSync(jsonlPath)).toBe(true);
-  });
-
-  test('GeminiProvider.parseTranscript extracts assistant text from transcript', async () => {
-    const env = await setup();
-    const cwd = tmpDir;
-    const name = sessionName('pt');
-    CREATED.push(name);
-
-    await spawn(makeOpts(env, cwd, { name }));
-    await sendText(name, 'what is 2+2');
-
-    const stopPath = join(tmpDir, 'sessions', name, 'events', 'stop');
-    await waitForFile(stopPath);
-
-    const jsonlPath = await transcriptPath(name, defaultDeps, env);
-    const content = await readFile(jsonlPath, 'utf8');
-
-    const result = GeminiProvider.parseTranscript(content);
-    // fake-gemini.sh emits "Response to: <prompt>" as the assistant text
-    expect(result).toContain('Response to:');
-    expect(result).toContain('what is 2+2');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// kill removes settings.json
-// ---------------------------------------------------------------------------
-
-describe('gemini provider — kill cleans up settings.json', () => {
-  test('kill removes <cwd>/.gemini/settings.json', async () => {
-    const env = await setup();
-    const cwd = tmpDir;
-    const name = sessionName('k');
-    // Not pushed to CREATED — kill under test handles cleanup.
-
-    await spawn(makeOpts(env, cwd, { name }));
-
-    const settingsPath = join(cwd, '.gemini', 'settings.json');
-    expect(existsSync(settingsPath)).toBe(true);
-
+  test("leaves the project's own gemini settings as they were, alive and killed", async () => {
+    const { name, env, settings } = await worker();
+    expect(await readFile(settings, 'utf8')).toBe(PROJECT_SETTINGS);
     await kill({ name, env });
+    expect(await readFile(settings, 'utf8')).toBe(PROJECT_SETTINGS);
+  }, 60_000);
 
-    expect(existsSync(settingsPath)).toBe(false);
-  });
+  test('a turn the API refused fails the wait with the reason it gave', async () => {
+    const { name, env } = await worker({ FAKE_GEMINI_REFUSE: 'You exceeded your quota.' });
+    const { sinceMtime } = await send({ name, prompt: 'hello', env });
+    expect(await waitFor({ name, sinceMtime, timeoutMs: 30_000, env })).toMatchObject({
+      stopped: false,
+      reason: 'provider-error',
+      message: 'You exceeded your quota.',
+    });
+  }, 60_000);
 });

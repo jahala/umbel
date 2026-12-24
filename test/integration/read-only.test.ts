@@ -5,8 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../../src/adapters/exec.ts';
 import { repoPaths } from '../../src/adapters/git.ts';
-import { killSession, paneState } from '../../src/adapters/tmux.ts';
-import { ReadOnlyUnavailableError } from '../../src/core/errors.ts';
+import { killSession } from '../../src/adapters/tmux.ts';
 import { read } from '../../src/operations/read.ts';
 import { send } from '../../src/operations/send.ts';
 import { type SpawnOpts, spawn } from '../../src/operations/spawn.ts';
@@ -136,17 +135,6 @@ describe('spawn --read-only', () => {
       env: opts.env,
     });
     expect(await Bun.file(join(linked, 'written.txt')).exists()).toBe(true);
-  });
-
-  // gemini reads its hooks from the directory it works in, so umbel itself
-  // would have to write there.
-  test('a provider whose own files go in the repository is refused by name', async () => {
-    const { linked } = await repository();
-    const opts = options(linked, 'true', { provider: 'gemini' });
-    await expect(spawn(opts)).rejects.toThrow(/'gemini'.*\.gemini\/settings\.json/s);
-    await expect(spawn(opts)).rejects.toBeInstanceOf(ReadOnlyUnavailableError);
-    expect(await Bun.file(join(linked, '.gemini/settings.json')).exists()).toBe(false);
-    expect((await paneState(opts.name ?? '', opts.env)).exists).toBe(false);
   });
 
   test('a worker whose directory holds the home directory is refused', async () => {

@@ -80,13 +80,12 @@ describe('CodexProvider.buildLaunch', () => {
     const spec = launch();
     const hooks = spec.files.find((f) => f.path === join(CODEX_HOME, 'hooks.json'));
     expect(hooks).toBeDefined();
-    expect(hooks?.shared).toBe(true);
     expect(spec.files.some((f) => f.path.startsWith('/home/user/project'))).toBe(false);
   });
 
   test('auth.json is symlinked from the user CODEX_HOME (shared, no secret copy)', () => {
     const auth = launch().files.find((f) => f.path === join(CODEX_HOME, 'auth.json'));
-    expect(auth).toMatchObject({ symlinkTo: join(USER_CODEX_HOME, 'auth.json'), shared: true });
+    expect(auth).toMatchObject({ symlinkTo: join(USER_CODEX_HOME, 'auth.json') });
   });
 
   test('config.toml is copied from the user CODEX_HOME if absent (model/endpoint/MCP)', () => {
@@ -94,7 +93,6 @@ describe('CodexProvider.buildLaunch', () => {
     expect(cfg).toMatchObject({
       copyFrom: join(USER_CODEX_HOME, 'config.toml'),
       ifAbsent: true,
-      shared: true,
     });
   });
 

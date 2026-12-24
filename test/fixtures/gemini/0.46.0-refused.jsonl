@@ -1,0 +1,8 @@
+{"sessionId":"f0383277-eb17-461c-b1f0-28d3e5a7e5ee","projectHash":"2da674d283d4adbc8e9ba77747aba114042c306a4f03340a541470d5e13a25db","startTime":"2026-12-24T22:02:21.831Z","lastUpdated":"2026-12-24T22:02:21.831Z","kind":"main"}
+{"$set":{"messages":[{"id":"d04923d38bb0f6017037e74183378ef4","timestamp":"2026-12-24T22:02:21.831Z","type":"user","content":[{"text":"<session_context>\nThis is the Gemini CLI. We are setting up the context for our chat.\nToday's date is Thursday, December 24, 2026 (formatted according to the user's locale).\nMy operating system is: darwin\nThe project's temporary directory is: /home/user/.gemini/tmp/cwd\n- **Workspace Directories:**\n  - /work\n- **Directory Structure:**\n\nShowing up to 200 items (files + folders).\n\n/work/\n├───a.txt\n└───.gemini/\n    └───settings.json\n\n\n</session_context>"}]}],"lastUpdated":"2026-12-24T22:02:21.831Z"}}
+{"id":"cafc796a-512e-4ca2-ade5-92943303d3fa","timestamp":"2026-12-24T22:02:23.943Z","type":"user","content":[{"text":"do the work"}]}
+{"$set":{"lastUpdated":"2026-12-24T22:02:23.944Z"}}
+{"id":"81c20f6d-0a59-4391-9368-8653dcbea1d3","timestamp":"2026-12-24T22:02:23.987Z","type":"error","content":"[API Error: {\"error\":{\"code\":400,\"message\":\"You exceeded your current quota, please check your plan and billing details.\",\"status\":\"RESOURCE_EXHAUSTED\"}}]"}
+{"$set":{"lastUpdated":"2026-12-24T22:02:23.988Z"}}
+{"id":"5be4089b-1b15-4a57-8010-7b0773fc8ea2","timestamp":"2026-12-24T22:02:23.988Z","type":"info","content":"This request failed. Press F12 for diagnostics, or run /settings and change \"Error Verbosity\" to full for full details."}
+{"$set":{"lastUpdated":"2026-12-24T22:02:23.988Z"}}

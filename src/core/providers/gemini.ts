@@ -53,13 +53,11 @@ function extractGeminiSignInCause(pane: string): string | undefined {
 // GeminiProvider
 // ---------------------------------------------------------------------------
 
-// NOTE: Gemini has no `--settings '<inline-json>'` equivalent (unlike Claude).
-// The only way to install hooks is to write `<cwd>/.gemini/settings.json` to
-// disk before launch. The operations layer writes the file (via launchSpec.files)
-// and removes it on session kill (via meta.providerFiles). This overwrites any
-// existing project-level `.gemini/settings.json` — known v3 limitation; user's
-// existing project settings are not merged. Document before widening to shared
-// codebases.
+// gemini takes hooks from its settings files alone, and 0.46.0 runs none from a
+// project's own `.gemini/settings.json`. GEMINI_CLI_SYSTEM_DEFAULTS_PATH names the
+// file it reads first, so umbel keeps its hooks in its own state directory: the
+// user's and the project's settings are neither touched nor replaced, and their
+// hooks are added to umbel's.
 export const GeminiProvider: AgentProvider = {
   ...geminiTranscript,
 
@@ -71,26 +69,20 @@ export const GeminiProvider: AgentProvider = {
 
   stopEventName: 'AfterAgent',
 
-  // Gemini 0.44's TUI shows a folder-trust prompt on first launch in a fresh
-  // cwd (verified against the real binary): "Do you trust the files in this
-  // folder?" with options 1. Trust folder / 2. Trust parent / 3. Don't. Default
-  // ● is option 1 (trust this folder) — a single Enter accepts it, which also
-  // enables hook/MCP/settings loading for the dir. The "update available"
-  // notice is a non-interactive info box (no dismissal). Wording ("the files in
-  // this folder") differs from claude/codex, so it needs its own matcher.
-  //
-  // No readyMatch: gemini's welcome banner ("Gemini CLI v…", "Tips for getting
-  // started") renders ABOVE the trust dialog in the same frame, so a
-  // banner-based readyMatch could short-circuit before the dialog is dismissed.
-  // So the startup loop polls to its timeout, watching for the sign-in panel,
-  // which paints after the trust dialog is answered (umbel#166). Correct, only
-  // slower; a verified main-UI readyMatch would make it fast.
-  //
-  // NOTE: gemini must already be authenticated (a one-time `gemini` → Sign in
-  // with Google). On an unauthenticated machine an auth-method prompt appears
-  // AFTER trust; umbel does not auto-dismiss it (completing OAuth needs a
-  // browser, and silently picking an auth method is a poor default).
-  startupDialogs: [{ match: /trust the files in this folder/i, keys: ['Enter'] }],
+  // BeforeAgent fires when a submitted prompt begins a turn.
+  turnStartEvent: 'turn-start',
+
+  // The input box shows up to seconds before gemini takes prompts, and one typed
+  // meanwhile is lost. Its SessionStart hook fires once it does. The sign-in panel
+  // can still replace the box just after it first shows, hence the settle window.
+  readyMatch: /^\s*[>*]\s+Type your message or @path\/to\/file\s*$/m,
+  readyEvent: 'worker-session',
+  readySettleMs: 1500,
+  // gemini takes an Enter that comes right behind pasted text as part of the text.
+  submitDelayMs: 750,
+
+  optionDialog: /^[\s│]*● \d+\. /m,
+
   // 0.46.0 opens on this menu when it has no credentials and when a credential
   // refresh fails; the failure is a row of the menu, which signInCause reads
   // (umbel#166).
@@ -98,38 +90,38 @@ export const GeminiProvider: AgentProvider = {
   signInCause: extractGeminiSignInCause,
 
   buildLaunch(opts): ProviderLaunchSpec {
-    const settingsPath = join(opts.cwd, '.gemini', 'settings.json');
-
-    // timeout is in milliseconds, unlike codex. matcher "*" is the only value
-    // AfterAgent supports, and Notification takes none.
+    // timeout is in milliseconds, unlike codex. A matcher is optional.
     const run = (name: string, command: string): unknown[] => [
-      { type: 'command', command, name, timeout: 60000 },
+      { hooks: [{ type: 'command', command, name, timeout: 60000 }] },
     ];
-    const settingsJson = JSON.stringify({
-      hooks: {
-        AfterAgent: [{ matcher: '*', hooks: run('umbel-stop', opts.hooks.stopScriptPath) }],
-        // notification_type ToolPermission fires when gemini shows a permission
-        // prompt (0.44.0).
-        Notification: [{ hooks: run('umbel-notify', opts.hooks.notifyScriptPath) }],
-      },
-    });
+    const defaults = join(opts.stateDir, 'gemini', 'system-defaults.json');
 
-    const args: string[] = [];
-    if (opts.unattended === true) {
-      // gemini is the only provider with a separate escape for the workspace
-      // trust prompt, and it needs it: every fleet worktree is a brand-new
-      // directory, so trust would be asked on the first launch of every worker.
-      args.push('--approval-mode', 'yolo', '--skip-trust');
-    }
-    if (opts.model !== undefined) {
-      args.push('--model', opts.model);
-    }
+    // umbel starts a worker where it was told to, so the question whether to trust
+    // the folder is already answered. The dialog restarts the CLI, and types over
+    // whatever was sent meanwhile.
+    const args = ['--skip-trust'];
+    if (opts.unattended === true) args.push('--approval-mode', 'yolo');
+    if (opts.model !== undefined) args.push('--model', opts.model);
 
     return {
       bin: 'gemini',
       args,
-      env: {},
-      files: [{ path: settingsPath, content: settingsJson }],
+      env: { GEMINI_CLI_SYSTEM_DEFAULTS_PATH: defaults },
+      files: [
+        {
+          path: defaults,
+          content: JSON.stringify({
+            hooks: {
+              // Names the transcript and binds the worker's own session id, so a
+              // gemini that this one starts, which reads the same file, is ignored.
+              SessionStart: run('umbel-bind', opts.hooks.bindScriptPath),
+              BeforeAgent: run('umbel-turn-start', opts.hooks.turnStartScriptPath),
+              AfterAgent: run('umbel-stop', opts.hooks.stopScriptPath),
+              Notification: run('umbel-notify', opts.hooks.notifyScriptPath),
+            },
+          }),
+        },
+      ],
     };
   },
 };

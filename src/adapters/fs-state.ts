@@ -245,7 +245,7 @@ export async function logSent(name: string, env: Env = {}): Promise<number> {
 
 // umbel typed a prompt and the worker took it. Every provider gets this mark, so
 // a turn reads open from the send until the next stop even where the CLI
-// reports no turn start of its own (codex, gemini, agy). It carries the moment
+// reports no turn start of its own (codex, agy). It carries the moment
 // before typing: a turn can stop before send has confirmed it, and a later mark
 // would read that worker busy for good.
 export async function markSent(name: string, typedAt: number, env: Env = {}): Promise<void> {

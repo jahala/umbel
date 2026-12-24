@@ -7,7 +7,6 @@ import {
   writeRules,
 } from '../core/confine.ts';
 import { ReadOnlyUnavailableError } from '../core/errors.ts';
-import type { ProviderLaunchSpec } from '../core/providers/types.ts';
 import type { Deps } from './deps.ts';
 
 // The script that holds a worker to reading, tried once before anything is made
@@ -16,16 +15,13 @@ import type { Deps } from './deps.ts';
 export async function readOnlyScript(
   d: Deps,
   worker: {
-    provider: string;
-    cwd: string;
     realCwd: string;
-    files: ProviderLaunchSpec['files'];
     env: Record<string, string>;
     home: string;
     stateDir: string;
   },
 ): Promise<string> {
-  const { env, cwd, realCwd } = worker;
+  const { env, realCwd } = worker;
   const [[home = worker.home], [stateDir = worker.stateDir], open, repository] = await Promise.all([
     d.confine.realPaths([worker.home]),
     d.confine.realPaths([worker.stateDir]),
@@ -46,14 +42,6 @@ export async function readOnlyScript(
   const rules = writeRules({ home, homeEntries, open, repository, stateDir });
   if (repository.some((path) => mayWrite(rules, path))) {
     throw new ReadOnlyUnavailableError(`${realCwd} lies in umbel's own state, ${stateDir}`);
-  }
-  const inTree = worker.files.find(
-    ({ path }) => within(path, cwd) && !mayWrite(rules, `${realCwd}${path.slice(cwd.length)}`),
-  );
-  if (inTree !== undefined) {
-    throw new ReadOnlyUnavailableError(
-      `provider '${worker.provider}' keeps its settings in the directory it works in (${inTree.path})`,
-    );
   }
 
   const script = confineScript(d.confine.platform, rules);

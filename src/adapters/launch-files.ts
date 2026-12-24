@@ -1,4 +1,4 @@
-import { access, copyFile, mkdir, symlink, unlink, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { ProviderLaunchSpec } from '../core/providers/types.ts';
 
@@ -26,24 +26,7 @@ async function writeOne(file: LaunchFile): Promise<void> {
   }
 }
 
-// Writes what a provider needs on disk before its CLI starts, and returns the
-// paths that belong to this worker alone, for `remove` when it is killed. What
-// was written before a failure is taken away again.
-export async function write(files: readonly LaunchFile[]): Promise<string[]> {
-  const own: string[] = [];
-  try {
-    for (const file of files) {
-      await writeOne(file);
-      if (file.shared !== true) own.push(file.path);
-    }
-  } catch (err) {
-    await remove(own);
-    throw err;
-  }
-  return own;
-}
-
-// Best effort: a file already gone never blocks a kill.
-export async function remove(paths: readonly string[]): Promise<void> {
-  for (const path of paths) await unlink(path).catch(() => undefined);
+// Writes what a provider needs on disk before its CLI starts.
+export async function write(files: readonly LaunchFile[]): Promise<void> {
+  for (const file of files) await writeOne(file);
 }

@@ -37,7 +37,6 @@ function makeSession(name: string): Session {
     cwd: '/tmp/test',
     model: 'sonnet',
     provider: 'claude',
-    providerFiles: [],
     anonymous: false,
     createdAt: Date.now(),
     repo: null,

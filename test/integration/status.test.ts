@@ -392,7 +392,7 @@ describe('status — state', () => {
     expect((await entryOf(name, env))?.state).toBe('alive');
   });
 
-  // codex, gemini and agy report no turn start, so umbel's own send is the
+  // codex and agy report no turn start, so umbel's own send is the
   // signal: a turn is open from the prompt umbel typed until the next stop. A
   // cloud box stays awake only while a worker is busy, so without this a codex
   // box would sleep in the middle of a turn.

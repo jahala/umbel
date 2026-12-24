@@ -71,15 +71,15 @@ Eliminates the known hazard of umbel overwriting a user's `<cwd>/.codex/hooks.js
   write/symlink/copy (symlink/copy are idempotent so the shared home
   is safely re-materialized by every worker).
 - **Codex provider** (`core/providers/codex.ts`): `buildLaunch` emits
-  `env.CODEX_HOME = <stateDir>/codex-home` plus three `shared` files there —
+  `env.CODEX_HOME = <stateDir>/codex-home` plus three files there —
   `hooks.json` (content), `auth.json` (`symlinkTo` the user's CODEX_HOME), `config.toml`
   (`copyFrom` ifAbsent). No more `<cwd>/.codex/hooks.json`. spawn injects `stateDir`
   and `userCodexHome` (= `$CODEX_HOME ?? ~/.codex`).
 - **Reserved env** (`operations/spawn.ts`): the worker's `CODEX_HOME` is applied as
   reserved provider launch env (after operational + `--env`), so umbel always owns it
   — a stray `--env CODEX_HOME` can't silently re-break worktree hooks.
-- **Shared-infra semantics**: `shared` files are set up idempotently, NOT recorded in
-  `meta.providerFiles`, NOT removed on kill (other live workers depend on them).
+- **Shared-infra semantics**: the files are set up idempotently and NOT removed on kill
+  (other live workers depend on them).
 - **Tests**: codex unit (`buildLaunch` → codex-home shape), codex integration
   (symlink/copy/shared lifecycle against an isolated fake user-CODEX_HOME), the
   reserved-env precedence test, and the gated real-binary worktree + plain codex

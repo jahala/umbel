@@ -42,10 +42,6 @@ export async function kill(opts: KillOpts): Promise<void> {
 
   await d.tmux.killSession(opts.name, env);
 
-  // Provider-written files live in the project cwd, not in the session
-  // directory, so they go whether or not the tombstone stays.
-  if (meta !== undefined) await d.launchFiles.remove(meta.providerFiles);
-
   if (opts.purge === true) {
     // The launch wrapper writes events/exit as the worker goes down, which is
     // after the session is torn down; removing the directory first would race
