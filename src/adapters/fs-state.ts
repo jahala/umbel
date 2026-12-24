@@ -1,10 +1,24 @@
-import { appendFile, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import {
+  appendFile,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Env } from '../core/env.ts';
 import { SessionNotFoundError } from '../core/errors.ts';
+import { mapLimit } from '../core/map-limit.ts';
 import type { DeadEvent, ExitRecord, Session } from '../core/types.ts';
 import { DeadEventSchema, ExitRecordSchema, SessionSchema } from '../core/types.ts';
+import { isRunning } from './procs.ts';
 
 // ---------------------------------------------------------------------------
 // Path helpers — all accept env explicitly, no direct process.env reads
@@ -23,22 +37,156 @@ export function eventsDir(name: string, env: Env = {}): string {
 }
 
 // ---------------------------------------------------------------------------
-// ensureSessionDir
+// The event files: what the hooks, umbel and the launch wrapper write there
 // ---------------------------------------------------------------------------
 
-export async function ensureSessionDir(name: string, env: Env = {}): Promise<void> {
-  await mkdir(eventsDir(name, env), { recursive: true });
+// stop: a turn ended. turn-start: a submitted prompt began one. sent: umbel
+// typed a prompt (its mtime is the moment before typing). notification: the
+// worker asked for something. input-reported: a wait told its caller about the
+// notification of that mtime. log: one line per event. The rest hold a value.
+export type EventFile =
+  | 'stop'
+  | 'turn-start'
+  | 'sent'
+  | 'notification'
+  | 'input-reported'
+  | 'log'
+  | 'transcript-path'
+  | 'session-id'
+  | 'worker-session'
+  | 'quota';
+
+export function eventPath(name: string, event: EventFile, env: Env = {}): string {
+  return join(eventsDir(name, env), event);
+}
+
+// A file's mtime in ms, 0 when it does not exist.
+export async function fileMtime(path: string): Promise<number> {
+  try {
+    return (await stat(path)).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+// The path with its symlinks resolved, undefined when nothing is there.
+export async function realPath(path: string): Promise<string | undefined> {
+  return await realpath(path).catch(() => undefined);
+}
+
+// The newest mtime among a path and, for a directory, its entries: an append
+// changes the file and not the directory. 0 when absent.
+export async function newestMtime(path: string): Promise<number> {
+  const own = await fileMtime(path);
+  if (own === 0) return 0;
+  const entries = await readdir(path).catch(() => []);
+  const mtimes = await Promise.all(entries.map((entry) => fileMtime(join(path, entry))));
+  return Math.max(own, ...mtimes);
+}
+
+// When an event last happened, 0 when it never has.
+export async function eventMtime(name: string, event: EventFile, env: Env = {}): Promise<number> {
+  return await fileMtime(eventPath(name, event, env));
+}
+
+// What an event file holds, '' when it does not exist.
+export async function readEvent(name: string, event: EventFile, env: Env = {}): Promise<string> {
+  return await readFile(eventPath(name, event, env), 'utf8').catch(() => '');
+}
+
+// A file umbel does not own (a transcript), undefined when it does not exist.
+export async function readTextFile(path: string): Promise<string | undefined> {
+  try {
+    return await readFile(path, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw err;
+  }
+}
+
+// The newest bytes of a transcript. status asks every live worker which model it
+// runs and whether a request is in flight, and a codex rollout can run to
+// hundreds of megabytes; both answers are written at the end of a turn, so the
+// tail is enough. A partial first line parses to nothing and is skipped by the
+// providers' line readers (umbel#69).
+const TRANSCRIPT_TAIL_BYTES = 256 * 1024;
+
+export async function readTextTail(
+  path: string,
+  maxBytes = TRANSCRIPT_TAIL_BYTES,
+): Promise<string | undefined> {
+  const file = Bun.file(path);
+  if (!(await file.exists())) return undefined;
+  return await file.slice(Math.max(0, file.size - maxBytes)).text();
+}
+
+// Takes a name for one spawn and answers how to let go of it, or undefined while
+// another spawn holds it. The file is created by one of them only, and holds the
+// spawn's pid so that one that was killed does not hold the name for good.
+export async function claimName(
+  name: string,
+  env: Env = {},
+): Promise<(() => Promise<void>) | undefined> {
+  const path = join(stateDir(env), 'spawning', name);
+  const take = (): Promise<boolean> =>
+    writeFile(path, `${process.pid}`, { flag: 'wx' }).then(
+      () => true,
+      (err: NodeJS.ErrnoException) => {
+        if (err.code === 'EEXIST') return false;
+        throw err;
+      },
+    );
+  await mkdir(join(stateDir(env), 'spawning'), { recursive: true });
+  let taken = await take();
+  if (!taken) {
+    const holder = await readTextFile(path);
+    if (holder !== undefined && (holder === '' || isRunning(Number(holder)))) return undefined;
+    await rm(path, { force: true });
+    taken = await take();
+  }
+  return taken ? () => rm(path, { force: true }) : undefined;
+}
+
+// Write an event file with a given mtime, so the mark carries the moment it is
+// about and not the moment umbel got round to it.
+async function markAt(name: string, event: EventFile, atMs: number, env: Env): Promise<void> {
+  const path = eventPath(name, event, env);
+  await writeFile(path, '');
+  await utimes(path, atMs / 1000, atMs / 1000);
 }
 
 // ---------------------------------------------------------------------------
-// writeJson — atomic temp-then-rename
+// createSession: an empty record for a new worker
+// ---------------------------------------------------------------------------
+
+// A name can be used again once its worker is gone, and everything the last one
+// left would answer for the new one: its death, its transcript, and the session
+// id its hooks were bound to, which would silence every stop of the new worker.
+export async function createSession(name: string, env: Env = {}): Promise<void> {
+  await rmSession(name, env);
+  await mkdir(eventsDir(name, env), { recursive: true });
+}
+
+// The transcript of a worker whose output umbel itself records (agy).
+export async function recordTranscriptPath(
+  name: string,
+  path: string,
+  env: Env = {},
+): Promise<void> {
+  await writeFile(eventPath(name, 'transcript-path', env), `${path}\n`);
+}
+
+// ---------------------------------------------------------------------------
+// writeJson: whole or not at all
 // ---------------------------------------------------------------------------
 
 // A reader of a state file is a separate umbel invocation with no lock to take,
-// so the file has to appear whole or not at all.
-async function writeJson(dir: string, file: string, value: unknown): Promise<void> {
-  const tmp = join(dir, `.${file}.tmp.${Date.now()}`);
-  await writeFile(tmp, JSON.stringify(value, null, 2), 'utf8');
+// so the file is written beside its target and renamed over it. The random part
+// keeps two writers in one millisecond out of each other's file.
+export async function writeJson(dir: string, file: string, value: unknown): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  const tmp = join(dir, `.${file}.tmp.${randomBytes(4).toString('hex')}`);
+  await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
   await rename(tmp, join(dir, file));
 }
 
@@ -75,20 +223,32 @@ export async function readMeta(name: string, env: Env = {}): Promise<Session> {
 // the writer got there before it existed.
 
 export async function writeDead(name: string, event: DeadEvent, env: Env = {}): Promise<void> {
-  const dir = eventsDir(name, env);
-  await mkdir(dir, { recursive: true });
-  await writeJson(dir, 'dead', DeadEventSchema.parse(event));
+  await writeJson(eventsDir(name, env), 'dead', DeadEventSchema.parse(event));
 }
 
-// umbel typed a prompt that starts a turn. Every provider gets this mark, so a
-// turn reads open from the send until the next stop even where the CLI reports
-// no turn start of its own (codex, gemini, agy). The log line keeps the event
-// timeline whole.
-export async function markSent(name: string, env: Env = {}): Promise<void> {
-  const dir = eventsDir(name, env);
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, 'sent'), '');
-  await appendFile(join(dir, 'log'), `${BigInt(Date.now()) * 1_000_000n} sent\n`);
+// umbel is about to type into the worker. The line goes in before the text, so
+// the log stays in the order things happened however fast the turn is.
+export async function logSent(name: string, typedAt: number, env: Env = {}): Promise<void> {
+  await appendFile(eventPath(name, 'log', env), `${BigInt(typedAt) * 1_000_000n} sent\n`);
+}
+
+// umbel typed a prompt and the worker took it. Every provider gets this mark, so
+// a turn reads open from the send until the next stop even where the CLI
+// reports no turn start of its own (codex, gemini, agy). It carries the moment
+// before typing: a turn can stop before send has confirmed it, and a later mark
+// would read that worker busy for good.
+export async function markSent(name: string, typedAt: number, env: Env = {}): Promise<void> {
+  await markAt(name, 'sent', typedAt, env);
+}
+
+// A wait told its caller about the notification written at `notifiedAt`.
+export async function markInputReported(
+  name: string,
+  notifiedAt: number,
+  env: Env = {},
+): Promise<void> {
+  // Rounded up: a file system can keep the mtime coarser than it was read.
+  await markAt(name, 'input-reported', Math.ceil(notifiedAt), env);
 }
 
 // null when the worker has not been found dead, or when the record on disk is
@@ -104,7 +264,7 @@ export async function readDead(name: string, env: Env = {}): Promise<DeadEvent |
 }
 
 // ---------------------------------------------------------------------------
-// readExit / clearExit — events/exit, written by the launch wrapper
+// readExit: events/exit, written by the launch wrapper
 // ---------------------------------------------------------------------------
 
 // null while the worker runs, and when the record is unreadable.
@@ -116,12 +276,6 @@ export async function readExit(name: string, env: Env = {}): Promise<ExitRecord 
   } catch {
     return null;
   }
-}
-
-// A name spawned again keeps its tombstone, and a record left from the last
-// worker would otherwise answer for the new one if it dies unrecorded.
-export async function clearExit(name: string, env: Env = {}): Promise<void> {
-  await rm(join(eventsDir(name, env), 'exit'), { force: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -136,6 +290,8 @@ export async function rmSession(name: string, env: Env = {}): Promise<void> {
 // listSessionNames — sorted alphabetically
 // ---------------------------------------------------------------------------
 
+const READ_AT_ONCE = 64;
+
 export async function listSessionNames(env: Env = {}): Promise<string[]> {
   const sessionsRoot = join(stateDir(env), 'sessions');
   let entries: string[];
@@ -145,13 +301,8 @@ export async function listSessionNames(env: Env = {}): Promise<string[]> {
     return [];
   }
 
-  const names: string[] = [];
-  for (const entry of entries) {
-    const metaPath = join(sessionsRoot, entry, 'meta.json');
-    const exists = await Bun.file(metaPath).exists();
-    if (exists) {
-      names.push(entry);
-    }
-  }
-  return names.sort();
+  const recorded = await mapLimit(entries, READ_AT_ONCE, (entry) =>
+    Bun.file(join(sessionsRoot, entry, 'meta.json')).exists(),
+  );
+  return entries.filter((_, i) => recorded[i]).sort();
 }

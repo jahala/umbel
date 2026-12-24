@@ -2,9 +2,12 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { eventPath } from '../../src/adapters/fs-state.ts';
 import { ClaudeProvider } from '../../src/core/providers/claude.ts';
 import { CodexProvider } from '../../src/core/providers/codex.ts';
+import type { Session } from '../../src/core/types.ts';
 import { send } from '../../src/operations/send.ts';
+import { recordedSession } from '../support/session.ts';
 
 // ---------------------------------------------------------------------------
 // send() must thread the provider's submitDelayMs into tmux.sendText so the
@@ -27,31 +30,20 @@ afterEach(async () => {
 });
 
 async function makeDeps(provider: string, calls: SendTextCall[]) {
-  const eventsDir = await mkdtemp(join(tmpdir(), 'umbel-send-delay-'));
-  DIRS.push(eventsDir);
-  return {
-    fs: {
-      // send() reads meta to learn the provider, and computes eventsDir for
-      // the stop and turn-start mtime snapshots.
-      readMeta: async () => ({ name: 's', cwd: '/tmp', provider, jsonlPath: null }),
-      eventsDir: () => eventsDir,
-      // A send that opens a turn marks it, as the real adapter does.
-      markSent: async () => {
-        await writeFile(join(eventsDir, 'sent'), '');
-      },
+  const env = { UMBEL_STATE: await mkdtemp(join(tmpdir(), 'umbel-send-delay-')) };
+  DIRS.push(env.UMBEL_STATE);
+  await recordedSession('s', env, { provider: provider as Session['provider'] });
+  const tmux = {
+    paneState: async () => ({ exists: true, dead: false }),
+    sendText: async (name: string, text: string, opts?: { submitDelayMs?: number }) => {
+      calls.push({ name, text, opts });
+      // The submitted prompt started a turn: the provider's hook touches it.
+      await writeFile(eventPath('s', 'turn-start', env), '');
     },
-    tmux: {
-      // Liveness is read from the worker's pane, not its session.
-      paneState: async () => ({ exists: true, dead: false }),
-      sendText: async (name: string, text: string, opts?: { submitDelayMs?: number }) => {
-        calls.push({ name, text, ...(opts !== undefined ? { opts } : {}) });
-        // The submitted prompt started a turn: the provider's hook touches it.
-        await writeFile(join(eventsDir, 'turn-start'), '');
-      },
-      // The prompt was taken: nothing pending, so send confirms and returns.
-      capturePane: async () => '• Working\n',
-    },
+    // The prompt was taken: nothing pending, so send confirms and returns.
+    capturePane: async () => '• Working\n',
   };
+  return { env, deps: { tmux } as never };
 }
 
 describe('send — submitDelayMs threading', () => {
@@ -60,8 +52,7 @@ describe('send — submitDelayMs threading', () => {
     await send({
       name: 's',
       prompt: 'hello',
-      env: { UMBEL_STATE: '/tmp/x' },
-      deps: (await makeDeps('codex', calls)) as never,
+      ...(await makeDeps('codex', calls)),
     });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.text).toBe('hello');
@@ -75,8 +66,7 @@ describe('send — submitDelayMs threading', () => {
     await send({
       name: 's',
       prompt: 'hi',
-      env: { UMBEL_STATE: '/tmp/x' },
-      deps: (await makeDeps('claude', calls)) as never,
+      ...(await makeDeps('claude', calls)),
     });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.opts?.submitDelayMs).toBe(ClaudeProvider.submitDelayMs);

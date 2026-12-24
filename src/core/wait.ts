@@ -1,127 +1,120 @@
-import type { WaitCondition } from './types.ts';
+import { z } from 'zod';
+import { parseDuration } from './duration.ts';
 
 // ---------------------------------------------------------------------------
-// Wake sources — symbolic. The operations layer resolves stop-event → path.
+// WaitCondition: what a wait on one worker is waiting for
 // ---------------------------------------------------------------------------
+//
+// One format for the code and for a workflow's YAML:
+//   stop                       the worker's turn ended
+//   { file: PATH }             the file exists
+//   { pattern: REGEX }         the pane shows it
+//   { timeout: 10m }           this long has passed
+//   { any: [...] }             one of them holds
+//   { all: [...] }             every one of them holds
 
-export type WakeSource =
-  | { kind: 'stop-event'; session: string }
-  | { kind: 'file'; path: string }
-  | { kind: 'pattern'; session: string }
-  | { kind: 'timer'; ms: number };
+export type WaitCondition =
+  | 'stop'
+  | { file: string }
+  | { pattern: string }
+  | { timeout: number }
+  | { any: WaitCondition[] }
+  | { all: WaitCondition[] };
 
-// ---------------------------------------------------------------------------
-// WaitContext — pure snapshot provided by the operations layer at evaluate time
-// ---------------------------------------------------------------------------
-
-export interface WaitContext {
-  fileMtime: (path: string) => number;
-  fileExists: (path: string) => boolean;
-  paneText: (session: string) => string;
-  startedAt: number;
-  now: number;
-}
-
-// ---------------------------------------------------------------------------
-// CompiledWait — evaluate is pure given a WaitContext snapshot
-// ---------------------------------------------------------------------------
-
-export interface CompiledWait {
-  evaluate: (ctx: WaitContext) => boolean;
-  wakeSources: WakeSource[];
-}
-
-// ---------------------------------------------------------------------------
-// compile — pure, no I/O
-// ---------------------------------------------------------------------------
-
-export function compile(cond: WaitCondition): CompiledWait {
-  switch (cond.kind) {
-    case 'stop': {
-      const { session, sinceMtime } = cond;
-      return {
-        wakeSources: [{ kind: 'stop-event', session }],
-        evaluate: (ctx) => ctx.fileMtime(`sessions/${session}/events/stop`) > sinceMtime,
-      };
-    }
-
-    case 'file': {
-      const { path } = cond;
-      return {
-        wakeSources: [{ kind: 'file', path }],
-        evaluate: (ctx) => ctx.fileExists(path),
-      };
-    }
-
-    case 'pattern': {
-      const { session, regex } = cond;
-      const re = new RegExp(regex);
-      return {
-        wakeSources: [{ kind: 'pattern', session }],
-        evaluate: (ctx) => re.test(ctx.paneText(session)),
-      };
-    }
-
-    case 'timeout': {
-      const { ms } = cond;
-      return {
-        wakeSources: [{ kind: 'timer', ms }],
-        evaluate: (ctx) => ctx.now - ctx.startedAt >= ms,
-      };
-    }
-
-    case 'all': {
-      const children = cond.conditions.map(compile);
-      return {
-        wakeSources: children.flatMap((c) => c.wakeSources),
-        evaluate: (ctx) => children.every((c) => c.evaluate(ctx)),
-      };
-    }
-
-    case 'any': {
-      const children = cond.conditions.map(compile);
-      return {
-        wakeSources: children.flatMap((c) => c.wakeSources),
-        evaluate: (ctx) => children.some((c) => c.evaluate(ctx)),
-      };
-    }
+function isRegex(text: string): boolean {
+  try {
+    new RegExp(text);
+    return true;
+  } catch {
+    return false;
   }
 }
 
-// ---------------------------------------------------------------------------
-// hasTimeout — tree walk to detect any timeout variant
-// ---------------------------------------------------------------------------
+export const PatternSchema = z
+  .string()
+  .min(1)
+  .refine(isRegex, (text) => ({ message: `'${text}' is not a valid regular expression` }));
 
-function hasTimeout(cond: WaitCondition): boolean {
-  if (cond.kind === 'timeout') return true;
-  if (cond.kind === 'all' || cond.kind === 'any') {
-    return cond.conditions.some(hasTimeout);
+const DurationSchema = z.string().transform((text, ctx) => {
+  try {
+    return parseDuration(text);
+  } catch (err) {
+    ctx.addIssue({ code: 'custom', message: err instanceof Error ? err.message : String(err) });
+    return z.NEVER;
   }
-  return false;
+});
+
+const FORMS = 'stop, {file: PATH}, {pattern: REGEX}, {timeout: 10m}, {any: [...]} or {all: [...]}';
+
+export const WaitConditionSchema: z.ZodType<WaitCondition, z.ZodTypeDef, unknown> = z.lazy(() =>
+  z.union(
+    [
+      z.literal('stop'),
+      z.object({ file: z.string().min(1) }).strict(),
+      z.object({ pattern: PatternSchema }).strict(),
+      z.object({ timeout: DurationSchema }).strict(),
+      z.object({ any: z.array(WaitConditionSchema).min(1) }).strict(),
+      z.object({ all: z.array(WaitConditionSchema).min(1) }).strict(),
+    ],
+    { errorMap: () => ({ message: `a wait condition is ${FORMS}` }) },
+  ),
+);
+
+// ---------------------------------------------------------------------------
+// Evaluation: pure, over what the operations layer has read
+// ---------------------------------------------------------------------------
+
+export interface WaitFacts {
+  // The worker stopped after the wait's baseline.
+  stopped: boolean;
+  existing: ReadonlySet<string>;
+  pane: string;
+  elapsedMs: number;
 }
 
-// ---------------------------------------------------------------------------
-// applyDefaultTimeout — wrap in any[original, timeout] if no timeout present
-// ---------------------------------------------------------------------------
+export type ConditionReason = 'stop' | 'file' | 'pattern' | 'timeout';
 
-export function applyDefaultTimeout(cond: WaitCondition, defaultMs: number): WaitCondition {
-  if (hasTimeout(cond)) return cond;
-  return {
-    kind: 'any',
-    conditions: [cond, { kind: 'timeout', ms: defaultMs }],
-  };
+// PURE. The condition that holds, or undefined while none does. When a timeout
+// and something else hold at once, the something else is named: the worker got
+// there.
+export function metBy(condition: WaitCondition, facts: WaitFacts): ConditionReason | undefined {
+  if (condition === 'stop') return facts.stopped ? 'stop' : undefined;
+  if ('file' in condition) return facts.existing.has(condition.file) ? 'file' : undefined;
+  if ('pattern' in condition) {
+    return new RegExp(condition.pattern).test(facts.pane) ? 'pattern' : undefined;
+  }
+  if ('timeout' in condition) return facts.elapsedMs >= condition.timeout ? 'timeout' : undefined;
+  const children = 'any' in condition ? condition.any : condition.all;
+  const met = children.map((child) => metBy(child, facts));
+  if ('all' in condition && met.includes(undefined)) return undefined;
+  return met.find((reason) => reason !== undefined && reason !== 'timeout') ?? met.find(Boolean);
 }
 
-// ---------------------------------------------------------------------------
-// deadlineOf: the time after which the condition holds whatever else happens
-// ---------------------------------------------------------------------------
+// PURE. The files a condition names, and whether it reads the pane.
+export function readsOf(condition: WaitCondition): { files: string[]; pane: boolean } {
+  if (condition === 'stop' || 'timeout' in condition) return { files: [], pane: false };
+  if ('file' in condition) return { files: [condition.file], pane: false };
+  if ('pattern' in condition) return { files: [], pane: true };
+  const children = ('any' in condition ? condition.any : condition.all).map(readsOf);
+  return { files: children.flatMap((c) => c.files), pane: children.some((c) => c.pane) };
+}
 
-// PURE. A timeout ends the wait on its own at the top or inside `any`. Inside
-// `all` it only asks for time to have passed alongside the rest, so it sets no
-// deadline.
-export function deadlineOf(cond: WaitCondition): number | undefined {
-  if (cond.kind === 'timeout') return cond.ms;
-  if (cond.kind !== 'any') return undefined;
-  const deadlines = cond.conditions.map(deadlineOf).filter((ms): ms is number => ms !== undefined);
+// PURE. The time after which the condition holds whatever else happens: a
+// timeout on its own or inside `any`. Inside `all` a timeout only asks for time
+// to have passed alongside the rest, so it sets no deadline.
+export function deadlineOf(condition: WaitCondition): number | undefined {
+  if (condition === 'stop') return undefined;
+  if ('timeout' in condition) return condition.timeout;
+  if (!('any' in condition)) return undefined;
+  const deadlines = condition.any.map(deadlineOf).filter((ms) => ms !== undefined);
   return deadlines.length === 0 ? undefined : Math.min(...deadlines);
+}
+
+// PURE. The condition with every path in it rewritten.
+export function mapPaths(condition: WaitCondition, to: (path: string) => string): WaitCondition {
+  if (condition === 'stop') return condition;
+  if ('file' in condition) return { file: to(condition.file) };
+  if ('any' in condition) return { any: condition.any.map((c) => mapPaths(c, to)) };
+  if ('all' in condition) return { all: condition.all.map((c) => mapPaths(c, to)) };
+  return condition;
 }

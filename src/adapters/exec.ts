@@ -6,6 +6,13 @@ export interface RunOpts {
   // child of its own holding the pipe, and the caller must still answer
   // (umbel#98, umbel#153).
   timeoutMs?: number;
+  // What the command reads on stdin. Without it stdin is closed, since a child
+  // that inherits it can swallow input meant for umbel's own caller.
+  input?: string;
+}
+
+export class NoAnswerError extends Error {
+  override name = 'NoAnswerError';
 }
 
 export interface Executed {
@@ -21,7 +28,7 @@ export async function execute(argv: readonly string[], opts?: RunOpts): Promise<
   const proc = Bun.spawn([...argv], {
     cwd: opts?.cwd,
     env: opts?.env,
-    stdin: 'ignore',
+    stdin: opts?.input === undefined ? 'ignore' : new TextEncoder().encode(opts.input),
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -42,7 +49,7 @@ export async function execute(argv: readonly string[], opts?: RunOpts): Promise<
       const raced = await Promise.race([answered, bound]);
       if (raced === undefined) {
         proc.kill('SIGKILL');
-        throw new Error(
+        throw new NoAnswerError(
           `command did not answer within ${opts.timeoutMs / 1000}s: ${argv.join(' ')}`,
         );
       }

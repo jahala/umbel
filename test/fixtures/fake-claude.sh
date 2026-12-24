@@ -70,6 +70,16 @@
 #   FAKE_CLAUDE_IGNORE_FIRST_ENTER optional count of submitted prompts that start
 #                         no turn, as when claude loses the submitting Enter after
 #                         a paste and the text sits in its input box (umbel#121)
+#   FAKE_CLAUDE_HOLD_ENTERS optional count of Enters ignored while the prompt sits
+#                         in the input box, as 2.1.358 does when the submitting
+#                         Enter lands during its startup; the next Enter takes it
+#   FAKE_CLAUDE_NO_TURN_START optional, 1 = the turn runs and says so on the pane,
+#                         but the UserPromptSubmit hook never reports: a hook that
+#                         outlasts send's window on a loaded machine
+#   FAKE_CLAUDE_ASK       optional, tool names with commas between: mid-turn show the
+#                         permission dialog of each in turn, fire
+#                         FAKE_CLAUDE_NOTIFY_HOOK and wait for the key that answers
+#                         it, which starts no turn of its own
 #   FAKE_CLAUDE_USAGE     optional, a JSON usage object recorded on the turn's
 #                         final assistant entry, as real claude records one
 #   FAKE_CLAUDE_MODEL     optional, the model recorded on that entry
@@ -172,6 +182,8 @@ IGNORE_FIRST_ENTER="${FAKE_CLAUDE_IGNORE_FIRST_ENTER:-0}"
 LIMIT_FILE="${FAKE_CLAUDE_LIMIT_FILE:-}"
 LIMIT_MS="${FAKE_CLAUDE_LIMIT_MS:-0}"
 NOTIFY_HOOK="${FAKE_CLAUDE_NOTIFY_HOOK:-}"
+HOLD_ENTERS="${FAKE_CLAUDE_HOLD_ENTERS:-0}"
+ASK_TOOL="${FAKE_CLAUDE_ASK:-}"
 USAGE_JSON="${FAKE_CLAUDE_USAGE:-}"
 USAGE_FIELDS=''
 if [[ -n "$USAGE_JSON" ]]; then USAGE_FIELDS=",\"usage\":${USAGE_JSON}"; fi
@@ -296,6 +308,20 @@ write_turn() {
       fi
       exec sleep 600
     fi
+  fi
+
+  # One dialog per tool, the next one up the moment the last is answered. A
+  # dialog acts on a single key, as 2.1.358's does: a digit picks that option, an
+  # Enter takes the highlighted one.
+  if [[ -n "$ASK_TOOL" ]]; then
+    local tool answer
+    for tool in ${ASK_TOOL//,/ }; do
+      printf ' %s command\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n' "$tool"
+      printf '{"session_id":"%s","hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission to use %s"}' \
+        "${SESSION_ID}" "$tool" | bash "$NOTIFY_HOOK"
+      IFS= read -rsn1 answer
+      printf '\033[2J\033[H%s answered: %s\n' "$tool" "${answer:-Enter}"
+    done
   fi
 
   # The account's usage limit: claude prints the dialog and waits there, firing
@@ -424,6 +450,13 @@ while IFS= read -r line || [[ -n "${line:-}" ]]; do
     IGNORE_FIRST_ENTER=$((IGNORE_FIRST_ENTER - 1))
     continue
   fi
+  # The prompt stays in the input box, drawn between two rules as 2.1.358 draws
+  # it, until an Enter past the ignored ones takes it.
+  while [[ "$HOLD_ENTERS" -gt 0 ]]; do
+    printf '────────────────────\n❯ %s\n────────────────────\n  ⏵⏵ auto mode on\n' "$line"
+    HOLD_ENTERS=$((HOLD_ENTERS - 1))
+    IFS= read -r _
+  done
   # A /clear starts a new session: claude mints a new id, fires SessionStart
   # (bind.sh rebind, umbel#118), and writes every later turn to a new
   # transcript, leaving the previous one untouched (umbel#141).
@@ -434,6 +467,10 @@ while IFS= read -r line || [[ -n "${line:-}" ]]; do
     fire_session_start clear
     continue
   fi
-  fire_turn_start
+  if [[ "${FAKE_CLAUDE_NO_TURN_START:-}" == "1" ]]; then
+    printf '✶ Infusing…\n────────────────────\n❯ \n────────────────────\n  ⏵⏵ auto mode on · esc to interrupt\n'
+  else
+    fire_turn_start
+  fi
   write_turn "${line:-}"
 done

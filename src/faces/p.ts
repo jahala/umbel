@@ -1,35 +1,27 @@
 import type { Env } from '../core/env.ts';
-import {
-  SessionDeadError,
-  SessionNotFoundError,
-  WaitTimeoutError,
-  WorkerBlockedError,
-} from '../core/errors.ts';
+import { SessionNotFoundError } from '../core/errors.ts';
+import { LOCAL_HOST, resolveHost } from '../core/host.ts';
 import { generateSessionName } from '../core/id.ts';
-import { getProvider } from '../core/providers/registry.ts';
-import { type EnvValue, SessionNameSchema } from '../core/types.ts';
+import type { EnvValue } from '../core/types.ts';
 import type { Deps } from '../operations/deps.ts';
 import { defaultDeps } from '../operations/deps.ts';
-import { kill } from '../operations/kill.ts';
-import { resolveTranscriptContent } from '../operations/resolve-transcript.ts';
-import { send } from '../operations/send.ts';
-import { spawn } from '../operations/spawn.ts';
-import { waitFor } from '../operations/wait.ts';
-
-// ---------------------------------------------------------------------------
-// PModeOpts / PModeResult
-// ---------------------------------------------------------------------------
+import { killEverywhere, spawnOn, verbsFor } from '../operations/remote.ts';
+import { runTurn } from '../operations/run-turn.ts';
 
 export interface PModeOpts {
   prompt: string;
+  // Continue this session, or start it when it does not exist yet.
   name?: string;
+  // Continue this session, which must exist.
   resume?: string;
   cwd: string;
   provider?: string;
   model?: string;
   allowedTools?: string;
+  permissionMode?: string;
+  unattended?: boolean;
   workerEnv?: Record<string, EnvValue>;
-  outputFormat: 'text' | 'json';
+  host?: string;
   timeoutMs?: number;
   env?: Env;
   bin?: string;
@@ -39,168 +31,60 @@ export interface PModeOpts {
 
 export interface PModeResult {
   text: string;
-  jsonlPath: string;
   sessionName: string;
 }
 
-// ---------------------------------------------------------------------------
-// runP
-// ---------------------------------------------------------------------------
-
+// `umbel -p`: one prompt in, the answer out. A session the caller named stays
+// for the next call. One it did not name is killed, and removed once it has
+// answered; after a failure its record stays, since that is all that says why.
 export async function runP(opts: PModeOpts): Promise<PModeResult> {
   const env = opts.env ?? {};
-  const deps = opts.deps;
+  const { deps } = opts;
   const d = { ...defaultDeps, ...deps };
-  const timeoutMs = opts.timeoutMs ?? 30 * 60 * 1000;
+  const wanted = opts.resume ?? opts.name;
+  const name = wanted ?? generateSessionName('anon');
+  const anonymous = wanted === undefined;
 
-  let sessionName: string;
-  let anonymous = false;
-  // sessionCwd is the cwd of the running claude process — used later to resolve
-  // the transcript path when it isn't already cached in meta.
-  let sessionCwd: string;
-  // spawnSinceMs is the timestamp captured before tmux launched the worker. It
-  // bounds codex's rollout search when transcript-path isn't available.
-  let spawnSinceMs: number;
-
-  if (opts.resume !== undefined) {
-    const session = await d.fs.readMeta(opts.resume, env);
-    sessionName = session.name;
-    sessionCwd = session.cwd;
-    spawnSinceMs = session.createdAt;
-    anonymous = false;
-  } else if (opts.name !== undefined) {
-    const name = opts.name;
-    let existing: Awaited<ReturnType<typeof d.fs.readMeta>> | undefined;
-    try {
-      existing = await d.fs.readMeta(name, env);
-    } catch (err) {
-      if (!(err instanceof SessionNotFoundError)) throw err;
-    }
-    if (existing !== undefined) {
-      sessionName = existing.name;
-      sessionCwd = existing.cwd;
-      spawnSinceMs = existing.createdAt;
-    } else {
-      const spawnOpts = {
-        name,
-        cwd: opts.cwd,
-        anonymous: false as const,
-        env,
-        provider: opts.provider,
-        model: opts.model,
-        allowedTools: opts.allowedTools,
-        workerEnv: opts.workerEnv,
-        bin: opts.bin,
-        deps,
-      };
-      const result = await spawn(spawnOpts);
-      sessionName = result.session.name;
-      sessionCwd = result.session.cwd;
-      spawnSinceMs = result.session.createdAt;
-    }
-    anonymous = false;
-  } else {
-    const anonName = generateSessionName('anon');
-    const spawnOpts = {
-      name: anonName,
+  if (opts.resume === undefined && (anonymous || !(await exists(name, env, deps)))) {
+    const host = resolveHost(opts.host, await d.hostState.readHosts(env));
+    await spawnOn(host, {
+      name,
       cwd: opts.cwd,
-      anonymous: true as const,
+      anonymous,
       env,
       provider: opts.provider,
       model: opts.model,
       allowedTools: opts.allowedTools,
+      permissionMode: opts.permissionMode,
+      unattended: opts.unattended,
       workerEnv: opts.workerEnv,
       bin: opts.bin,
       deps,
-    };
-    const result = await spawn(spawnOpts);
-    sessionName = result.session.name;
-    sessionCwd = result.session.cwd;
-    spawnSinceMs = result.session.createdAt;
-    anonymous = true;
+    });
   }
 
-  const killOpts = {
-    name: sessionName,
-    env,
-    deps,
-  };
-
-  // Anonymous sessions are killed on any exit path; named sessions persist.
+  let answered = false;
   try {
-    const sendResult = await send({
-      name: sessionName,
-      prompt: opts.prompt,
-      env,
-      deps,
-    });
-    const sinceMtime = sendResult.sinceMtime;
-
-    const condition = {
-      kind: 'stop' as const,
-      session: SessionNameSchema.parse(sessionName),
-      sinceMtime,
-    };
-
-    const waitResult = await waitFor({
-      name: sessionName,
-      condition,
-      sinceMtime,
-      defaultTimeoutMs: timeoutMs,
-      env,
-      signal: opts.signal,
-      deps,
-    });
-
-    if (waitResult.reason === 'aborted') {
-      const err = new Error('Aborted');
-      err.name = 'AbortError';
-      throw err;
-    }
-
-    if (waitResult.reason === 'timeout') {
-      throw new WaitTimeoutError(condition);
-    }
-    if (waitResult.reason === 'dead') {
-      throw new SessionDeadError(sessionName, 'worker exited before completing its turn');
-    }
-    if (waitResult.reason === 'input') {
-      throw new WorkerBlockedError(sessionName, waitResult.message ?? 'awaiting user input');
-    }
-    if (waitResult.reason === 'idle') {
-      throw new WorkerBlockedError(sessionName, waitResult.message ?? 'idle');
-    }
-
-    // Real claude doesn't write the transcript until first message arrives, so
-    // jsonlPath isn't known at spawn time. After Stop, the hook payload's
-    // transcript_path landed in events/transcript-path (see stop.sh).
-    // For command-based providers (exportTranscript), there is no on-disk path.
-    const sessionMeta = await d.fs.readMeta(sessionName, env);
-    const provider = getProvider(sessionMeta.provider);
-    const content = await resolveTranscriptContent({
-      name: sessionName,
-      cwd: sessionCwd,
-      sinceMs: spawnSinceMs,
-      provider,
-      env,
-      deps,
-    });
-    const text = provider.parseTranscript(content);
-    // resolveTranscriptContent (file branch) persists jsonlPath into meta on first
-    // resolve — re-read to get the updated value. Command-based providers have no
-    // on-disk path, so set '' in that case.
-    const updatedMeta = await d.fs.readMeta(sessionName, env);
-    const jsonlPath = provider.exportTranscript !== undefined ? '' : (updatedMeta.jsonlPath ?? '');
-
+    const verbs = await verbsFor(name, env, deps);
+    const { prompt, timeoutMs, signal } = opts;
+    await runTurn(verbs, { name, prompt, timeoutMs, signal, env, deps });
+    const { text } = await verbs.read({ name, env, deps });
+    answered = true;
+    return { text, sessionName: name };
+  } finally {
     if (anonymous) {
-      await kill(killOpts).catch(() => undefined);
+      await killEverywhere({ names: [name], purge: answered, env, deps }).catch(() => undefined);
     }
+  }
+}
 
-    return { text, jsonlPath, sessionName };
+async function exists(name: string, env: Env, deps?: Partial<Deps>): Promise<boolean> {
+  if ((await verbsFor(name, env, deps)).host !== LOCAL_HOST) return true;
+  try {
+    await { ...defaultDeps, ...deps }.fs.readMeta(name, env);
+    return true;
   } catch (err) {
-    if (anonymous) {
-      await kill(killOpts).catch(() => undefined);
-    }
+    if (err instanceof SessionNotFoundError) return false;
     throw err;
   }
 }

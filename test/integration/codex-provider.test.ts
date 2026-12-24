@@ -6,11 +6,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { CodexProvider } from '../../src/core/providers/codex.ts';
+import { defaultDeps } from '../../src/operations/deps.ts';
 import { kill } from '../../src/operations/kill.ts';
-import { resolveJsonlPath } from '../../src/operations/resolve-jsonl.ts';
 import { send } from '../../src/operations/send.ts';
 import { spawn } from '../../src/operations/spawn.ts';
 import { status } from '../../src/operations/status.ts';
+import { transcriptPath } from '../../src/operations/transcript.ts';
 import { waitFor } from '../../src/operations/wait.ts';
 
 // ---------------------------------------------------------------------------
@@ -65,7 +66,6 @@ function makeSpawnOpts(
   cwd: string,
   extra?: Partial<Parameters<typeof spawn>[0]>,
 ): Parameters<typeof spawn>[0] {
-  const hookPath = join(tmpDir, 'hooks', 'stop.sh');
   return {
     cwd,
     provider: 'codex',
@@ -74,8 +74,6 @@ function makeSpawnOpts(
       ...env,
       // fake-codex.sh writes its JSONL here instead of $CODEX_HOME/sessions/...
       FAKE_CODEX_JSONL_DIR: cwd,
-      // fake-codex.sh fires this script when a turn completes
-      FAKE_CODEX_HOOK: hookPath,
     },
     ...extra,
   };
@@ -154,7 +152,7 @@ describe('codex-provider — CODEX_HOME hook delivery', () => {
 // ---------------------------------------------------------------------------
 
 describe('codex-provider — end-to-end turn', () => {
-  test('send prompt → Stop hook fires → resolveJsonlPath returns transcript', async () => {
+  test('send prompt → Stop hook fires → the transcript is on disk', async () => {
     const env = await setup();
     const cwd = await mkdtemp(join(tmpdir(), 'umbel-codex-cwd-'));
     const name = sessionName('e2e');
@@ -164,17 +162,11 @@ describe('codex-provider — end-to-end turn', () => {
 
       const { sinceMtime } = await send({ name, prompt: 'hello codex', env });
 
-      const result = await waitFor({ name, sinceMtime, env, defaultTimeoutMs: 15_000 });
+      const result = await waitFor({ name, sinceMtime, env, timeoutMs: 15_000 });
       expect(result.stopped).toBe(true);
       expect(result.reason).toBe('stop');
 
-      const jsonlPath = await resolveJsonlPath({
-        name,
-        cwd,
-        sinceMs: session.createdAt,
-        provider: CodexProvider,
-        env,
-      });
+      const jsonlPath = await transcriptPath(name, defaultDeps, env);
       expect(jsonlPath.length).toBeGreaterThan(0);
       expect(existsSync(jsonlPath)).toBe(true);
     } finally {
@@ -192,16 +184,10 @@ describe('codex-provider — end-to-end turn', () => {
       CREATED.push(session.name);
 
       const { sinceMtime } = await send({ name, prompt, env });
-      const result = await waitFor({ name, sinceMtime, env, defaultTimeoutMs: 15_000 });
+      const result = await waitFor({ name, sinceMtime, env, timeoutMs: 15_000 });
       expect(result.stopped).toBe(true);
 
-      const jsonlPath = await resolveJsonlPath({
-        name,
-        cwd,
-        sinceMs: session.createdAt,
-        provider: CodexProvider,
-        env,
-      });
+      const jsonlPath = await transcriptPath(name, defaultDeps, env);
       const content = await readFile(jsonlPath, 'utf8');
 
       const parsed = CodexProvider.parseTranscript(content);

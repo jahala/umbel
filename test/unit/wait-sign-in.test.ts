@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ensureSessionDir, writeMeta } from '../../src/adapters/fs-state.ts';
+import { createSession, writeMeta } from '../../src/adapters/fs-state.ts';
 import { SessionSchema } from '../../src/core/types.ts';
 import { waitFor } from '../../src/operations/wait.ts';
 
@@ -29,7 +29,7 @@ describe('waitFor: a worker at its sign-in screen', () => {
     const env = { UMBEL_STATE: tmpDir };
     try {
       const name = 'signed-out';
-      await ensureSessionDir(name, env);
+      await createSession(name, env);
       await writeMeta(
         name,
         SessionSchema.parse({
@@ -37,7 +37,6 @@ describe('waitFor: a worker at its sign-in screen', () => {
           cwd: '/tmp',
           anonymous: false,
           createdAt: Date.now(),
-          jsonlPath: null,
           provider: 'gemini',
         }),
         env,
@@ -47,7 +46,7 @@ describe('waitFor: a worker at its sign-in screen', () => {
       const result = await waitFor({
         name,
         env,
-        defaultTimeoutMs: 20_000,
+        timeoutMs: 20_000,
         deps: {
           tmux: {
             paneState: async () => ({ exists: true, dead: false }),
@@ -74,7 +73,7 @@ describe('waitFor: a worker at its sign-in screen', () => {
     const env = { UMBEL_STATE: tmpDir };
     try {
       const name = 'auth-failed';
-      await ensureSessionDir(name, env);
+      await createSession(name, env);
       await writeMeta(
         name,
         SessionSchema.parse({
@@ -82,7 +81,6 @@ describe('waitFor: a worker at its sign-in screen', () => {
           cwd: '/tmp',
           anonymous: false,
           createdAt: Date.now(),
-          jsonlPath: null,
           provider: 'gemini',
         }),
         env,
@@ -91,7 +89,7 @@ describe('waitFor: a worker at its sign-in screen', () => {
       const result = await waitFor({
         name,
         env,
-        defaultTimeoutMs: 20_000,
+        timeoutMs: 20_000,
         deps: {
           tmux: {
             paneState: async () => ({ exists: true, dead: false }),
@@ -117,7 +115,7 @@ describe('waitFor: a worker at its sign-in screen', () => {
     const env = { UMBEL_STATE: tmpDir };
     try {
       const name = 'working';
-      await ensureSessionDir(name, env);
+      await createSession(name, env);
       await writeMeta(
         name,
         SessionSchema.parse({
@@ -125,7 +123,6 @@ describe('waitFor: a worker at its sign-in screen', () => {
           cwd: '/tmp',
           anonymous: false,
           createdAt: Date.now(),
-          jsonlPath: null,
           provider: 'gemini',
         }),
         env,
@@ -134,7 +131,7 @@ describe('waitFor: a worker at its sign-in screen', () => {
       const result = await waitFor({
         name,
         env,
-        defaultTimeoutMs: 1_500,
+        timeoutMs: 1_500,
         deps: {
           tmux: {
             paneState: async () => ({ exists: true, dead: false }),

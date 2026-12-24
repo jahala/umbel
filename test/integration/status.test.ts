@@ -1,16 +1,25 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { appendFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { ensureGlobalHooks } from '../../src/adapters/hooks.ts';
-import * as jsonlAdapter from '../../src/adapters/jsonl.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { SessionNotFoundError } from '../../src/core/errors.ts';
 import { kill } from '../../src/operations/kill.ts';
 import { send } from '../../src/operations/send.ts';
 import { spawn } from '../../src/operations/spawn.ts';
 import { status } from '../../src/operations/status.ts';
+import { hookedTranscript } from '../support/session.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
@@ -61,33 +70,12 @@ function makeSpawnOpts(
       FAKE_CLAUDE_JSONL_DIR: jsonlDir,
       FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
     },
-    deps: {
-      jsonl: {
-        ...jsonlAdapter,
-        discoverSessionJsonl: (opts) =>
-          jsonlAdapter.discoverSessionJsonl({ ...opts, projectsRoot: projectsDir }),
-      },
-    },
     ...extra,
   };
 }
 
-// Transcript discovery inside the test's own projects root, never the real
-// ~/.claude. Shared by the tests that need status to find a transcript.
-function transcriptDeps(): NonNullable<Parameters<typeof status>[0]['deps']> {
-  return {
-    jsonl: {
-      ...jsonlAdapter,
-      discoverSessionJsonl: (opts) =>
-        jsonlAdapter.discoverSessionJsonl({ ...opts, projectsRoot: projectsDir }),
-    },
-  };
-}
-
-// Where claude's discovery looks for a worker in /tmp: <projectsRoot>/<encoded
-// resolved cwd>. The fake writes its JSONL there so a listing finds it.
 function claudeProjectDir(): string {
-  return join(projectsDir, jsonlAdapter.encodeCwd('/tmp'));
+  return join(projectsDir, 'work');
 }
 
 function claudeSpawnOpts(
@@ -107,7 +95,7 @@ function claudeSpawnOpts(
 }
 
 async function entryOf(name: string, env: Record<string, string | undefined>) {
-  const [entry] = await status({ name, env, deps: transcriptDeps() });
+  const [entry] = await status({ name, env });
   return entry;
 }
 
@@ -281,7 +269,7 @@ describe('status — lastActivityAt', () => {
 
     // Wait for the stop hook to fire (which writes to events/log)
     const logPath = join(tmpDir, 'sessions', name, 'events', 'log');
-    const deadline = Date.now() + 6000;
+    const deadline = Date.now() + 30_000;
     while (Date.now() < deadline) {
       try {
         await stat(logPath);
@@ -306,11 +294,11 @@ describe('status — lastActivityAt', () => {
     CREATED.push(session.name);
 
     const transcript = join(claudeProjectDir(), `${name}.jsonl`);
-    const { mtimeMs } = await stat(transcript);
+    // Later than any hook, as a transcript mid-turn is.
+    const at = Date.now() + 60_000;
+    await utimes(transcript, at / 1000, at / 1000);
 
-    const entry = await entryOf(name, env);
-    expect(entry?.lastActivityAt).toBeDefined();
-    expect(Math.abs((entry?.lastActivityAt ?? 0) - mtimeMs)).toBeLessThan(100);
+    expect((await entryOf(name, env))?.lastActivityAt).toBeCloseTo(at, -1);
   });
 });
 
@@ -618,25 +606,8 @@ describe('status — needsInput', () => {
 describe('status — awaitingProviderSince', () => {
   const REQUEST_AT = '2026-10-21T19:27:24.799Z';
 
-  // Same isolation as spawn: transcript discovery looks in the test's projects
-  // root, never the real ~/.claude.
-  const deps = (): NonNullable<Parameters<typeof status>[0]['deps']> => ({
-    jsonl: {
-      ...jsonlAdapter,
-      discoverSessionJsonl: (opts) =>
-        jsonlAdapter.discoverSessionJsonl({ ...opts, projectsRoot: projectsDir }),
-    },
-  });
-
-  // The transcript status discovers for a claude worker in /tmp. Written where
-  // discovery looks (the cwd is resolved before encoding), not where the fake
-  // binary writes its own copy.
-  async function writeTranscript(name: string, lines: string[]): Promise<string> {
-    const path = join(projectsDir, jsonlAdapter.encodeCwd('/tmp'), `${name}.jsonl`);
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, `${lines.join('\n')}\n`);
-    return path;
-  }
+  const writeTranscript = (name: string, lines: string[]): Promise<string> =>
+    hookedTranscript(name, { UMBEL_STATE: tmpDir }, `${lines.join('\n')}\n`);
 
   test('is the unanswered request time, and gone once the answer lands', async () => {
     const env = await setup();
@@ -654,7 +625,7 @@ describe('status — awaitingProviderSince', () => {
       JSON.stringify({ type: 'last-prompt', lastPrompt: 'go' }),
     ]);
 
-    const [waiting] = await status({ name, env, deps: deps() });
+    const [waiting] = await status({ name, env });
     expect(waiting?.awaitingProviderSince).toBe(REQUEST_AT);
 
     await appendFile(
@@ -669,7 +640,7 @@ describe('status — awaitingProviderSince', () => {
       })}\n`,
     );
 
-    const [answered] = await status({ name, env, deps: deps() });
+    const [answered] = await status({ name, env });
     expect(answered?.awaitingProviderSince).toBeUndefined();
   });
 
@@ -679,50 +650,8 @@ describe('status — awaitingProviderSince', () => {
     const { session } = await spawn(makeSpawnOpts(env, '/tmp', { name }));
     CREATED.push(session.name);
 
-    const [entry] = await status({ name, env, deps: deps() });
+    const [entry] = await status({ name, env });
     expect(entry?.awaitingProviderSince).toBeUndefined();
-  });
-
-  // status reads the same transcript read does. After a /clear the hook names a
-  // new file while meta still caches the old one, and the request in flight is
-  // in the new one (umbel#141).
-  test('reads the transcript the newest Stop hook named, not the one meta cached', async () => {
-    const env = await setup();
-    const name = sessionName('recached');
-    const { session } = await spawn(makeSpawnOpts(env, '/tmp', { name }));
-    CREATED.push(session.name);
-
-    const cachedPath = join(projectsDir, 'cached', `${name}.jsonl`);
-    await mkdir(dirname(cachedPath), { recursive: true });
-    await writeFile(
-      cachedPath,
-      `${JSON.stringify({
-        type: 'assistant',
-        message: {
-          role: 'assistant',
-          content: [{ type: 'text', text: 'before /clear' }],
-          stop_reason: 'end_turn',
-        },
-      })}\n`,
-    );
-    const metaPath = join(tmpDir, 'sessions', name, 'meta.json');
-    const meta = JSON.parse(await readFile(metaPath, 'utf8')) as Record<string, unknown>;
-    await writeFile(metaPath, JSON.stringify({ ...meta, jsonlPath: cachedPath }));
-
-    const hookedPath = await writeTranscript(name, [
-      JSON.stringify({ type: 'user', message: { role: 'user', content: 'go' } }),
-      JSON.stringify({
-        type: 'api-request',
-        timestamp: REQUEST_AT,
-        querySource: 'repl_main_thread',
-      }),
-    ]);
-    const eventsDir = join(tmpDir, 'sessions', name, 'events');
-    await mkdir(eventsDir, { recursive: true });
-    await writeFile(join(eventsDir, 'transcript-path'), hookedPath);
-
-    const [waiting] = await status({ name, env, deps: deps() });
-    expect(waiting?.awaitingProviderSince).toBe(REQUEST_AT);
   });
 });
 

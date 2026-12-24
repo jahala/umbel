@@ -345,7 +345,7 @@ describe('git reads never disturb a commit in the worker tree', () => {
 // reads a dead worker's workspace, which says what it left behind.
 describe('status reads a workspace only where it will be shown', () => {
   test('a dead session: not for the live listing, yes for --all and by name', async () => {
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
+    const { createSession, writeMeta } = await import('../../src/adapters/fs-state.ts');
     const git = await import('../../src/adapters/git.ts');
     const { SessionSchema } = await import('../../src/core/types.ts');
     const root = await mkdtemp(join(tmpdir(), 'umbel-ws-dead-'));
@@ -355,7 +355,7 @@ describe('status reads a workspace only where it will be shown', () => {
         UMBEL_TMUX_SOCKET: `umbel-test-ws-${randomBytes(3).toString('hex')}`,
       };
       const name = 'ws-dead';
-      await ensureSessionDir(name, env);
+      await createSession(name, env);
       await writeMeta(
         name,
         SessionSchema.parse({
@@ -363,7 +363,6 @@ describe('status reads a workspace only where it will be shown', () => {
           cwd: root,
           anonymous: false,
           createdAt: Date.now(),
-          jsonlPath: null,
         }),
         env,
       );

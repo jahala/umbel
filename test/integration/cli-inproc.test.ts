@@ -7,29 +7,12 @@
  *
  * The CLI face reads UMBEL_STATE via getCliEnv; beforeAll points it at an
  * isolated tmpdir so these in-proc runs never write to the real ~/.umbel.
- *
- * Coverage targets:
- * - --help, --version, bare invocation (no state)
- * - Unknown verb → exit 2
- * - spawn --name INVALID → exit 2 (UmbelUsageError path)
- * - send missing args → exit 2 (usage error)
- * - wait missing --file → exit 2 (usage error)
- * - wait missing --pattern → exit 2 (usage error)
- * - wait --until file --timeout → timeout → exit 124
- * - wait --until pattern → pattern condition
- * - status / ls → happy path + no sessions
- * - kill happy path + --purge
- * - read happy path + null jsonlPath
- * - capture happy path
- * - logs happy path
- * - errorExitCode: AbortError → 130, WaitTimeoutError → 124, UmbelUsageError → 2
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as jsonlAdapter from '../../src/adapters/jsonl.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { runCli } from '../../src/faces/cli.ts';
 
@@ -69,6 +52,28 @@ afterAll(async () => {
     tmpDir = '';
   }
 });
+
+// The CLI launches the fake claude, which writes the arguments it was given to
+// the file `body` gets.
+async function withFakeClaude(body: (argvFile: string) => Promise<void>): Promise<void> {
+  const argvFile = join(tmpDir, 'argv');
+  const bin = join(tmpDir, 'claude');
+  await writeFile(
+    bin,
+    `#!/bin/bash\nprintf '%s\\n' "$@" > '${argvFile}'\n` +
+      `export FAKE_CLAUDE_JSONL_DIR='${projectsDir}' FAKE_CLAUDE_HOOK='${join(tmpDir, 'hooks', 'stop.sh')}'\n` +
+      `exec '${join(import.meta.dir, '../fixtures/fake-claude.sh')}' "$@"\n`,
+    { mode: 0o755 },
+  );
+  const saved = process.env.UMBEL_CLAUDE_BIN;
+  process.env.UMBEL_CLAUDE_BIN = bin;
+  try {
+    await body(argvFile);
+  } finally {
+    if (saved === undefined) delete process.env.UMBEL_CLAUDE_BIN;
+    else process.env.UMBEL_CLAUDE_BIN = saved;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // stdout/stderr capture
@@ -297,6 +302,19 @@ describe('cli — wait usage errors', () => {
     expect(stderr).toContain('--pattern');
   });
 
+  test.each([
+    [['--until', 'bogus'], 'bogus'],
+    [['--until', 'pattern', '--pattern', '('], 'not a valid regular expression'],
+    [['--timeout', 'soon'], 'soon'],
+    [['--since', 'yesterday'], '--since'],
+    [['--untill', 'stop'], '--untill'],
+    [['another'], 'another'],
+  ])('wait NAME %j exits 2 and names what it cannot use', async (flags, named) => {
+    const { code, stderr } = await runWithCapture(() => runCli(['wait', 'somesession', ...flags]));
+    expect(code).toBe(2);
+    expect(stderr).toContain(named);
+  });
+
   test('wait missing name exits 2', async () => {
     const { code, stderr } = await runWithCapture(() => runCli(['wait']));
     expect(code).toBe(2);
@@ -313,8 +331,6 @@ describe('cli — wait timeout', () => {
     const name = sessionName('waitfile');
     await cliSpawnSession(name);
 
-    // Use a file path inside tmpDir (not /tmp root) to avoid chokidar watching /tmp
-    // and hitting socket files that cause unhandled EOPNOTSUPP errors on macOS.
     const nonexistentFile = join(tmpDir, `will-never-exist-${RUN_ID}.txt`);
 
     // Wait for a file that will never appear; 200ms timeout → WaitTimeoutError → exit 124
@@ -453,13 +469,6 @@ describe('cli — read', () => {
         FAKE_CLAUDE_JSONL_DIR: jsonlDir,
         FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
       },
-      deps: {
-        jsonl: {
-          ...jsonlAdapter,
-          discoverSessionJsonl: (opts) =>
-            jsonlAdapter.discoverSessionJsonl({ ...opts, projectsRoot: projectsDir }),
-        },
-      },
     });
 
     // All operations use UMBEL_STATE=tmpDir, matching the CLI read below — the
@@ -469,7 +478,7 @@ describe('cli — read', () => {
     await waitFor({
       name,
       sinceMtime: sendResult.sinceMtime,
-      defaultTimeoutMs: 15_000,
+      timeoutMs: 15_000,
       env: { UMBEL_STATE: tmpDir },
     });
 
@@ -531,39 +540,21 @@ describe('cli — run', () => {
     expect(stderr).toContain('run:');
   });
 
-  test('run with valid workflow file exits 0', async () => {
-    const stepName = sessionName('runwf');
-    CREATED.push(stepName);
-
-    const encodedCwd = tmpDir.replace(/[^a-zA-Z0-9]/g, '-');
-    const jsonlDir = join(projectsDir, encodedCwd);
-    await mkdir(jsonlDir, { recursive: true });
-
-    const yaml = `
-workers:
-  ${stepName}: { cwd: "${tmpDir}" }
-
-steps:
-  - run: ${stepName}
-    prompt: "hello workflow"
-`;
-    const yamlFile = join(tmpDir, `wf-${RUN_ID}.yaml`);
-    await writeFile(yamlFile, yaml, 'utf8');
-
-    const savedBin = process.env.UMBEL_CLAUDE_BIN;
-    const savedJsonlDir = process.env.FAKE_CLAUDE_JSONL_DIR;
-    const savedHook = process.env.FAKE_CLAUDE_HOOK;
-
-    // verbRun calls runWorkflow({ file }) with no bin injection — not testable
-    // with fake-claude via env alone. We test the error path instead.
-    // (verbRun is at lines 539-554 in cli.ts — covered via the usage error path above)
-    if (savedBin !== undefined) process.env.UMBEL_CLAUDE_BIN = savedBin;
-    if (savedJsonlDir !== undefined) process.env.FAKE_CLAUDE_JSONL_DIR = savedJsonlDir;
-    if (savedHook !== undefined) process.env.FAKE_CLAUDE_HOOK = savedHook;
-
-    // Just verify the usage error path is covered; the e2e workflow tests cover the happy path
-    void yamlFile;
-    void stepName;
+  test('run exits 0 when every step finished, and 1 with the reason when one did not', async () => {
+    const file = join(tmpDir, 'one-step.yaml');
+    const prompt = (text: string): Promise<void> =>
+      writeFile(
+        file,
+        `workers: { w: { cwd: . } }\nsteps: [{ run: w, prompt: '${text}', outputs: { a: assistant_last_message } }]\n`,
+      );
+    await withFakeClaude(async () => {
+      await prompt('hello');
+      expect((await runWithCapture(() => runCli(['run', file]))).code).toBe(0);
+      await prompt('{{ env.UMBEL_TEST_UNSET }}');
+      const failed = await runWithCapture(() => runCli(['run', file]));
+      expect(failed.code).toBe(1);
+      expect(failed.stderr).toContain('UMBEL_TEST_UNSET is not set');
+    });
   });
 });
 
@@ -572,42 +563,43 @@ steps:
 // ---------------------------------------------------------------------------
 
 describe('cli — -p mode', () => {
-  test('-p "hello" exits 0 and prints response on stdout', async () => {
-    const { realpathSync } = await import('node:fs');
-    const encodedCwd = realpathSync(tmpDir).replace(/[^a-zA-Z0-9]/g, '-');
-    const jsonlDir = join(projectsDir, encodedCwd);
-    await mkdir(jsonlDir, { recursive: true });
+  test('answers on stdout, as text or as json', async () => {
+    await withFakeClaude(async () => {
+      const text = await runWithCapture(() => runCli(['-p', 'hello', '--cwd', tmpDir]));
+      expect(text).toMatchObject({ code: 0, stderr: '' });
+      expect(text.stdout).toContain('Response to: hello');
 
-    // runPMode reads UMBEL_CLAUDE_BIN from process.env; set it so spawn
-    // uses the fixture rather than real claude.
-    const savedBin = process.env.UMBEL_CLAUDE_BIN;
-    const savedJsonlDir = process.env.FAKE_CLAUDE_JSONL_DIR;
-    const savedHook = process.env.FAKE_CLAUDE_HOOK;
-    process.env.UMBEL_CLAUDE_BIN = join(import.meta.dir, '../fixtures/fake-claude.sh');
-    process.env.FAKE_CLAUDE_JSONL_DIR = jsonlDir;
-    process.env.FAKE_CLAUDE_HOOK = join(tmpDir, 'hooks', 'stop.sh');
-
-    try {
-      const result = await runWithCapture(() =>
-        runCli([
-          '-p',
-          'hello from test',
-          '--cwd',
-          tmpDir,
-          '--env',
-          'FAKE_CLAUDE_JSONL_DIR',
-          '--env',
-          'FAKE_CLAUDE_HOOK',
-        ]),
+      const json = await runWithCapture(() =>
+        runCli(['-p', 'hello', '--cwd', tmpDir, '--output-format', 'json']),
       );
-      expect(result.code).toBe(0);
-      expect(result.stdout).toContain('Response to: hello from test');
-    } finally {
-      process.env.UMBEL_CLAUDE_BIN = savedBin;
-      process.env.FAKE_CLAUDE_JSONL_DIR = savedJsonlDir;
-      process.env.FAKE_CLAUDE_HOOK = savedHook;
-    }
-  }, 20_000);
+      const answer = JSON.parse(json.stdout) as { text: string; sessionName: string };
+      expect(answer.text).toContain('Response to: hello');
+      expect(answer.sessionName).toMatch(/^anon-/);
+    });
+  });
+
+  // It once dropped all but the model and the tools, so an unattended prompt
+  // waited on a permission nobody was there to give.
+  test('launches its worker with every option spawn takes', async () => {
+    await withFakeClaude(async (argvFile) => {
+      const run = (...flags: string[]): Promise<{ code: number }> =>
+        runWithCapture(() => runCli(['-p', 'hello', '--cwd', tmpDir, ...flags]));
+      expect((await run('--unattended', '--model', 'opus', '--allowed-tools', 'Read')).code).toBe(
+        0,
+      );
+      const argv = await readFile(argvFile, 'utf8');
+      expect(argv).toContain('"defaultMode":"bypassPermissions"');
+      expect(argv).toContain('--model\nopus\n');
+      expect(argv).toContain('"allow":["Read"]');
+
+      expect((await run('--permission-mode', 'plan')).code).toBe(0);
+      expect(await readFile(argvFile, 'utf8')).toContain('plan');
+
+      const elsewhere = await runWithCapture(() => runCli(['-p', 'hello', '--host', 'nowhere']));
+      expect(elsewhere.code).toBe(2);
+      expect(elsewhere.stderr).toContain('nowhere');
+    });
+  });
 
   test('-p with TTY stdin and no prompt exits 2', async () => {
     // Simulate TTY stdin to trigger exit-2 path (line 256-257 in cli.ts).
@@ -622,34 +614,5 @@ describe('cli — -p mode', () => {
     } finally {
       (process.stdin as { isTTY: boolean | undefined }).isTTY = origIsTTY;
     }
-  });
-});
-
-// ---------------------------------------------------------------------------
-// errorExitCode paths
-// ---------------------------------------------------------------------------
-
-describe('cli — errorExitCode paths', () => {
-  test('WaitTimeoutError → exit 124', async () => {
-    // Covered by wait timeout test above
-    expect(true).toBe(true);
-  });
-
-  test('UmbelUsageError → exit 2', async () => {
-    // Covered by usage error tests above
-    expect(true).toBe(true);
-  });
-
-  test('AbortError → exit 130', async () => {
-    // Test that AbortError maps to 130 via errorExitCode.
-    // We test this via wait --until stop with an already-aborted signal.
-    // The CLI wait verb doesn't accept --signal from argv, so we test errorExitCode directly
-    // by checking that known error types produce the right exit codes.
-    const { runCli: rc } = await import('../../src/faces/cli.ts');
-    void rc; // already imported above
-    // The errorExitCode function is tested via the error paths in each verb above.
-    // 130 is verified by inspecting that 'AbortError' in errorExitCode maps correctly.
-    // Since we can't easily trigger AbortError via CLI args, we verify coverage via integration.
-    expect(true).toBe(true);
   });
 });

@@ -238,6 +238,8 @@ export function extractAgyActionsFromContent(content: string): ActionManifest {
 const agyProvider: AgentProvider = {
   name: 'agy',
   supportsUnattended: true,
+  supportsAllowedTools: false,
+  permissionModes: [],
 
   // Informational: agy has no hooks. The stream wrapper runs stop.sh on each
   // line starting with stream.turnEndPrefix.

@@ -4,7 +4,6 @@ import { realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { encodeCwd } from '../../src/adapters/jsonl.ts';
 
 // ---------------------------------------------------------------------------
 // umbel#129 through the CLI a conductor calls: a claude worker whose provider
@@ -67,7 +66,7 @@ async function spawnClaudeAtProviderError(): Promise<{
     UMBEL_CLAUDE_BIN: join(FIXTURES, 'fake-claude.sh'),
   };
   const workerEnv: Record<string, string> = {
-    FAKE_CLAUDE_JSONL_DIR: join(home, '.claude', 'projects', encodeCwd(cwd)),
+    FAKE_CLAUDE_JSONL_DIR: join(home, '.claude', 'projects', 'work'),
     FAKE_CLAUDE_HOOK: join(state, 'hooks', 'stop.sh'),
     FAKE_CLAUDE_NOTIFY_HOOK: join(state, 'hooks', 'notify.sh'),
     FAKE_CLAUDE_ERROR_FILE: ERROR_PANE,

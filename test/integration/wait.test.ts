@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as jsonlAdapter from '../../src/adapters/jsonl.ts';
 import { killSession, sendText } from '../../src/adapters/tmux.ts';
 import { send } from '../../src/operations/send.ts';
 import { spawn } from '../../src/operations/spawn.ts';
 import { waitFor } from '../../src/operations/wait.ts';
+import { bareSession, recordedSession } from '../support/session.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
@@ -58,20 +58,12 @@ function makeSpawnOpts(
       FAKE_CLAUDE_JSONL_DIR: jsonlDir,
       FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
     },
-    deps: {
-      jsonl: {
-        ...jsonlAdapter,
-        discoverSessionJsonl: (opts) =>
-          jsonlAdapter.discoverSessionJsonl({ ...opts, projectsRoot: projectsDir }),
-      },
-    },
     ...extra,
   };
 }
 
 // Poll for a file to appear, up to a deadline
 async function waitForFile(path: string, timeoutMs = 6000): Promise<boolean> {
-  const { stat } = await import('node:fs/promises');
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -100,7 +92,7 @@ describe('waitFor — stop', () => {
       name: session.name,
       sinceMtime,
       env,
-      defaultTimeoutMs: 15_000,
+      timeoutMs: 15_000,
     });
 
     expect(result.stopped).toBe(true);
@@ -126,7 +118,7 @@ describe('waitFor — stop', () => {
       name: session.name,
       sinceMtime: 0,
       env,
-      defaultTimeoutMs: 5_000,
+      timeoutMs: 5_000,
     });
 
     expect(result.stopped).toBe(true);
@@ -144,28 +136,14 @@ describe('waitFor — timeout', () => {
     const name = sessionName('timeout');
 
     // We need a session with meta — use a real bash session (no fake-claude, no stop hook)
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
-    const { newSession } = await import('../../src/adapters/tmux.ts');
-    const { SessionSchema } = await import('../../src/core/types.ts');
-
-    await ensureSessionDir(name, env);
-    await newSession({ name, cwd: '/tmp', cmd: ['bash'] });
+    await bareSession(name, env);
     CREATED.push(name);
-
-    const session = SessionSchema.parse({
-      name,
-      cwd: '/tmp',
-      anonymous: true,
-      createdAt: Date.now(),
-      jsonlPath: null,
-    });
-    await writeMeta(name, session, env);
 
     const result = await waitFor({
       name,
-      condition: { kind: 'timeout', ms: 300 },
+      condition: { timeout: 300 },
       env,
-      defaultTimeoutMs: 5_000,
+      timeoutMs: 5_000,
     });
 
     expect(result.stopped).toBe(false);
@@ -182,22 +160,8 @@ describe('waitFor — abort', () => {
     const env = await setup();
     const name = sessionName('abort');
 
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
-    const { newSession } = await import('../../src/adapters/tmux.ts');
-    const { SessionSchema } = await import('../../src/core/types.ts');
-
-    await ensureSessionDir(name, env);
-    await newSession({ name, cwd: '/tmp', cmd: ['bash'] });
+    await bareSession(name, env);
     CREATED.push(name);
-
-    const session = SessionSchema.parse({
-      name,
-      cwd: '/tmp',
-      anonymous: true,
-      createdAt: Date.now(),
-      jsonlPath: null,
-    });
-    await writeMeta(name, session, env);
 
     const ac = new AbortController();
     ac.abort();
@@ -206,7 +170,7 @@ describe('waitFor — abort', () => {
       name,
       signal: ac.signal,
       env,
-      defaultTimeoutMs: 30_000,
+      timeoutMs: 30_000,
     });
 
     expect(result.stopped).toBe(false);
@@ -223,22 +187,8 @@ describe('waitFor — file', () => {
     const env = await setup();
     const name = sessionName('file');
 
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
-    const { newSession } = await import('../../src/adapters/tmux.ts');
-    const { SessionSchema } = await import('../../src/core/types.ts');
-
-    await ensureSessionDir(name, env);
-    await newSession({ name, cwd: '/tmp', cmd: ['bash'] });
+    await bareSession(name, env);
     CREATED.push(name);
-
-    const session = SessionSchema.parse({
-      name,
-      cwd: '/tmp',
-      anonymous: true,
-      createdAt: Date.now(),
-      jsonlPath: null,
-    });
-    await writeMeta(name, session, env);
 
     const watchDir = join(tmpDir, 'watched');
     await mkdir(watchDir, { recursive: true });
@@ -251,15 +201,9 @@ describe('waitFor — file', () => {
 
     const result = await waitFor({
       name,
-      condition: {
-        kind: 'any',
-        conditions: [
-          { kind: 'file', path: targetFile },
-          { kind: 'timeout', ms: 8_000 },
-        ],
-      },
+      condition: { any: [{ file: targetFile }, { timeout: 8_000 }] },
       env,
-      defaultTimeoutMs: 10_000,
+      timeoutMs: 10_000,
     });
 
     expect(result.stopped).toBe(true);
@@ -268,100 +212,48 @@ describe('waitFor — file', () => {
 });
 
 // ---------------------------------------------------------------------------
-// waitFor — all condition with stop+file (inspectReason all/any path, line 42)
+// waitFor — composed and pattern conditions
 // ---------------------------------------------------------------------------
 
-describe('waitFor — all condition (inspectReason)', () => {
-  test('all[stop, file]: returns reason from whichever child is true first', async () => {
+describe('waitFor — composed conditions', () => {
+  test('all: a file that is there does not end the wait before the stop', async () => {
     const env = await setup();
-    const name = sessionName('allcond');
-
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
-    const { newSession } = await import('../../src/adapters/tmux.ts');
-    const { SessionNameSchema, SessionSchema } = await import('../../src/core/types.ts');
-
-    await ensureSessionDir(name, env);
-    await newSession({ name, cwd: '/tmp', cmd: ['bash'] });
-    CREATED.push(name);
-
-    const session = SessionSchema.parse({
-      name,
-      cwd: '/tmp',
-      anonymous: true,
-      createdAt: Date.now(),
-      jsonlPath: null,
-    });
-    await writeMeta(name, session, env);
-
-    const watchDir = join(tmpDir, 'allwatch');
-    await mkdir(watchDir, { recursive: true });
-    const targetFile = join(watchDir, 'signal.txt');
-
-    // Create the file before starting the wait so file condition is immediately true
-    await writeFile(targetFile, 'ready');
-
-    // any[any[stop, file], timeout] — file condition should resolve immediately
-    const result = await waitFor({
-      name,
-      condition: {
-        kind: 'any',
-        conditions: [
-          {
-            kind: 'any',
-            conditions: [
-              { kind: 'stop', session: SessionNameSchema.parse(name), sinceMtime: 0 },
-              { kind: 'file', path: targetFile },
-            ],
-          },
-          { kind: 'timeout', ms: 8_000 },
-        ],
-      },
-      env,
-      defaultTimeoutMs: 10_000,
-    });
-
-    // The file existed before wait, so reason should be file (or stop if mtime already advanced)
-    expect(['file', 'stop', 'timeout'].includes(result.reason)).toBe(true);
-    // The important thing: it resolved, and the inspectReason any/all code path ran
-  });
-});
-
-// ---------------------------------------------------------------------------
-// waitFor — pattern condition (lines 142, 271-274)
-// ---------------------------------------------------------------------------
-
-describe('waitFor — pattern', () => {
-  test('pattern condition: returns reason=pattern when text matches', async () => {
-    const env = await setup();
-    // Use a fake-claude spawned session that writes pane content
-    const { session } = await spawn(makeSpawnOpts(env, '/tmp'));
+    const { session } = await spawn(
+      makeSpawnOpts(env, '/tmp', { workerEnv: { FAKE_CLAUDE_DELAY: '1000' } }),
+    );
     CREATED.push(session.name);
+    const present = join(tmpDir, 'present');
+    await writeFile(present, 'ready');
+    const { sinceMtime } = await send({ name: session.name, prompt: 'hello', env });
 
-    // Send a prompt — fake-claude will write to pane and fire the stop hook
-    await send({ name: session.name, prompt: 'hello world', env });
-
-    // Wait for pane to contain the sent prompt text (pattern match)
-    const { SessionNameSchema } = await import('../../src/core/types.ts');
     const result = await waitFor({
       name: session.name,
-      condition: {
-        kind: 'any',
-        conditions: [
-          {
-            kind: 'pattern',
-            session: SessionNameSchema.parse(session.name),
-            regex: 'hello|Response|Thinking',
-          },
-          { kind: 'timeout', ms: 10_000 },
-        ],
-      },
+      condition: { all: ['stop', { file: present }] },
+      sinceMtime,
       env,
-      defaultTimeoutMs: 15_000,
+      timeoutMs: 15_000,
     });
 
-    // Pattern or stop or timeout — just verify it resolved (pattern polling was set up)
-    expect(['pattern', 'stop', 'timeout'].includes(result.reason)).toBe(true);
-  });
+    expect(result.reason).toBe('stop');
+    const { mtimeMs } = await stat(join(tmpDir, 'sessions', session.name, 'events', 'stop'));
+    expect(mtimeMs).toBeGreaterThan(sinceMtime);
+  }, 30_000);
+
+  test('pattern: ends when the pane shows it', async () => {
+    const env = await setup();
+    const name = sessionName('pattern');
+    await bareSession(name, env, ['bash', '-c', 'sleep 0.5; echo READY-NOW; exec sleep 60']);
+    CREATED.push(name);
+
+    const result = await waitFor({
+      name,
+      condition: { pattern: '^READY-\\w+' },
+      env,
+      timeoutMs: 10_000,
+    });
+
+    expect(result).toMatchObject({ stopped: true, reason: 'pattern' });
+  }, 15_000);
 });
 
 // ---------------------------------------------------------------------------
@@ -373,22 +265,8 @@ describe('waitFor — external abort mid-wait', () => {
     const env = await setup();
     const name = sessionName('extabort');
 
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
-    const { newSession } = await import('../../src/adapters/tmux.ts');
-    const { SessionSchema } = await import('../../src/core/types.ts');
-
-    await ensureSessionDir(name, env);
-    await newSession({ name, cwd: '/tmp', cmd: ['bash'] });
+    await bareSession(name, env);
     CREATED.push(name);
-
-    const session = SessionSchema.parse({
-      name,
-      cwd: '/tmp',
-      anonymous: true,
-      createdAt: Date.now(),
-      jsonlPath: null,
-    });
-    await writeMeta(name, session, env);
 
     const ac = new AbortController();
     // Abort mid-wait (after a short delay so the wait actually starts)
@@ -396,10 +274,10 @@ describe('waitFor — external abort mid-wait', () => {
 
     const result = await waitFor({
       name,
-      condition: { kind: 'stop', session: name as never, sinceMtime: Date.now() + 100_000 },
+      sinceMtime: Date.now() + 100_000,
       signal: ac.signal,
       env,
-      defaultTimeoutMs: 30_000,
+      timeoutMs: 30_000,
     });
 
     expect(result.reason).toBe('aborted');
@@ -418,13 +296,14 @@ describe('waitFor — dead session', () => {
 
     // No tmux session exists for `name` — the worker crashed or exited
     // non-zero before it could fire the stop hook. waitFor must notice the
-    // session is gone and settle promptly, NOT block until defaultTimeoutMs.
+    // session is gone and settle promptly, NOT block until timeoutMs.
+    await recordedSession(name, env);
     const start = Date.now();
     const result = await waitFor({
       name,
       sinceMtime: Date.now(),
       env,
-      defaultTimeoutMs: 3_000,
+      timeoutMs: 3_000,
     });
     const elapsed = Date.now() - start;
 
@@ -450,7 +329,7 @@ describe('waitFor — dead session', () => {
         name: session.name,
         sinceMtime: Date.now(),
         env,
-        defaultTimeoutMs: 15_000,
+        timeoutMs: 15_000,
       });
 
       expect(result.reason).toBe('dead');
@@ -480,7 +359,7 @@ describe('waitFor — dead session', () => {
       name: session.name,
       sinceMtime: 0,
       env,
-      defaultTimeoutMs: 3_000,
+      timeoutMs: 3_000,
     });
 
     expect(result.reason).toBe('stop');
@@ -497,24 +376,8 @@ describe('waitFor — input (notification)', () => {
     const env = await setup();
     const name = sessionName('input');
 
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
-    const { newSession } = await import('../../src/adapters/tmux.ts');
-    const { SessionSchema } = await import('../../src/core/types.ts');
-
-    await ensureSessionDir(name, env);
-    await newSession({ name, cwd: '/tmp', cmd: ['bash'] }); // alive, never fires stop
+    await bareSession(name, env);
     CREATED.push(name);
-    await writeMeta(
-      name,
-      SessionSchema.parse({
-        name,
-        cwd: '/tmp',
-        anonymous: true,
-        createdAt: Date.now(),
-        jsonlPath: null,
-      }),
-      env,
-    );
 
     // Mid-wait the worker asks for input — the Notification hook appends a JSONL line.
     const notifPath = join(tmpDir, 'sessions', name, 'events', 'notification');
@@ -527,7 +390,7 @@ describe('waitFor — input (notification)', () => {
       name,
       sinceMtime: Date.now(),
       env,
-      defaultTimeoutMs: 5_000,
+      timeoutMs: 5_000,
     });
 
     expect(result.reason).toBe('input');
@@ -542,24 +405,8 @@ describe('waitFor — input (notification)', () => {
     const env = await setup();
     const name = sessionName('authok');
 
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
-    const { newSession } = await import('../../src/adapters/tmux.ts');
-    const { SessionSchema } = await import('../../src/core/types.ts');
-
-    await ensureSessionDir(name, env);
-    await newSession({ name, cwd: '/tmp', cmd: ['bash'] });
+    await bareSession(name, env);
     CREATED.push(name);
-    await writeMeta(
-      name,
-      SessionSchema.parse({
-        name,
-        cwd: '/tmp',
-        anonymous: true,
-        createdAt: Date.now(),
-        jsonlPath: null,
-      }),
-      env,
-    );
 
     const notifPath = join(tmpDir, 'sessions', name, 'events', 'notification');
     setTimeout(() => {
@@ -570,101 +417,35 @@ describe('waitFor — input (notification)', () => {
     const result = await waitFor({
       name,
       sinceMtime: Date.now(),
-      condition: { kind: 'timeout', ms: 1_500 },
+      condition: { timeout: 1_500 },
       env,
-      defaultTimeoutMs: 5_000,
+      timeoutMs: 5_000,
     });
 
     expect(result.reason).toBe('timeout'); // auth_success ignored, not 'input'
   });
 
-  // A caller that waits in rounds (a remote host, an orchestrator looping on a
-  // short --timeout) starts each round after the last one ended. A prompt that
-  // lands in that gap is older than the new round's own baseline, so the round
-  // would wait out its whole deadline beside a worker blocked on it. The caller
-  // passes the baseline the last round ended with, and the prompt still counts.
-  test('a prompt written before the wait counts when the caller passes an older baseline', async () => {
+  // The worker can ask between the send and the wait, or between two waits of a
+  // caller that waits in rounds. It is blocked on it either way.
+  test('settles at once on a prompt raised before the wait began', async () => {
     const env = await setup();
     const name = sessionName('notifgap');
-
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
-    const { newSession } = await import('../../src/adapters/tmux.ts');
-    const { SessionSchema } = await import('../../src/core/types.ts');
-
-    await ensureSessionDir(name, env);
-    await newSession({ name, cwd: '/tmp', cmd: ['bash'] });
+    await bareSession(name, env);
     CREATED.push(name);
-    await writeMeta(
-      name,
-      SessionSchema.parse({
-        name,
-        cwd: '/tmp',
-        anonymous: true,
-        createdAt: Date.now(),
-        jsonlPath: null,
-      }),
-      env,
-    );
-
-    const baseline = Date.now() - 1_000;
+    await writeFile(join(tmpDir, 'sessions', name, 'events', 'sent'), '');
+    await Bun.sleep(20);
     const notifPath = join(tmpDir, 'sessions', name, 'events', 'notification');
     await writeFile(
       notifPath,
       `${JSON.stringify({ notification_type: 'permission_prompt', message: 'Allow Bash(ls)?' })}\n`,
     );
 
-    const result = await waitFor({
-      name,
-      sinceMtime: Date.now(),
-      notificationSince: baseline,
-      env,
-      defaultTimeoutMs: 3_000,
-    });
+    const first = await waitFor({ name, env, timeoutMs: 3_000 });
+    expect(first).toMatchObject({ reason: 'input', inputReason: 'permission' });
 
-    expect(result.reason).toBe('input');
-    expect(result.inputReason).toBe('permission');
-  });
-
-  test('a wait that times out reports the prompt baseline it ended with', async () => {
-    const env = await setup();
-    const name = sessionName('notifbase');
-
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
-    const { newSession } = await import('../../src/adapters/tmux.ts');
-    const { SessionSchema } = await import('../../src/core/types.ts');
-
-    await ensureSessionDir(name, env);
-    await newSession({ name, cwd: '/tmp', cmd: ['bash'] });
-    CREATED.push(name);
-    await writeMeta(
-      name,
-      SessionSchema.parse({
-        name,
-        cwd: '/tmp',
-        anonymous: true,
-        createdAt: Date.now(),
-        jsonlPath: null,
-      }),
-      env,
-    );
-
-    const notifPath = join(tmpDir, 'sessions', name, 'events', 'notification');
-    await writeFile(
-      notifPath,
-      `${JSON.stringify({ notification_type: 'permission_prompt', message: 'Allow Bash(ls)?' })}\n`,
-    );
-    const { stat } = await import('node:fs/promises');
-    const mtime = (await stat(notifPath)).mtimeMs;
-
-    const result = await waitFor({
-      name,
-      sinceMtime: Date.now(),
-      env,
-      defaultTimeoutMs: 1_000,
-    });
-
-    expect(result.reason).toBe('timeout');
-    expect(result.notificationSince).toBe(mtime);
+    // Reported once: a wait right after it is waiting for what comes next.
+    const second = await waitFor({ name, env, timeoutMs: 1_000 });
+    expect(second.reason).toBe('timeout');
   });
 });
 
@@ -677,31 +458,15 @@ describe('waitFor — idle (no pane activity)', () => {
     const env = await setup();
     const name = sessionName('idle');
 
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
-    const { newSession } = await import('../../src/adapters/tmux.ts');
-    const { SessionSchema } = await import('../../src/core/types.ts');
-
-    await ensureSessionDir(name, env);
-    await newSession({ name, cwd: '/tmp', cmd: ['bash'] }); // static prompt, never fires stop
+    await bareSession(name, env);
     CREATED.push(name);
-    await writeMeta(
-      name,
-      SessionSchema.parse({
-        name,
-        cwd: '/tmp',
-        anonymous: true,
-        createdAt: Date.now(),
-        jsonlPath: null,
-      }),
-      env,
-    );
 
     const result = await waitFor({
       name,
       sinceMtime: Date.now(),
       idleTimeoutMs: 800,
       env,
-      defaultTimeoutMs: 10_000,
+      timeoutMs: 10_000,
     });
 
     expect(result.reason).toBe('idle');
@@ -712,36 +477,16 @@ describe('waitFor — idle (no pane activity)', () => {
     const env = await setup();
     const name = sessionName('active');
 
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
-    const { newSession } = await import('../../src/adapters/tmux.ts');
-    const { SessionSchema } = await import('../../src/core/types.ts');
-
-    await ensureSessionDir(name, env);
     // A pane that keeps changing — idle detection must NOT fire on it.
-    await newSession({
-      name,
-      cwd: '/tmp',
-      cmd: ['bash', '-c', 'while true; do echo $RANDOM; sleep 0.1; done'],
-    });
+    await bareSession(name, env, ['bash', '-c', 'while true; do echo $RANDOM; sleep 0.1; done']);
     CREATED.push(name);
-    await writeMeta(
-      name,
-      SessionSchema.parse({
-        name,
-        cwd: '/tmp',
-        anonymous: true,
-        createdAt: Date.now(),
-        jsonlPath: null,
-      }),
-      env,
-    );
 
     const result = await waitFor({
       name,
-      condition: { kind: 'timeout', ms: 2_500 },
+      condition: { timeout: 2_500 },
       idleTimeoutMs: 800,
       env,
-      defaultTimeoutMs: 10_000,
+      timeoutMs: 10_000,
     });
 
     expect(result.reason).toBe('timeout');

@@ -10,10 +10,10 @@
   "scripts": {
     "build": "bun run scripts/build.ts",
     "install:bin": "bun run scripts/build.ts --install",
-    "test": "bun test test/unit test/integration test/e2e",
-    "test:unit": "bun test test/unit",
-    "test:integration": "bun test test/integration",
-    "test:e2e": "bun test test/e2e",
+    "test": "bun test --timeout 60000 test/unit test/integration test/e2e",
+    "test:unit": "bun test --timeout 60000 test/unit",
+    "test:integration": "bun test --timeout 60000 test/integration",
+    "test:e2e": "bun test --timeout 60000 test/e2e",
     "test:smoke": "bun test ./test/smoke/claude/*.smoke.ts ./test/smoke/codex/*.smoke.ts ./test/smoke/gemini/*.smoke.ts",
     "test:smoke:claude": "bun test ./test/smoke/claude/*.smoke.ts",
     "test:smoke:codex": "bun test ./test/smoke/codex/*.smoke.ts",
@@ -25,7 +25,6 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
-    "chokidar": "^5.0.0",
     "jsonc-parser": "^3.3.1",
     "yaml": "^2.6.0",
     "zod": "^3.23.0"

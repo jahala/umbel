@@ -1,4 +1,5 @@
 import { signInCauseNote } from './startup-dialogs.ts';
+import { type FailedWaitReason, WAIT_FAILURES } from './wait-reasons.ts';
 
 export class SessionNotFoundError extends Error {
   override name = 'SessionNotFoundError';
@@ -19,11 +20,13 @@ export class SessionDeadError extends Error {
   }
 }
 
-export class HookTimeoutError extends Error {
-  override name = 'HookTimeoutError';
+// The worker is known but has written no transcript: no turn has begun, or its
+// hooks named no file.
+export class NoTranscriptError extends Error {
+  override name = 'NoTranscriptError';
 
-  constructor(public waitedMs: number) {
-    super(`Hook timed out after ${waitedMs}ms`);
+  constructor(public sessionName: string) {
+    super(`No transcript yet: ${sessionName} has not answered a prompt`);
   }
 }
 
@@ -43,14 +46,6 @@ export class WorkflowCycleError extends Error {
 
   constructor(public workers: string[]) {
     super(`Workflow cycle detected: ${workers.join(' → ')}`);
-  }
-}
-
-export class WaitTimeoutError extends Error {
-  override name = 'WaitTimeoutError';
-
-  constructor(public condition: unknown) {
-    super('Wait condition timed out');
   }
 }
 
@@ -84,14 +79,19 @@ export class EnvRefUnresolvedError extends Error {
   }
 }
 
-export class WorkerBlockedError extends Error {
-  override name = 'WorkerBlockedError';
+// A whole turn was asked for in one call (`umbel -p`, a workflow step) and it
+// ended without an answer. The reason is the wait's own, and so is its exit code.
+export class TurnFailedError extends Error {
+  override name = 'TurnFailedError';
 
   constructor(
     public sessionName: string,
-    public detail: string,
+    public reason: FailedWaitReason,
+    public detail?: string,
   ) {
-    super(`Worker blocked waiting for input: ${sessionName} — ${detail}`);
+    super(
+      `${sessionName} ${WAIT_FAILURES[reason]}${detail === undefined || detail === '' ? '' : `: ${detail}`}`,
+    );
   }
 }
 
@@ -285,14 +285,13 @@ export class HostUnreachableError extends Error {
 const WIRE_ERRORS: Record<string, abstract new (...args: never[]) => Error> = {
   SessionNotFoundError,
   SessionDeadError,
-  HookTimeoutError,
+  NoTranscriptError,
   TmuxError,
   WorkflowCycleError,
-  WaitTimeoutError,
   UmbelUsageError,
   ProviderUnknownError,
   EnvRefUnresolvedError,
-  WorkerBlockedError,
+  TurnFailedError,
   AllowedToolsUnsupportedError,
   UnattendedUnsupportedError,
   ProviderNotSignedInError,

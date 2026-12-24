@@ -1,10 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { pendingInputLine } from '../../src/core/pending-input.ts';
 import { CodexProvider } from '../../src/core/providers/codex.ts';
 
-const match = CodexProvider.pendingInputMatch ?? /(?!)/;
+const held = (pane: string): string | undefined => CodexProvider.pendingInput?.(pane, 'any');
 
-describe('pendingInputLine', () => {
+describe('codex pendingInput', () => {
   test('codex placeholder in the input box, trailing blank rows below → that line', () => {
     const pane = [
       '› Ask Codex to do anything',
@@ -14,7 +13,7 @@ describe('pendingInputLine', () => {
       '',
       '',
     ].join('\n');
-    expect(pendingInputLine(pane, match)).toBe('› [Pasted Content 1125 chars]');
+    expect(held(pane)).toBe('› [Pasted Content 1125 chars]');
   });
 
   test('placeholder above a started turn is history → not pending', () => {
@@ -28,10 +27,10 @@ describe('pendingInputLine', () => {
       '› Ask Codex to do anything',
       '? for shortcuts',
     ].join('\n');
-    expect(pendingInputLine(pane, match)).toBeUndefined();
+    expect(held(pane)).toBeUndefined();
   });
 
   test('pane without the placeholder → not pending', () => {
-    expect(pendingInputLine('• Working\n', match)).toBeUndefined();
+    expect(held('• Working\n')).toBeUndefined();
   });
 });

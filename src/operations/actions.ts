@@ -1,10 +1,9 @@
 import type { Env } from '../core/env.ts';
-import { SessionDeadError, UmbelUsageError } from '../core/errors.ts';
-import { getProvider } from '../core/providers/registry.ts';
+import { NoTranscriptError, UmbelUsageError } from '../core/errors.ts';
 import type { ActionManifest } from '../core/providers/types.ts';
 import type { Deps } from './deps.ts';
 import { defaultDeps } from './deps.ts';
-import { resolveTranscriptContent } from './resolve-transcript.ts';
+import { readTranscript } from './transcript.ts';
 
 // ---------------------------------------------------------------------------
 // actions — read a session's transcript and return an agent-facing text
@@ -20,29 +19,14 @@ export interface ActionsOpts {
 }
 
 // Machine-readable path: the raw manifest, for code callers (`actions --json`).
-// Throws SessionDeadError when there is no transcript yet and UmbelUsageError
+// Throws NoTranscriptError when there is no transcript yet and UmbelUsageError
 // when the provider has no extractor — callers that want prose use actions().
 export async function actionsManifest(opts: ActionsOpts): Promise<ActionManifest> {
   const d = { ...defaultDeps, ...opts.deps };
   const env = opts.env ?? {};
 
   const session = await d.fs.readMeta(opts.name, env);
-  const provider = getProvider(session.provider);
-  if (provider.extractActions === undefined) {
-    throw new UmbelUsageError(
-      `actions extraction not implemented for provider: ${session.provider}`,
-    );
-  }
-
-  const content = await resolveTranscriptContent({
-    name: opts.name,
-    cwd: session.cwd,
-    sinceMs: session.createdAt,
-    provider,
-    env,
-    deps: opts.deps,
-  });
-
+  const { provider, content } = await readTranscript(session, d, env);
   return provider.extractActions(content);
 }
 
@@ -57,7 +41,7 @@ export async function describeActions(read: () => Promise<ActionManifest>): Prom
   try {
     manifest = await read();
   } catch (err) {
-    if (err instanceof SessionDeadError) return '(no transcript yet)';
+    if (err instanceof NoTranscriptError) return '(no transcript yet)';
     if (err instanceof UmbelUsageError) return `(${err.message})`;
     throw err;
   }

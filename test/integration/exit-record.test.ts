@@ -21,7 +21,9 @@ import { kill } from '../../src/operations/kill.ts';
 import { send } from '../../src/operations/send.ts';
 import { spawn } from '../../src/operations/spawn.ts';
 import { status } from '../../src/operations/status.ts';
-import { type WaitResult, waitFor } from '../../src/operations/wait.ts';
+import { waitFor } from '../../src/operations/wait.ts';
+import type { WaitResult } from '../../src/operations/wait-result.ts';
+import { hasSession } from '../support/tmux.ts';
 
 const DIE_MS = 1000;
 
@@ -86,7 +88,7 @@ async function dieMidTurnAndWait(
   const env = await newState();
   const name = await spawnFake(env, { FAKE_CLAUDE_DIE_MS: String(DIE_MS), ...fakeEnv });
   const { sinceMtime } = await send({ name, prompt: 'go', env, deps });
-  const result = await waitFor({ name, sinceMtime, env, defaultTimeoutMs: 20_000, deps });
+  const result = await waitFor({ name, sinceMtime, env, timeoutMs: 20_000, deps });
   return { name, env, result };
 }
 
@@ -161,7 +163,7 @@ describe('status and kill read the record for a death nobody waited on', () => {
     const before = Date.now();
     await kill({ name, env, deps });
 
-    expect(await tmux.hasSession(name, env)).toBe(false);
+    expect(await hasSession(name, env)).toBe(false);
     const dead = await readEvent(name, 'dead');
     expect(dead.by).toBe('kill');
     expect(dead.at as number).toBeGreaterThanOrEqual(before);

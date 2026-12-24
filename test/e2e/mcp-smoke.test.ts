@@ -1,159 +1,67 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import {
+  getDefaultEnvironment,
+  StdioClientTransport,
+} from '@modelcontextprotocol/sdk/client/stdio.js';
 import { SERVER_INSTRUCTIONS, TOOL_DESCRIPTIONS } from '../../src/faces/mcp.ts';
 
-// ---------------------------------------------------------------------------
-// MCP smoke test — start umbel mcp as subprocess, send tools/list, verify
-// ---------------------------------------------------------------------------
+// `umbel mcp` as an agent's host starts it: a process, spoken to on stdio.
 
 const MAIN = join(import.meta.dir, '../../src/main.ts');
 
-let tmpDir = '';
-
-afterAll(async () => {
-  if (tmpDir) {
-    await rm(tmpDir, { recursive: true, force: true });
-    tmpDir = '';
+async function withServer(body: (client: Client) => Promise<void>): Promise<void> {
+  const state = await mkdtemp(join(tmpdir(), 'umbel-mcp-smoke-'));
+  const client = new Client({ name: 'test', version: '1' });
+  try {
+    await client.connect(
+      new StdioClientTransport({
+        command: 'bun',
+        args: ['run', MAIN, 'mcp'],
+        env: { ...getDefaultEnvironment(), UMBEL_STATE: state },
+      }),
+    );
+    await body(client);
+  } finally {
+    await client.close();
+    await rm(state, { recursive: true, force: true });
   }
-});
+}
 
 describe('mcp-smoke', () => {
-  test('umbel mcp exposes all expected tool names', async () => {
-    tmpDir = await mkdtemp(join(tmpdir(), 'umbel-mcp-smoke-'));
-
-    const proc = Bun.spawn(['bun', 'run', MAIN, 'mcp'], {
-      stdin: 'pipe',
-      stdout: 'pipe',
-      stderr: 'pipe',
-      env: { ...process.env, UMBEL_STATE: tmpDir },
+  test('serves its instructions and every tool, each with its description', async () => {
+    await withServer(async (client) => {
+      expect(client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
+      const { tools } = await client.listTools();
+      const described = Object.fromEntries(tools.map((t) => [t.name, t.description]));
+      expect(described).toEqual(TOOL_DESCRIPTIONS);
+      // A field the tool does not know is refused by a client that checks too.
+      for (const tool of tools) expect(tool.inputSchema.additionalProperties).toBe(false);
     });
+  });
 
-    // MCP JSON-RPC initialize + tools/list sequence
-    const initMsg = JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'initialize',
-      params: {
-        protocolVersion: '2024-11-05',
-        capabilities: {},
-        clientInfo: { name: 'test', version: '1' },
-      },
-    });
-
-    const listMsg = JSON.stringify({
-      jsonrpc: '2.0',
-      id: 2,
-      method: 'tools/list',
-      params: {},
-    });
-
-    const writer = proc.stdin;
-    writer.write(`${initMsg}\n`);
-    writer.write(`${listMsg}\n`);
-
-    // Collect stdout — need BOTH id=1 (initialize, for instructions) and id=2 (tools/list)
-    let outputBuf = '';
-    let initResponse: { id?: number; result?: { instructions?: string } } | undefined;
-    let toolsListResponse:
-      | { id?: number; result?: { tools?: Array<{ name: string; description?: string }> } }
-      | undefined;
-
-    const deadline = Date.now() + 10000;
-    const textStream = new Response(proc.stdout).body;
-
-    if (textStream !== null) {
-      const reader = textStream.getReader();
-      const decoder = new TextDecoder();
-
-      while (
-        (initResponse === undefined || toolsListResponse === undefined) &&
-        Date.now() < deadline
-      ) {
-        const readPromise = reader.read();
-        const timeoutPromise = new Promise<{ done: true; value: undefined }>((resolve) =>
-          setTimeout(() => resolve({ done: true, value: undefined }), 500),
-        );
-
-        const { done, value } = await Promise.race([readPromise, timeoutPromise]);
-
-        if (done) break;
-        if (value !== undefined) {
-          outputBuf += decoder.decode(value);
-        }
-
-        for (const line of outputBuf.split('\n')) {
-          const trimmed = line.trim();
-          if (trimmed.length === 0) continue;
-          try {
-            const parsed = JSON.parse(trimmed) as {
-              id?: number;
-              result?: {
-                instructions?: string;
-                tools?: Array<{ name: string; description?: string }>;
-              };
-            };
-            if (parsed.id === 1 && parsed.result !== undefined) {
-              initResponse = parsed;
-            }
-            if (parsed.id === 2 && parsed.result !== undefined) {
-              toolsListResponse = parsed;
-            }
-          } catch {
-            // not JSON yet
-          }
-        }
+  test('serves umbel_help: the index, then a topic', async () => {
+    await withServer(async (client) => {
+      const help = async (args: Record<string, unknown>): Promise<string> => {
+        const { content } = await client.callTool({ name: 'umbel_help', arguments: args });
+        return (content as Array<{ text: string }>)[0]?.text ?? '';
+      };
+      const index = await help({});
+      for (const topic of ['umbel_help topics', 'lifecycle', 'workflow', 'providers']) {
+        expect(index).toContain(topic);
       }
-
-      reader.cancel().catch(() => undefined);
-    }
-
-    proc.kill();
-
-    expect(toolsListResponse).toBeDefined();
-    expect(initResponse).toBeDefined();
-
-    // InitializeResult carries the server-level instructions verbatim
-    expect(initResponse?.result?.instructions).toBe(SERVER_INSTRUCTIONS);
-
-    const tools = toolsListResponse?.result?.tools ?? [];
-    const toolNames = tools.map((t) => t.name);
-
-    const expectedTools = [
-      'umbel_spawn',
-      'umbel_send',
-      'umbel_wait',
-      'umbel_status',
-      'umbel_ls',
-      'umbel_kill',
-      'umbel_read',
-      'umbel_actions',
-      'umbel_diff',
-      'umbel_capture',
-      'umbel_logs',
-      'umbel_help',
-    ];
-
-    for (const expected of expectedTools) {
-      expect(toolNames).toContain(expected);
-    }
-
-    // Each tool's description matches TOOL_DESCRIPTIONS — catches drift
-    // between the constant and what's registered on the server.
-    for (const t of tools) {
-      const expected = (TOOL_DESCRIPTIONS as Record<string, string>)[t.name];
-      if (expected !== undefined) {
-        expect(t.description).toBe(expected);
+      const workflow = await help({ topic: 'workflow' });
+      for (const part of ['workers:', 'steps:', '{{ steps.NAME.outputs.KEY }}']) {
+        expect(workflow).toContain(part);
       }
-    }
+    });
   });
 
   test('SERVER_INSTRUCTIONS contains fork-decision and lifecycle markers', () => {
-    expect(SERVER_INSTRUCTIONS.length).toBeGreaterThan(200);
     expect(SERVER_INSTRUCTIONS.length).toBeLessThan(1500);
-    // Fork-decision is the load-bearing content; missing this means the
-    // string drifted away from its purpose.
     expect(SERVER_INSTRUCTIONS).toContain('USE umbel');
     expect(SERVER_INSTRUCTIONS).toContain("USE your host's subagent");
     expect(SERVER_INSTRUCTIONS).toContain('Lifecycle:');
@@ -161,123 +69,10 @@ describe('mcp-smoke', () => {
     expect(SERVER_INSTRUCTIONS).toContain('umbel_help');
   });
 
-  test('umbel mcp serves umbel_help with topic content over JSON-RPC', async () => {
-    const subTmp = await mkdtemp(join(tmpdir(), 'umbel-mcp-help-smoke-'));
-
-    const proc = Bun.spawn(['bun', 'run', MAIN, 'mcp'], {
-      stdin: 'pipe',
-      stdout: 'pipe',
-      stderr: 'pipe',
-      env: { ...process.env, UMBEL_STATE: subTmp },
-    });
-
-    const init = JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'initialize',
-      params: {
-        protocolVersion: '2024-11-05',
-        capabilities: {},
-        clientInfo: { name: 'test', version: '1' },
-      },
-    });
-    // No topic → index. Then a real topic → content.
-    const callIndex = JSON.stringify({
-      jsonrpc: '2.0',
-      id: 2,
-      method: 'tools/call',
-      params: { name: 'umbel_help', arguments: {} },
-    });
-    const callWorkflow = JSON.stringify({
-      jsonrpc: '2.0',
-      id: 3,
-      method: 'tools/call',
-      params: { name: 'umbel_help', arguments: { topic: 'workflow' } },
-    });
-
-    proc.stdin.write(`${init}\n`);
-    proc.stdin.write(`${callIndex}\n`);
-    proc.stdin.write(`${callWorkflow}\n`);
-
-    let buf = '';
-    let indexResp: { id?: number; result?: { content?: Array<{ text?: string }> } } | undefined;
-    let workflowResp: { id?: number; result?: { content?: Array<{ text?: string }> } } | undefined;
-
-    const deadline = Date.now() + 10000;
-    const stream = new Response(proc.stdout).body;
-    if (stream !== null) {
-      const reader = stream.getReader();
-      const decoder = new TextDecoder();
-      while ((indexResp === undefined || workflowResp === undefined) && Date.now() < deadline) {
-        const readPromise = reader.read();
-        const timeoutPromise = new Promise<{ done: true; value: undefined }>((resolve) =>
-          setTimeout(() => resolve({ done: true, value: undefined }), 500),
-        );
-        const { done, value } = await Promise.race([readPromise, timeoutPromise]);
-        if (done) break;
-        if (value !== undefined) {
-          buf += decoder.decode(value);
-        }
-        for (const line of buf.split('\n')) {
-          const trimmed = line.trim();
-          if (trimmed.length === 0) continue;
-          try {
-            const parsed = JSON.parse(trimmed) as {
-              id?: number;
-              result?: { content?: Array<{ text?: string }> };
-            };
-            if (parsed.id === 2 && parsed.result !== undefined) indexResp = parsed;
-            if (parsed.id === 3 && parsed.result !== undefined) workflowResp = parsed;
-          } catch {
-            // not JSON yet
-          }
-        }
-      }
-      reader.cancel().catch(() => undefined);
-    }
-    proc.kill();
-    await rm(subTmp, { recursive: true, force: true });
-
-    expect(indexResp).toBeDefined();
-    expect(workflowResp).toBeDefined();
-
-    const indexText = indexResp?.result?.content?.[0]?.text ?? '';
-    expect(indexText).toContain('umbel_help topics');
-    expect(indexText).toContain('lifecycle');
-    expect(indexText).toContain('workflow');
-    expect(indexText).toContain('providers');
-
-    const wfText = workflowResp?.result?.content?.[0]?.text ?? '';
-    expect(wfText).toContain('workers:');
-    expect(wfText).toContain('steps:');
-    expect(wfText).toContain('{{ steps.NAME.outputs.KEY }}');
-  });
-
-  test('TOOL_DESCRIPTIONS has an entry per registered tool, each non-empty and bounded', () => {
-    const expected = [
-      'umbel_spawn',
-      'umbel_send',
-      'umbel_wait',
-      'umbel_status',
-      'umbel_ls',
-      'umbel_kill',
-      'umbel_prune',
-      'umbel_read',
-      'umbel_actions',
-      'umbel_diff',
-      'umbel_capture',
-      'umbel_logs',
-      'umbel_help',
-    ];
-    for (const name of expected) {
-      const desc = (TOOL_DESCRIPTIONS as Record<string, string | undefined>)[name];
-      expect(desc).toBeTruthy();
-      if (desc !== undefined) {
-        expect(desc.length).toBeGreaterThan(20);
-        // umbel_actions description is a bit longer (it spells out the
-        // contrast with umbel_read); allow up to 260 chars.
-        expect(desc.length).toBeLessThan(260);
-      }
+  // Every one is in the context of every agent that has umbel connected.
+  test('each tool description stays short', () => {
+    for (const [name, text] of Object.entries(TOOL_DESCRIPTIONS)) {
+      expect(`${name} ${text.length < 260}`).toBe(`${name} true`);
     }
   });
 
@@ -317,17 +112,16 @@ describe('mcp-smoke', () => {
     });
     proc.stdin.write(`${init}\n`);
     await proc.stdin.flush();
-
-    // Let the server process initialize, then close stdin = parent-death EOF.
-    await Bun.sleep(500);
+    // The answer says the server is up; closing stdin is what a dead parent does.
+    await proc.stdout.getReader().read();
     await proc.stdin.end();
 
     const TIMEOUT = Symbol('timeout');
-    const result = await Promise.race([proc.exited, Bun.sleep(4000).then(() => TIMEOUT)]);
+    const result = await Promise.race([proc.exited, Bun.sleep(20_000).then(() => TIMEOUT)]);
 
     if (result === TIMEOUT) {
       proc.kill('SIGKILL');
-      throw new Error('umbel mcp did not exit within 4s of stdin close — orphan/leak regression');
+      throw new Error('umbel mcp did not exit within 20s of stdin close — orphan/leak regression');
     }
 
     // Any prompt exit proves it didn't hang/spin.

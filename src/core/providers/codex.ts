@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { pendingInputLine } from '../pending-input.ts';
 import type { ActionManifest, AgentProvider, ProviderLaunchSpec, Turn, Usage } from './types.ts';
 import {
   addCacheReadTokens,
@@ -477,6 +478,8 @@ export function extractCodexUsageFromContent(content: string): Usage | undefined
 const codexProvider: AgentProvider = {
   name: 'codex',
   supportsUnattended: true,
+  supportsAllowedTools: false,
+  permissionModes: ['bypassPermissions'],
   inheritEnv: ['OPENAI_*'],
 
   stopEventName: 'Stop',
@@ -532,7 +535,7 @@ const codexProvider: AgentProvider = {
   submitDelayMs: 750,
   // Even with the delay, 0.154.0 can keep a paste as this placeholder and never
   // run it (jahala/umbel#77); send presses Enter again while it is on the pane.
-  pendingInputMatch: /\[Pasted Content \d+ chars\]/,
+  pendingInput: (screen) => pendingInputLine(screen, /\[Pasted Content \d+ chars\]/),
 
   buildLaunch(opts): ProviderLaunchSpec {
     // Hook delivery via a global $CODEX_HOME/hooks.json — NOT <cwd>/.codex/hooks.json,
@@ -636,24 +639,6 @@ const codexProvider: AgentProvider = {
           shared: true,
         },
       ],
-    };
-  },
-
-  // codex creates the rollout when the first turn starts, before its Stop hook
-  // fires. The shared CODEX_HOME holds every worker's rollouts, and workers in
-  // one cwd share every field but the id, so session_meta's `id` (the
-  // session_id SessionStart bound, seen equal on 0.154.0) names this worker's.
-  transcriptSearch({ stateDir }) {
-    return {
-      dirs: [join(stateDir, 'codex-home', 'sessions')],
-      depth: 3,
-      prefix: 'rollout-',
-      suffix: '.jsonl',
-      belongs(firstLine: string, workerSession: string): boolean {
-        const record = asObject(parseLine(firstLine));
-        const payload = record === null ? null : asObject(record.payload);
-        return payload !== null && payload.id === workerSession;
-      },
     };
   },
 

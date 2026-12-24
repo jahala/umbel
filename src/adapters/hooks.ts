@@ -39,6 +39,17 @@ if [ -n "$bound_session" ] && [ "$hook_has_jq" -eq 1 ]; then
 fi
 `;
 
+// Every payload names the transcript the session writes. Renamed into place, so
+// a reader never sees half a path; a payload without one leaves the last.
+const RECORD_TRANSCRIPT: string = `if command -v jq >/dev/null 2>&1; then
+  transcript=$(printf '%s' "$payload" | jq -r '.transcript_path // empty' 2>/dev/null || true)
+  if [ -n "$transcript" ]; then
+    printf '%s\\n' "$transcript" > "$state/events/.transcript-path.tmp.$$"
+    mv -f "$state/events/.transcript-path.tmp.$$" "$state/events/transcript-path"
+  fi
+fi
+`;
+
 // Stop hook script. Receives the lifecycle JSON payload on stdin (per Claude
 // Code, Codex, and Gemini conventions — all three include transcript_path).
 // Capture transcript_path FIRST, then touch the stop sentinel — waiters that
@@ -47,10 +58,7 @@ fi
 export const STOP_HOOK_SCRIPT: string = `#!/usr/bin/env bash
 set -euo pipefail
 state="\${UMBEL_STATE:?}/sessions/\${UMBEL_SESSION_ID:?}"
-${WORKER_IDENTITY_GUARD}if command -v jq >/dev/null 2>&1; then
-  printf '%s' "$payload" | jq -r '.transcript_path // empty' > "$state/events/transcript-path" 2>/dev/null || true
-fi
-touch "$state/events/stop"
+${WORKER_IDENTITY_GUARD}${RECORD_TRANSCRIPT}touch "$state/events/stop"
 printf '%s stop\\n' "$(date +%s%N)" >> "$state/events/log"
 `;
 
@@ -104,7 +112,8 @@ printf '%s notify\\n' "$(date +%s%N)" >> "$state/events/log"
 // whatever ran last. `bind.sh rebind` replaces it, for a CLI whose start event
 // only the worker can fire: a claude the worker starts has no umbel settings,
 // so every claude SessionStart is the worker's own, and /clear gives the
-// worker a new session id that must keep counting.
+// worker a new session id that must keep counting. The same payload names the
+// transcript, so a read mid-turn needs no stop to have found it (umbel#68).
 export const BIND_HOOK_SCRIPT: string = `#!/usr/bin/env bash
 set -euo pipefail
 state="\${UMBEL_STATE:?}/sessions/\${UMBEL_SESSION_ID:?}"
@@ -121,7 +130,7 @@ if command -v jq >/dev/null 2>&1; then
     printf '%s bind\\n' "$(date +%s%N)" >> "$state/events/log"
   fi
 fi
-`;
+${RECORD_TRANSCRIPT}`;
 
 // ---------------------------------------------------------------------------
 // STATUSLINE_SCRIPT — captures the statusLine payload as structured state

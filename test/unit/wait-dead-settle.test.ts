@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PaneState } from '../../src/adapters/tmux.ts';
 import { waitFor } from '../../src/operations/wait.ts';
+import { recordedSession } from '../support/session.ts';
 
 // ---------------------------------------------------------------------------
 // A pane's death reaches tmux in two steps: the pty closes (pane_dead = 1) and,
@@ -49,11 +50,12 @@ describe('waitFor — a death settles only once tmux has recorded how', () => {
   test('an exit status recorded a few reads after the pane died is carried', async () => {
     const env = await setup();
     try {
+      await recordedSession('late-status', env);
       const late = tmuxRecordingStatusLate(3, { exitCode: 3 });
       const result = await waitFor({
         name: 'late-status',
         env,
-        defaultTimeoutMs: 10_000,
+        timeoutMs: 10_000,
         deps: { tmux: late.tmux } as never,
       });
 
@@ -69,11 +71,12 @@ describe('waitFor — a death settles only once tmux has recorded how', () => {
   test('a signal recorded late, as a number, reads as its name', async () => {
     const env = await setup();
     try {
+      await recordedSession('late-signal', env);
       const late = tmuxRecordingStatusLate(2, { signal: '15' });
       const result = await waitFor({
         name: 'late-signal',
         env,
-        defaultTimeoutMs: 10_000,
+        timeoutMs: 10_000,
         deps: { tmux: late.tmux } as never,
       });
 
@@ -88,12 +91,13 @@ describe('waitFor — a death settles only once tmux has recorded how', () => {
   test('a death tmux never records settles anyway, within a bounded grace', async () => {
     const env = await setup();
     try {
+      await recordedSession('never-status', env);
       const never = tmuxRecordingStatusLate(Number.POSITIVE_INFINITY, {});
       const started = Date.now();
       const result = await waitFor({
         name: 'never-status',
         env,
-        defaultTimeoutMs: 10_000,
+        timeoutMs: 10_000,
         deps: { tmux: never.tmux } as never,
       });
 

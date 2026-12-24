@@ -1,10 +1,8 @@
-# umbel Workflow Guide
+# umbel workflow guide
 
-A workflow YAML file lets you declare a set of agent sessions (workers) and a sequence of prompts to send them, with dependencies and output capture. `umbel run` executes the file, handles topological ordering, and tears everything down on exit. Each worker can use a different provider — claude, codex, gemini, or opencode — in the same run.
+A workflow is a YAML file: a set of workers, and one prompt for each of them, with the order they depend on. `umbel run FILE` runs it. Each worker can use a different provider.
 
-For the schema source, see `src/core/types.ts` (`WorkflowSpecSchema`, `WorkflowStepSchema`, `WorkerSpecSchema`, `OutputSpecSchema`, `WaitConditionSchema`).
-
----
+The schema is `WorkflowSpecSchema` in `src/core/types.ts`, with wait conditions in `src/core/wait.ts`. A key the schema does not know is refused, so a typo cannot be silently ignored. Every example on this page is parsed by `test/unit/workflow-docs.test.ts`.
 
 ## Quickstart
 
@@ -20,347 +18,160 @@ steps:
       result: assistant_last_message
 ```
 
-Run it:
-
 ```bash
 umbel run example.yaml
 ```
 
-The output is captured to `~/.umbel/workflows/<run-id>/outputs/assistant/result`.
+Relative paths in the file (`cwd`, `file:` outputs and `{file: ...}` waits) are read from the directory the workflow file is in, so it runs the same from anywhere.
 
----
-
-## Schema
-
-### Top level
-
-```yaml
-workers:
-  <name>: <WorkerSpec>
-
-steps:
-  - <WorkflowStep>
-  - <WorkflowStep>
-  ...
-```
-
-Both keys are required. `steps` must contain at least one entry.
-
-Worker names and step `run:` values must be valid session names: `^[a-z0-9][a-z0-9-]{0,62}$`.
-
----
-
-### WorkerSpec
-
-Declared under `workers:`. Specifies how a session is spawned.
+## Workers
 
 ```yaml
 workers:
   reviewer:
-    cwd: ./worktrees/review      # required; must exist before umbel run
-    provider: claude             # optional: claude | codex | gemini | opencode (default: claude)
-    model: sonnet                # optional: free-form; the provider validates at spawn time
-    allowedTools: "Read,Bash"   # optional; forwarded to the provider's equivalent flag
-    env:                        # optional; per-worker vars, merged over what the worker inherits
+    cwd: ./worktrees/review      # must exist before umbel run
+    provider: claude
+    model: sonnet
+    allowedTools: "Read,Bash"
+    unattended: true
+    env:
       HTTPS_PROXY: http://proxy:8080
-```
+      ANTHROPIC_AUTH_TOKEN: { fromEnv: DEEPSEEK_API_KEY }
 
-| Field | Required | Description |
-|-------|----------|-------------|
-| `cwd` | yes | Working directory for the session. umbel does not create worktrees; use `git worktree add` first. |
-| `provider` | no | Which CLI to launch. One of `claude`, `codex`, `gemini`, `opencode`. Defaults to `claude` — existing v2 YAML files work without changes. For `opencode`, model is a `provider/model` string (e.g. `opencode/big-pickle`, `ollama/qwen2.5-coder`, `openrouter/deepseek/deepseek-v4-flash`). OpenCode has no subscription; models are local, free-tier, or API-billed. |
-| `model` | no | Free-form model string. Each provider validates its own model names at spawn time; the YAML schema does not restrict values. For `opencode`, a model `opencode models` does not list refuses the spawn. |
-| `allowedTools` | no | Comma-separated tool list. Mirrors `umbel spawn --allowed-tools`. |
-| `env` | no | Map of per-worker environment variables, merged over what the worker inherits (see [Worker environment](cli-reference.md#worker-environment)). A value is a literal or `{fromEnv: NAME}`, which reads umbel's own `$NAME`; use the reference for a secret. Mirrors `umbel spawn --env`. Not persisted to `meta.json`. |
-
----
-
-### WorkflowStep
-
-Each entry in `steps:`.
-
-```yaml
 steps:
-  - run: reviewer                      # required: which worker to use
-    prompt: |                          # required: prompt text (supports {{ }} substitution)
-      Review the PR.
-    wait:                              # optional: wait condition (defaults shown below)
-      stop: $session
-    outputs:                           # optional: capture outputs after the step
-      review: file:./review.md
-    needs:                             # optional: steps that must complete first
-      - prior-step-worker
+  - run: reviewer
+    prompt: Review the code in this directory.
 ```
+
+A worker's name has the form `^[a-z0-9][a-z0-9-]{0,62}$`.
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `run` | yes | Name of a worker declared in `workers:`. |
-| `prompt` | yes | Prompt text. Supports `{{ }}` substitution (see Templating). |
-| `wait` | no | Wait condition. Defaults to `{ any: [{ stop: $session }, { timeout: 30m }] }`. |
-| `outputs` | no | Map of output key to OutputSpec. Captured after wait resolves. |
-| `needs` | no | List of worker names whose steps must complete before this step starts. |
+| `cwd` | yes | The directory the worker runs in. umbel does not make worktrees; run `git worktree add` first. |
+| `provider` | no | `claude` (the default), `codex`, `gemini`, `opencode` or `agy`. |
+| `model` | no | As for `umbel spawn --model`. |
+| `allowedTools` | no | As for `umbel spawn --allowed-tools`. |
+| `permissionMode` | no | As for `umbel spawn --permission-mode`. |
+| `unattended` | no | As for `umbel spawn --unattended`: the provider asks nobody for permission. A step fails when its worker asks a question, so most workflows want this. |
+| `env` | no | Variables for this worker, as for `umbel spawn --env`. A value is a literal, or `{fromEnv: NAME}` for umbel's own `$NAME`; use the second form for a secret. |
+| `host` | no | The host the worker runs on, added with `umbel host add`. `cwd` is then a path on that host, and outputs can only be `assistant_last_message`. |
 
----
+## Steps
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `run` | yes | The worker that does the step. A worker takes one step. |
+| `prompt` | yes | The prompt. It can hold [references](#references). |
+| `needs` | no | The workers whose steps must finish first. |
+| `wait` | no | When the step is done. By default, when the turn ends, with a limit of 30 minutes. |
+| `outputs` | no | What to keep from the step, by name. |
+
+Steps whose needs are met run at the same time. A step that needs itself, directly or through others, is refused before any worker starts.
+
+Each step starts a fresh worker, sends its prompt, waits, reads the outputs and stops the worker. The first step to fail stops the others and ends the run with exit code 1. A failed step's record stays under `sessions/`, so `umbel logs` and `umbel read` can say why; `umbel prune` clears it.
 
 ## Wait conditions
 
-Defined as `WaitCondition` in `src/core/types.ts`. Conditions compose with `all` and `any`.
+| Condition | Holds when |
+|-----------|------------|
+| `stop` | the worker's turn has ended |
+| `{file: PATH}` | the file exists |
+| `{pattern: REGEX}` | the worker's pane shows a match |
+| `{timeout: 10m}` | that long has passed (`90s`, `10m`, `2h`) |
+| `{any: [...]}` | one of the conditions holds |
+| `{all: [...]}` | every one of the conditions holds |
 
-### stop
-
-Wait for the session's Stop hook to fire (end of turn). This is the primary and most reliable condition.
-
-```yaml
-wait:
-  kind: stop
-  session: reviewer
-  sinceMtime: 0        # set automatically by the workflow executor; omit in YAML
-```
-
-In practice, you write `stop: $session` as shorthand (the executor expands `$session` to the current worker name):
-
-```yaml
-wait:
-  stop: $session
-```
-
-### file
-
-Wait for a path to exist on disk.
-
-```yaml
-wait:
-  kind: file
-  path: ./worktrees/fix/tests-passed
-```
-
-### pattern
-
-Wait for a line in the session's tmux pane to match a regex.
-
-```yaml
-wait:
-  kind: pattern
-  session: reviewer
-  regex: "All checks passed"
-```
-
-### timeout
-
-Wait for a fixed duration. On its own, this causes a step to fail with exit code 124. Typically used inside `any` as a ceiling.
-
-```yaml
-wait:
-  kind: timeout
-  ms: 600000          # 10 minutes in milliseconds
-```
-
-### all
-
-Wait until every listed sub-condition is satisfied.
-
-```yaml
-wait:
-  kind: all
-  conditions:
-    - { kind: stop, session: fixer }
-    - { kind: file, path: ./worktrees/fix/tests-passed }
-```
-
-### any
-
-Wait until any listed sub-condition is satisfied. The most common pattern is pairing `stop` with a `timeout` ceiling:
-
-```yaml
-wait:
-  kind: any
-  conditions:
-    - { kind: stop, session: reviewer }
-    - { kind: timeout, ms: 600000 }
-```
-
-### Default wait
-
-If `wait:` is omitted from a step, the executor applies:
-
-```
-{ any: [{ stop: $session }, { timeout: 1800000 }] }
-```
-
-(30-minute ceiling). No step waits forever.
-
----
-
-## Output capture
-
-Declared in `outputs:` as a map from a key name to an `OutputSpec` (defined in `src/core/types.ts`).
-
-Two forms:
-
-### file:./path
-
-Read the contents of a file after the step completes. The path is resolved relative to the workflow file's directory.
-
-```yaml
-outputs:
-  review: file:./worktrees/review/review.md
-```
-
-### assistant_last_message
-
-Read the last assistant message from the session's JSONL log. Equivalent to `umbel read <name>`.
-
-```yaml
-outputs:
-  summary: assistant_last_message
-```
-
-Captured outputs are written to `~/.umbel/workflows/<run-id>/outputs/<worker-name>/<key>` and are available for substitution in downstream steps via `{{ steps.NAME.outputs.KEY }}`.
-
----
-
-## Templating
-
-Prompt strings support `{{ }}` substitution. The template engine is intentionally minimal: variable substitution only. No expressions, no conditionals, no loops. If you need control flow, write a shell script that calls `umbel`.
-
-### Available variables
-
-| Variable | Resolves to |
-|----------|------------|
-| `{{ env.X }}` | The environment variable `X` at the time `umbel run` is invoked. |
-| `{{ steps.NAME.outputs.KEY }}` | The captured output `KEY` from the step that ran on worker `NAME`. Only available in steps that declare `needs: [NAME]` or run after `NAME` in topological order. |
-| `{{ $session }}` | The name of the current step's worker. Used primarily in `wait:` blocks. |
-
-### What is not supported
-
-- Arithmetic or string expressions (`{{ env.X + 1 }}`)
-- Conditional blocks (`{% if %}`)
-- Loops or iteration
-- Filters or pipes
-
-If an unresolved variable is referenced at runtime, the executor substitutes an empty string and logs a warning.
-
----
-
-## Parallelism and the `needs:` field
-
-Steps are sorted topologically by their `needs:` declarations. Steps with no unsatisfied dependencies run in parallel.
+A wait with no `timeout` of its own is limited to 30 minutes. A step that ends on its timeout has failed.
 
 ```yaml
 workers:
-  reviewer: { cwd: ./worktrees/review }
-  fixer: { cwd: ./worktrees/fix }
-  tester: { cwd: ./worktrees/test }
+  fixer: { cwd: ./worktrees/fix, provider: codex, unattended: true }
 
 steps:
-  - run: reviewer           # wave 1: no dependencies
-    prompt: Review the PR.
-    outputs:
-      findings: assistant_last_message
-
-  - run: fixer              # wave 2: depends on reviewer
-    needs: [reviewer]
-    prompt: |
-      Apply these fixes:
-      {{ steps.reviewer.outputs.findings }}
-
-  - run: tester             # wave 2 also: depends on reviewer, not on fixer
-    needs: [reviewer]
-    prompt: |
-      Write tests for the issues found:
-      {{ steps.reviewer.outputs.findings }}
+  - run: fixer
+    prompt: Fix the failing tests, then touch tests-passed.
+    wait:
+      any:
+        - all: [stop, { file: ./worktrees/fix/tests-passed }]
+        - timeout: 45m
 ```
 
-Wave 1 runs first. Wave 2 runs both `fixer` and `tester` concurrently once `reviewer` finishes.
+## Outputs
 
-Cycles in `needs:` are detected at parse time and cause a `WorkflowCycleError` (exit code 1).
+| Value | What is kept |
+|-------|--------------|
+| `assistant_last_message` | the worker's last answer, as `umbel read` gives it |
+| `file:PATH` | the contents of a file |
 
----
+## References
 
-## Session lifecycle in workflows
+A prompt can hold two kinds of reference, and nothing else: no expressions, conditions or loops. Write a script that calls `umbel` when you need those.
 
-Each step spawns or reuses the session for its declared worker. Workers persist across steps within a single `umbel run` invocation:
+| Reference | Value |
+|-----------|-------|
+| `{{ env.NAME }}` | `$NAME` where `umbel run` was started |
+| `{{ steps.WORKER.outputs.KEY }}` | an output of a step that has finished |
 
-1. `umbel run` reads the YAML and validates it against `WorkflowSpecSchema`.
-2. Workers are spawned (one tmux session per worker name).
-3. Steps execute in dependency-wave order. Within a wave, steps run concurrently.
-4. Each step: sends prompt, waits for condition, captures outputs.
-5. On completion (success or failure), all worker sessions are killed and state is cleaned up.
-
-Workers are not shared between separate `umbel run` invocations.
-
----
+A reference with no value fails the step before its worker starts, since a prompt with a hole in it would set the worker to the wrong task.
 
 ## State on disk
 
-Each `umbel run` generates a run ID and persists state at:
-
 ```
-~/.umbel/workflows/<run-id>/
-  workflow.yaml          copy of the input file
-  status.json            current run status
-  outputs/<worker>/<key> captured output files
+~/.umbel/workflows/<run-id>/       # base directory: $UMBEL_STATE
+  workflow.yaml                    a copy of the file
+  status.json                      running, completed or failed
+  outputs/<worker>/<key>           what each step kept
 ```
 
-Override the base directory with `$UMBEL_STATE`.
+umbel does not remove these folders.
 
----
+## A full example
 
-## A realistic example
-
-Three-step pipeline: review a PR with claude, apply fixes with codex, verify with claude. Different steps in the same workflow can use different providers; the provider is declared per-worker and looked up from `meta.json` for the lifetime of the run. An opencode worker using a free local model could be added to this pipeline at no API cost.
+Review a pull request with claude, apply the fixes with codex, then check them with a second claude worker in the fixed tree.
 
 ```yaml
 workers:
   reviewer:
     cwd: ./worktrees/review
-    provider: claude
     model: sonnet
+    unattended: true
   fixer:
     cwd: ./worktrees/fix
     provider: codex
-    model: o4-mini
-    allowedTools: "Read,Edit,Bash"
+    unattended: true
+  verifier:
+    cwd: ./worktrees/fix
+    model: sonnet
+    unattended: true
 
 steps:
   - run: reviewer
     prompt: |
-      Review PR #{{ env.PR_NUMBER }}.
-      Write your findings to review.md.
-      Be specific: list file paths, line numbers, and the required change for each issue.
-    wait:
-      kind: any
-      conditions:
-        - { kind: stop, session: reviewer }
-        - { kind: timeout, ms: 600000 }
+      Review PR #{{ env.PR_NUMBER }} and write your findings to review.md:
+      the file, the line and the change each one needs.
     outputs:
       findings: file:./worktrees/review/review.md
 
   - run: fixer
     needs: [reviewer]
     prompt: |
-      Apply the following fixes exactly as described.
-      Do not change anything not listed.
+      Apply these fixes, and change nothing else.
 
       {{ steps.reviewer.outputs.findings }}
-    wait:
-      kind: all
-      conditions:
-        - { kind: stop, session: fixer }
-        - { kind: file, path: ./worktrees/fix/.fix-complete }
     outputs:
       summary: assistant_last_message
 
-  - run: reviewer
-    needs: [fixer]
+  - run: verifier
+    needs: [reviewer, fixer]
     prompt: |
-      The fixes have been applied. Verify them against your original review.
-      Write LGTM to review-final.md if everything is resolved, or list remaining issues.
-    outputs:
-      verdict: file:./worktrees/review/review-final.md
-```
+      These findings were reported:
 
-Run with:
+      {{ steps.reviewer.outputs.findings }}
+
+      Check that each is fixed. Answer LGTM, or list what remains.
+    outputs:
+      verdict: assistant_last_message
+```
 
 ```bash
 PR_NUMBER=42 umbel run pr-pipeline.yaml

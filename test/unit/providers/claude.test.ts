@@ -275,16 +275,6 @@ describe('ClaudeProvider.parseTranscript', () => {
 });
 
 // ---------------------------------------------------------------------------
-// ClaudeProvider.anchorStrategy
-// ---------------------------------------------------------------------------
-
-describe('ClaudeProvider.anchorStrategy', () => {
-  test('is undefined (Claude uses hook-based lifecycle)', () => {
-    expect(ClaudeProvider.anchorStrategy).toBeUndefined();
-  });
-});
-
-// ---------------------------------------------------------------------------
 // Registry
 // ---------------------------------------------------------------------------
 

@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { waitFor } from '../../src/operations/wait.ts';
+import { recordedSession } from '../support/session.ts';
 
 // ---------------------------------------------------------------------------
 // On timeout, waitFor captures a best-effort tmux pane snapshot so a stuck
@@ -29,11 +30,12 @@ describe('waitFor — timeout diagnostics', () => {
   test('timeout result carries a pane snapshot from tmux', async () => {
     const env = await setup();
     try {
+      await recordedSession('stuck', env);
       const PANE = 'Hooks need review\n1. Review hooks\n2. Trust all and continue';
       const result = await waitFor({
         name: 'stuck',
         env,
-        defaultTimeoutMs: 60, // fast timeout — no stop event will arrive
+        timeoutMs: 60, // fast timeout — no stop event will arrive
         deps: {
           tmux: {
             capturePane: async () => PANE,
@@ -52,10 +54,11 @@ describe('waitFor — timeout diagnostics', () => {
   test('capturePane failure → timeout still settles, snapshot absent', async () => {
     const env = await setup();
     try {
+      await recordedSession('stuck2', env);
       const result = await waitFor({
         name: 'stuck2',
         env,
-        defaultTimeoutMs: 60,
+        timeoutMs: 60,
         deps: {
           tmux: {
             capturePane: async () => {

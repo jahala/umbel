@@ -8,6 +8,7 @@ import { defaultDeps } from './deps.ts';
 
 export interface CaptureOpts {
   name: string;
+  // The last lines that hold anything: a screen's blank foot is not counted.
   lines?: number;
   env?: Env;
   deps?: Partial<Deps>;
@@ -21,6 +22,8 @@ export interface CaptureResult {
   source: 'pane' | 'dead';
 }
 
+const DEFAULT_LINES = 100;
+
 // remain-on-exit keeps the pane after the worker's process exits, so a dead
 // worker is still read from tmux. Once the session itself is gone — killed, or
 // swept — the tombstone is what is left of the last screen. Without a record,
@@ -29,11 +32,17 @@ export async function capture(opts: CaptureOpts): Promise<CaptureResult> {
   const d = { ...defaultDeps, ...opts.deps };
   const env = opts.env ?? {};
 
+  const last = (screen: string): string => {
+    const lines = screen.trimEnd().split('\n');
+    return `${lines.slice(-(opts.lines ?? DEFAULT_LINES)).join('\n')}\n`;
+  };
+
   try {
-    return { text: await d.tmux.capturePane(opts.name, opts.lines, env), source: 'pane' };
+    const screen = await d.tmux.capturePane(opts.name, opts.lines ?? DEFAULT_LINES, env);
+    return { text: last(screen), source: 'pane' };
   } catch (err) {
     const dead = await d.fs.readDead(opts.name, env);
     if (dead?.paneSnapshot === undefined || dead.paneSnapshot === '') throw err;
-    return { text: dead.paneSnapshot, source: 'dead' };
+    return { text: last(dead.paneSnapshot), source: 'dead' };
   }
 }

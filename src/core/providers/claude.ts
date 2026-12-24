@@ -12,6 +12,38 @@ import {
 } from './usage.ts';
 
 // ---------------------------------------------------------------------------
+// The input box
+// ---------------------------------------------------------------------------
+
+const RULE = /^─{10,}/;
+const squash = (text: string): string => text.replace(/\s+/g, '');
+
+// PURE. What claude's input box holds: the rows between the last two rules on
+// the screen, the first one behind its ❯. Undefined when there is no box, as
+// while a dialog has the keyboard.
+function inputBox(screen: string): string | undefined {
+  const lines = screen.split('\n').map((line) => line.trimEnd());
+  const bottom = lines.findLastIndex((line) => RULE.test(line));
+  const top = lines.slice(0, Math.max(bottom, 0)).findLastIndex((line) => RULE.test(line));
+  const rows = lines.slice(top + 1, bottom);
+  if (top === -1 || rows[0]?.startsWith('❯') !== true) return undefined;
+  return rows
+    .map((row) => row.replace(/^❯?\s*/, ''))
+    .join(' ')
+    .trim();
+}
+
+// PURE. The box also shows text nobody typed: a placeholder before the first
+// turn and a suggested next prompt after each one. Only the prompt itself, or
+// the token a long paste is shown as, counts as still pending.
+function claudePendingInput(screen: string, prompt: string): string | undefined {
+  const held = inputBox(screen);
+  if (held === undefined || held === '') return undefined;
+  const isPrompt = squash(prompt).startsWith(squash(held));
+  return isPrompt || held.startsWith('[Pasted text') ? held : undefined;
+}
+
+// ---------------------------------------------------------------------------
 // Internal JSONL parsing — extracted from adapters/jsonl.ts logic
 // ---------------------------------------------------------------------------
 
@@ -422,6 +454,8 @@ export function extractClaudeUsageFromContent(content: string): Usage | undefine
 const claudeProvider: AgentProvider = {
   name: 'claude',
   supportsUnattended: true,
+  supportsAllowedTools: true,
+  permissionModes: 'any',
   inheritEnv: [
     'ANTHROPIC_*',
     'CLAUDE_CONFIG_DIR',
@@ -444,6 +478,11 @@ const claudeProvider: AgentProvider = {
   // prove the prompt landed (umbel#121). Registered in buildSettingsJson. It
   // fires at once even for a prompt queued onto a turn already running.
   turnStartEvent: 'turn-start',
+
+  pendingInput: claudePendingInput,
+  // The status line under the input box while a turn runs.
+  busyMatch: /esc to interrupt/,
+  optionDialog: /^\s*❯ \d+\. /m,
 
   // Claude Code prints "⏺ API Error: <status> ..." when a request fails
   // (jahala/umbel#67); it retries on its own, so only a still pane settles. A

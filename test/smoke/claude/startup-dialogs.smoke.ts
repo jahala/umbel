@@ -2,7 +2,8 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { capturePane, hasSession } from '../../../src/adapters/tmux.ts';
+import { capturePane } from '../../../src/adapters/tmux.ts';
+import { hasSession } from '../../support/tmux.ts';
 import { makeCleanupGuard, runCli, smokeDescribe, smokeName } from '../helpers.ts';
 
 // ---------------------------------------------------------------------------

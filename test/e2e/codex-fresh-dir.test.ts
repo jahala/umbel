@@ -56,7 +56,6 @@ async function spawnFresh(fakeEnv: Record<string, string> = {}) {
   };
   const workerEnv: Record<string, string> = {
     FAKE_CODEX_JSONL_DIR: cwd,
-    FAKE_CODEX_HOOK: join(state, 'hooks', 'stop.sh'),
     FAKE_CODEX_STDIN_LOG: stdinLog,
     FAKE_CODEX_STARTUP: '0154-fresh',
     ...fakeEnv,

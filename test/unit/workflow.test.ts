@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { UmbelUsageError, WorkflowCycleError } from '../../src/core/errors.ts';
-import { parseWorkflow, substitute, topoSort } from '../../src/core/workflow.ts';
+import { parseWorkflow, type StepOutputs, substitute, topoSort } from '../../src/core/workflow.ts';
 
 // ---------------------------------------------------------------------------
 // parseWorkflow
@@ -73,13 +73,44 @@ workers:
 steps:
   - run: worker
     prompt: Go
-    wait:
-      kind: stop
-      session: worker
-      sinceMtime: 0
+    wait: { any: [stop, { file: out.md }, { timeout: 10m }] }
 `;
     const spec = parseWorkflow(yaml);
-    expect(spec.steps[0]?.wait?.kind).toBe('stop');
+    expect(spec.steps[0]?.wait).toEqual({
+      any: ['stop', { file: 'out.md' }, { timeout: 600_000 }],
+    });
+  });
+
+  // Each of these ran before: the misspelt field was dropped, and a step whose
+  // worker does not exist failed only when its turn came.
+  test.each([
+    [
+      'a field no worker has',
+      'workers: { a: { cwd: /tmp, modle: x } }\nsteps: [{ run: a, prompt: p }]',
+      'modle',
+    ],
+    [
+      'a field no step has',
+      'workers: { a: { cwd: /tmp } }\nsteps: [{ run: a, prompt: p, need: [b] }]',
+      'need',
+    ],
+    [
+      'a step for a worker that is not declared',
+      'workers: { a: { cwd: /tmp } }\nsteps: [{ run: b, prompt: p }]',
+      "no worker named 'b'",
+    ],
+    [
+      'a second step for one worker',
+      'workers: { a: { cwd: /tmp } }\nsteps: [{ run: a, prompt: p }, { run: a, prompt: q }]',
+      "worker 'a' already has a step",
+    ],
+    [
+      'a need that is not a step',
+      'workers: { a: { cwd: /tmp } }\nsteps: [{ run: a, prompt: p, needs: [z] }]',
+      "needs 'z', which is not a step",
+    ],
+  ])('refuses %s', (_, yaml, why) => {
+    expect(() => parseWorkflow(yaml)).toThrow(why);
   });
 
   test('throws on step missing prompt', () => {
@@ -169,10 +200,9 @@ describe('topoSort', () => {
 // ---------------------------------------------------------------------------
 
 describe('substitute', () => {
-  // exactOptionalPropertyTypes: omit currentSession rather than set undefined
   const emptyCtx = {
     env: {} as Record<string, string | undefined>,
-    steps: {} as Record<string, { outputs: Record<string, string> }>,
+    outputs: {} as StepOutputs,
   };
 
   test('returns template unchanged when no variables', () => {
@@ -190,17 +220,9 @@ describe('substitute', () => {
   test('substitutes {{ steps.NAME.outputs.X }}', () => {
     const result = substitute('Review: {{ steps.reviewer.outputs.summary }}', {
       ...emptyCtx,
-      steps: { reviewer: { outputs: { summary: 'LGTM' } } },
+      outputs: { reviewer: { summary: 'LGTM' } },
     });
     expect(result).toBe('Review: LGTM');
-  });
-
-  test('substitutes {{ $session }}', () => {
-    const result = substitute('Running {{ $session }}', {
-      ...emptyCtx,
-      currentSession: 'worker-a',
-    });
-    expect(result).toBe('Running worker-a');
   });
 
   test('substitutes multiple occurrences', () => {
@@ -221,11 +243,10 @@ describe('substitute', () => {
     );
   });
 
-  // Lines 128-130: step EXISTS but output key not found — unique throw path
   test('throws UmbelUsageError when step exists but output key is missing', () => {
     const ctx = {
       ...emptyCtx,
-      steps: { reviewer: { outputs: { summary: 'LGTM' } } },
+      outputs: { reviewer: { summary: 'LGTM' } },
     };
     let caught: unknown;
     try {
@@ -236,10 +257,6 @@ describe('substitute', () => {
     expect(caught instanceof UmbelUsageError).toBe(true);
     expect((caught as UmbelUsageError).message).toContain('nonexistent');
     expect((caught as UmbelUsageError).message).toContain('reviewer');
-  });
-
-  test('throws UmbelUsageError on unresolved $session', () => {
-    expect(() => substitute('session: {{ $session }}', emptyCtx)).toThrow(UmbelUsageError);
   });
 
   test('throws UmbelUsageError on malformed reference (unrecognised prefix)', () => {

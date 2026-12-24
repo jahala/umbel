@@ -105,29 +105,6 @@ export interface Usage {
   model?: string;
 }
 
-// ---------------------------------------------------------------------------
-// TranscriptSearch — where a provider writes transcripts, and how to tell its
-// own file from another worker's
-// ---------------------------------------------------------------------------
-//
-// Declared by providers whose transcript exists before the first lifecycle hook
-// names it. The adapter walks `dirs` and reads each candidate's first line;
-// the provider stays pure. `belongs` is total: an unreadable line is not a
-// match, never a throw. It matches on the worker's own session id, the one its
-// start event bound: workers in one cwd share every other field, so anything
-// less can hand one worker another's transcript.
-
-export interface TranscriptSearch {
-  readonly dirs: readonly string[];
-  // Directory levels below each dir that can hold a transcript. 0 = the dirs
-  // themselves. Default 0.
-  readonly depth?: number;
-  readonly prefix?: string;
-  readonly suffix?: string;
-  // Does the file's first line name this worker's session id?
-  belongs(firstLine: string, workerSession: string): boolean;
-}
-
 export interface AgentProvider {
   readonly name: string;
 
@@ -135,6 +112,11 @@ export interface AgentProvider {
   // spawn can refuse at dispatch rather than accept a worker that will wedge on
   // a prompt hours later. Required: a new provider must answer it deliberately.
   readonly supportsUnattended: boolean;
+
+  // Which launch options reach this CLI. spawn refuses any other, rather than
+  // drop it without a word.
+  readonly supportsAllowedTools: boolean;
+  readonly permissionModes: 'any' | readonly string[];
 
   buildLaunch(opts: {
     sessionId: string; // umbel session name (= tmux session suffix)
@@ -216,31 +198,19 @@ export interface AgentProvider {
   // never answers. Omit for providers whose format carries no such marker.
   requestInFlight?(content: string): string | undefined;
 
-  // Optional: extract a normalized digest of tool calls, files touched, and
-  // errors from the transcript. Returned shape is ActionManifest. Pure —
-  // never throws on malformed input; returns an empty/partial manifest.
-  // Operations layer (umbel_actions) falls back to a "not implemented for
-  // this provider" message when this is undefined.
-  extractActions?(content: string): ActionManifest;
+  // A normalized digest of tool calls, files touched and errors. PURE and total:
+  // malformed input gives an empty or partial manifest.
+  extractActions(content: string): ActionManifest;
 
-  // Optional: split the transcript into completed turns. Each turn carries
-  // its final assistant text. Pure — never throws; returns [] for malformed
-  // or empty input. Used by operations/diff.ts to compute inter-turn deltas.
-  extractTurns?(content: string): Turn[];
+  // The completed turns, each with its final assistant text, for `diff`. PURE and
+  // total: malformed or empty input gives [].
+  extractTurns(content: string): Turn[];
 
   // Optional: providers whose transcript is NOT an on-disk file (e.g. OpenCode,
   // SQLite-backed) declare the argv to run to export it as text. PURE — returns
-  // the command; the operations layer executes it. Mutually exclusive with the
-  // file-based path (meta.jsonlPath / events/transcript-path).
+  // the command; the operations layer executes it. Such a provider's hooks name
+  // no transcript path.
   exportTranscript?(sessionId: string): readonly string[];
-
-  // Optional: where this provider writes transcripts before a hook names one
-  // (codex: <stateDir>/codex-home/sessions/<yyyy>/<mm>/<dd>/rollout-*.jsonl).
-  // The operations layer scans it when neither meta.jsonlPath nor the hook's
-  // transcript-path is set and the worker's session id is bound, so
-  // `actions`/`read` answer mid-turn (umbel#68). PURE. Omit when only a hook
-  // can name the transcript.
-  transcriptSearch?(opts: { stateDir: string; cwd: string }): TranscriptSearch;
 
   // Optional: the directory beside the transcript where this provider writes
   // its subagents' transcripts. PURE. A subagent can work for minutes while the
@@ -301,30 +271,32 @@ export interface AgentProvider {
   // Optional: milliseconds to wait between pasting the prompt text and sending
   // the submitting Enter. Codex's TUI drops an Enter that arrives too soon
   // after the paste (the prompt sits in the box unsent); a short delay lets it
-  // ingest the text first. Claude submits fine with no delay (omit → 0).
+  // ingest the text first. Omit for no pause.
   readonly submitDelayMs?: number;
 
-  // Optional: matches the input box while a submitted prompt still sits in it
-  // unsent. send re-reads the pane after the submitting Enter and presses
-  // Enter again, a bounded number of times, while this still matches. Omit
-  // when the TUI takes the first Enter reliably.
-  readonly pendingInputMatch?: RegExp;
+  // Optional: what the input box holds when a typed prompt still sits in it
+  // unsent, read from the visible screen; undefined when it holds none of it.
+  // send presses Enter again, a bounded number of times, while this answers.
+  // Omit when the TUI takes the first Enter reliably. PURE.
+  pendingInput?(screen: string, prompt: string): string | undefined;
+
+  // Optional: matches the visible screen while a turn runs. The hook behind
+  // turnStartEvent can report long after the turn began on a loaded machine;
+  // with the prompt gone from the input box, this is the same proof.
+  readonly busyMatch?: RegExp;
+
+  // Optional: matches the visible screen while a dialog of numbered options
+  // waits for a key. In such a dialog a digit acts alone, so an Enter after it
+  // answers whatever dialog comes next, and an Enter after any other text takes
+  // the highlighted option (claude 2.1.358 highlights "1. Yes").
+  readonly optionDialog?: RegExp;
 
   // Optional: a file in the session's events dir that this provider's hook
   // touches when a submitted prompt starts a turn (opencode: session.status
   // busy, umbel#116). send snapshots its mtime before typing and fails, rather
   // than reporting success, when the mtime does not advance. This catches a TUI
   // that took the paste and Enter into something other than its input box.
-  readonly turnStartEvent?: string;
-
-  // For providers without hook lifecycle (aider): anchor-string fallback.
-  // Mutually exclusive with hook-based completion; the operations layer
-  // checks this field to choose its wait strategy.
-  readonly anchorStrategy?: {
-    sentinel: string; // e.g. '<<<UMBEL_DONE_8e2a>>>'
-    promptSuffix: string; // appended to user prompts so the model
-    // is instructed to emit the sentinel
-  };
+  readonly turnStartEvent?: 'turn-start';
 
   // Optional: a one-time global plugin to install alongside stop.sh.
   // Provider declares the file name and content; the hooks adapter writes it
@@ -351,10 +323,10 @@ export interface AgentProvider {
   // a worker exists. `bin` is the binary the launch will use.
   listModels?(bin: string): readonly string[];
 
-  // Optional: matches a model-probe failure worth retrying, because the cause
-  // is a momentarily busy local resource rather than an answer about the
-  // model. spawn retries a matching failure a bounded number of times with a
-  // short backoff; any other failure stands (umbel#169). Matched against the
-  // probe's error message, which carries the command and its stderr.
-  readonly listModelsRetryMatch?: RegExp;
+  // Optional: matches the failure of one of this CLI's own commands (its model
+  // list, its export) when another of its processes holds its local database.
+  // Such a command is tried again a few times; any other failure stands
+  // (umbel#169, umbel#172). Matched against the error message, which carries the
+  // command and its stderr.
+  readonly busyStoreMatch?: RegExp;
 }

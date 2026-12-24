@@ -272,6 +272,8 @@ export function extractGeminiSignInCause(pane: string): string | undefined {
 const geminiProvider: AgentProvider = {
   name: 'gemini',
   supportsUnattended: true,
+  supportsAllowedTools: false,
+  permissionModes: [],
   inheritEnv: ['GEMINI_API_KEY', 'GEMINI_MODEL', 'GOOGLE_*'],
 
   stopEventName: 'AfterAgent',

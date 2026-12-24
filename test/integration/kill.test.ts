@@ -3,10 +3,10 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as jsonlAdapter from '../../src/adapters/jsonl.ts';
-import { hasSession, killSession, newSession } from '../../src/adapters/tmux.ts';
+import { killSession, newSession } from '../../src/adapters/tmux.ts';
 import { kill } from '../../src/operations/kill.ts';
 import { spawn } from '../../src/operations/spawn.ts';
+import { hasSession } from '../support/tmux.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
@@ -58,13 +58,6 @@ function makeSpawnOpts(
       FAKE_CLAUDE_JSONL_DIR: jsonlDir,
       FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
     },
-    deps: {
-      jsonl: {
-        ...jsonlAdapter,
-        discoverSessionJsonl: (opts) =>
-          jsonlAdapter.discoverSessionJsonl({ ...opts, projectsRoot: projectsDir }),
-      },
-    },
     ...extra,
   };
 }
@@ -114,15 +107,14 @@ describe('kill — idempotent', () => {
     const name = sessionName('notmux');
 
     // Create state dir without tmux session
-    const { ensureSessionDir, writeMeta } = await import('../../src/adapters/fs-state.ts');
+    const { createSession, writeMeta } = await import('../../src/adapters/fs-state.ts');
     const { SessionSchema } = await import('../../src/core/types.ts');
-    await ensureSessionDir(name, env);
+    await createSession(name, env);
     const session = SessionSchema.parse({
       name,
       cwd: '/tmp',
       anonymous: true,
       createdAt: Date.now(),
-      jsonlPath: null,
     });
     await writeMeta(name, session, env);
 

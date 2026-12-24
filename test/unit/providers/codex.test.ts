@@ -383,16 +383,6 @@ describe('CodexProvider.extractTurns (codex 0.154.0 rollout)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// CodexProvider.anchorStrategy
-// ---------------------------------------------------------------------------
-
-describe('CodexProvider.anchorStrategy', () => {
-  test('is undefined (Codex uses hook-based lifecycle)', () => {
-    expect(CodexProvider.anchorStrategy).toBeUndefined();
-  });
-});
-
-// ---------------------------------------------------------------------------
 // Registry
 // ---------------------------------------------------------------------------
 

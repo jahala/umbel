@@ -636,6 +636,8 @@ function unparsable(text: string, offset: number, reason: string): OpencodePlugi
 const opencodeProvider: AgentProvider = {
   name: 'opencode',
   supportsUnattended: true,
+  supportsAllowedTools: false,
+  permissionModes: [],
   inheritEnv: ['OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG_CONTENT'],
 
   stopEventName: 'session.status',
@@ -691,7 +693,7 @@ const opencodeProvider: AgentProvider = {
   // `opencode models` reads opencode's local SQLite database. A simultaneous
   // spawn writing it makes the reader exit 1 with this line, and the listing
   // is there a moment later, so spawn retries only this failure (umbel#169).
-  listModelsRetryMatch: /database is locked/,
+  busyStoreMatch: /database is locked/,
 
   extractActions(content: string): ActionManifest {
     return extractOpencodeActionsFromContent(content);

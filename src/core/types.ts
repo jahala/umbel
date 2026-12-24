@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { HostNameSchema } from './host.ts';
+import { WaitConditionSchema } from './wait.ts';
 
 // ---------------------------------------------------------------------------
 // Branded session name
@@ -34,7 +35,6 @@ export const SessionSchema = z.object({
   providerFiles: z.array(z.string()).default([]),
   anonymous: z.boolean(),
   createdAt: z.number().int().nonnegative(),
-  jsonlPath: z.string().nullable(),
   // The repository the worker runs in, as the top-level of its MAIN working
   // tree: every linked worktree of one repository records the same path, so a
   // listing can tell two conductors' sessions apart (umbel#65). null outside a
@@ -53,7 +53,7 @@ export const SessionSchema = z.object({
   // turn, as launched (umbel#116, #121). send checks the signal the worker was
   // spawned with: one spawned by an older umbel has no such hook, and checking
   // it for one would fail every send to a healthy worker.
-  turnStartEvent: z.string().optional(),
+  turnStartEvent: z.literal('turn-start').optional(),
 });
 
 export type Session = z.infer<typeof SessionSchema>;
@@ -102,94 +102,65 @@ export const EnvValueSchema = z.union([z.string(), z.object({ fromEnv: z.string(
 export type EnvValue = z.infer<typeof EnvValueSchema>;
 
 // ---------------------------------------------------------------------------
-// WaitCondition — discriminated union with recursive all/any
-// ---------------------------------------------------------------------------
-
-// WaitCondition is the manually-written type because the branded SessionName
-// in the zod discriminated union makes z.infer<> awkward at the recursive boundary.
-export type WaitCondition =
-  | { kind: 'stop'; session: SessionName; sinceMtime: number }
-  | { kind: 'file'; path: string }
-  | { kind: 'pattern'; session: SessionName; regex: string }
-  | { kind: 'timeout'; ms: number }
-  | { kind: 'all'; conditions: WaitCondition[] }
-  | { kind: 'any'; conditions: WaitCondition[] };
-
-// The input side is unknown because z.lazy with branded types inside a
-// discriminated union causes inference conflicts at the recursive boundary.
-const WaitConditionBaseSchema: z.ZodType<WaitCondition, z.ZodTypeDef, unknown> = z.lazy(() =>
-  z.discriminatedUnion('kind', [
-    z.object({
-      kind: z.literal('stop'),
-      session: SessionNameSchema,
-      sinceMtime: z.number(),
-    }),
-    z.object({
-      kind: z.literal('file'),
-      path: z.string(),
-    }),
-    z.object({
-      kind: z.literal('pattern'),
-      session: SessionNameSchema,
-      regex: z.string(),
-    }),
-    z.object({
-      kind: z.literal('timeout'),
-      ms: z.number().int().positive(),
-    }),
-    z.object({
-      kind: z.literal('all'),
-      conditions: z.array(z.lazy(() => WaitConditionBaseSchema)).min(1),
-    }),
-    z.object({
-      kind: z.literal('any'),
-      conditions: z.array(z.lazy(() => WaitConditionBaseSchema)).min(1),
-    }),
-  ]),
-);
-
-export const WaitConditionSchema = WaitConditionBaseSchema;
-
-// ---------------------------------------------------------------------------
 // Workflow types
 // ---------------------------------------------------------------------------
 
-export const WorkerSpecSchema = z.object({
-  cwd: z.string(),
-  // model is provider-agnostic free-form string; provider validates its own
-  // model names at launch time.
-  model: z.string().optional(),
-  provider: ProviderNameSchema.optional(),
-  allowedTools: z.string().optional(),
-  permissionMode: z.string().optional(),
-  // No human present: each provider suppresses its own prompts. Safety is the
-  // surrounding architecture (disposable worktree, gated publish), not the prompt.
-  unattended: z.boolean().optional(),
-  // Per-worker environment overrides, merged over the inherited environment.
-  // Values may be literals or {fromEnv} references (resolved at spawn time).
-  env: z.record(z.string(), EnvValueSchema).optional(),
-  // Where the worker runs: a host added with `umbel host add`, or `local`.
-  host: HostNameSchema.optional(),
-});
+export const WorkerSpecSchema = z
+  .object({
+    cwd: z.string(),
+    // model is provider-agnostic free-form string; provider validates its own
+    // model names at launch time.
+    model: z.string().optional(),
+    provider: ProviderNameSchema.optional(),
+    allowedTools: z.string().optional(),
+    permissionMode: z.string().optional(),
+    // No human present: each provider suppresses its own prompts. Safety is the
+    // surrounding architecture (disposable worktree, gated publish), not the prompt.
+    unattended: z.boolean().optional(),
+    // Per-worker environment overrides, merged over the inherited environment.
+    // Values may be literals or {fromEnv} references (resolved at spawn time).
+    env: z.record(z.string(), EnvValueSchema).optional(),
+    // Where the worker runs: a host added with `umbel host add`, or `local`.
+    host: HostNameSchema.optional(),
+  })
+  .strict();
 
 export const OutputSpecSchema = z.union([
   z.string().startsWith('file:'),
   z.literal('assistant_last_message'),
 ]);
 
-export const WorkflowStepSchema = z.object({
-  run: SessionNameSchema,
-  prompt: z.string(),
-  wait: z.lazy(() => WaitConditionSchema).optional(),
-  outputs: z.record(z.string(), OutputSpecSchema).optional(),
-  needs: z.array(SessionNameSchema).optional(),
-});
+export const WorkflowStepSchema = z
+  .object({
+    run: SessionNameSchema,
+    prompt: z.string(),
+    wait: WaitConditionSchema.optional(),
+    outputs: z.record(z.string(), OutputSpecSchema).optional(),
+    needs: z.array(SessionNameSchema).optional(),
+  })
+  .strict();
 
 export type WorkflowStep = z.infer<typeof WorkflowStepSchema>;
 
-export const WorkflowSpecSchema = z.object({
-  workers: z.record(SessionNameSchema, WorkerSpecSchema),
-  steps: z.array(WorkflowStepSchema).min(1),
-});
+// Every name a step uses must exist, and each worker takes one step, since the
+// step's outputs are read by the worker's name.
+export const WorkflowSpecSchema = z
+  .object({
+    workers: z.record(SessionNameSchema, WorkerSpecSchema),
+    steps: z.array(WorkflowStepSchema).min(1),
+  })
+  .strict()
+  .superRefine(({ workers, steps }, ctx) => {
+    const names = steps.map((step) => step.run);
+    for (const [i, step] of steps.entries()) {
+      const refuse = (message: string): void =>
+        ctx.addIssue({ code: 'custom', path: ['steps', i], message });
+      if (!Object.hasOwn(workers, step.run)) refuse(`no worker named '${step.run}'`);
+      if (names.indexOf(step.run) !== i) refuse(`worker '${step.run}' already has a step`);
+      for (const need of step.needs ?? []) {
+        if (!names.includes(need)) refuse(`needs '${need}', which is not a step`);
+      }
+    }
+  });
 
 export type WorkflowSpec = z.infer<typeof WorkflowSpecSchema>;

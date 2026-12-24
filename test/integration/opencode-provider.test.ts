@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
-import { resolveTranscriptContent } from '../../src/operations/resolve-transcript.ts';
+import { read } from '../../src/operations/read.ts';
 import { send } from '../../src/operations/send.ts';
 import { spawn } from '../../src/operations/spawn.ts';
 import { status } from '../../src/operations/status.ts';
@@ -143,7 +143,7 @@ const SAMPLE_EXPORT_JSON = JSON.stringify({
       parts: [{ type: 'text', text: 'hello' }],
     },
     {
-      info: { role: 'assistant', finish: 'stop' },
+      info: { role: 'assistant', finish: 'stop', time: { completed: 1 } },
       parts: [
         { type: 'step-start' },
         { type: 'text', text: 'OPENCODE_OK', time: { start: 0, end: 1 } },
@@ -152,6 +152,19 @@ const SAMPLE_EXPORT_JSON = JSON.stringify({
     },
   ],
 });
+
+// The fake CLI answers prompts; its export is given here, so no test asks an
+// opencode installed on the machine about its own sessions.
+function exporting(json: string): { exec: { run: (argv: readonly string[]) => Promise<string> } } {
+  return {
+    exec: {
+      run: async (argv) => {
+        if (argv[0] === 'opencode' && argv[1] === 'export') return json;
+        throw new Error(`unexpected argv: ${argv.join(' ')}`);
+      },
+    },
+  };
+}
 
 function makeSpawnOpts(
   env: Record<string, string | undefined>,
@@ -194,7 +207,13 @@ describe('opencode provider — send+wait', () => {
 
     const { sinceMtime } = await send({ name, prompt: 'hello opencode', env });
 
-    const result = await waitFor({ name, sinceMtime, env, defaultTimeoutMs: 15_000 });
+    const result = await waitFor({
+      name,
+      sinceMtime,
+      env,
+      timeoutMs: 15_000,
+      deps: exporting(SAMPLE_EXPORT_JSON),
+    });
     expect(result.stopped).toBe(true);
     expect(result.reason).toBe('stop');
 
@@ -213,6 +232,7 @@ const MODEL_EXPORT_JSON = JSON.stringify({
     {
       info: {
         role: 'assistant',
+        time: { completed: 1 },
         modelID: 'deepseek/deepseek-v4-pro',
         tokens: { input: 12, output: 4 },
       },
@@ -230,23 +250,16 @@ describe('opencode provider — reported model (umbel#69)', () => {
 
     await spawn(makeSpawnOpts(env, cwd, { name }));
     const { sinceMtime } = await send({ name, prompt: 'audit', env });
-    await waitFor({ name, sinceMtime, env, defaultTimeoutMs: 15_000 });
+    await waitFor({ name, sinceMtime, env, timeoutMs: 15_000, deps: exporting(MODEL_EXPORT_JSON) });
 
-    const fakeExec = {
-      run: async (argv: readonly string[]) => {
-        if (argv[0] === 'opencode' && argv[1] === 'export') return MODEL_EXPORT_JSON;
-        throw new Error(`unexpected argv: ${argv.join(' ')}`);
-      },
-    };
-
-    const [entry] = await status({ name, env, deps: { exec: fakeExec } });
+    const [entry] = await status({ name, env, deps: exporting(MODEL_EXPORT_JSON) });
     expect(entry?.model).toBeUndefined();
     expect(entry?.reportedModel).toBe('deepseek/deepseek-v4-pro');
   });
 });
 
 describe('opencode provider — read via exportTranscript', () => {
-  test('resolveTranscriptContent runs opencode export and returns assistant text', async () => {
+  test('read runs opencode export and returns the assistant text', async () => {
     const env = await setup();
     const cwd = tmpDir;
     const name = sessionName('read');
@@ -258,34 +271,16 @@ describe('opencode provider — read via exportTranscript', () => {
     expect(session.provider).toBe('opencode');
 
     const { sinceMtime } = await send({ name, prompt: 'hello', env });
-    await waitFor({ name, sinceMtime, env, defaultTimeoutMs: 15_000 });
-
-    // Fake exec: for any argv starting with 'opencode export', return sample JSON.
-    const fakeExec = {
-      run: async (argv: readonly string[]) => {
-        if (argv[0] === 'opencode' && argv[1] === 'export') {
-          return SAMPLE_EXPORT_JSON;
-        }
-        throw new Error(`unexpected argv: ${argv.join(' ')}`);
-      },
-    };
-
-    // Import provider dynamically so the test file parses even before the
-    // provider module exists (avoids a static import error at parse time).
-    const { OpenCodeProvider } = await import('../../src/core/providers/opencode.ts');
-
-    const content = await resolveTranscriptContent({
+    await waitFor({
       name,
-      cwd,
-      sinceMs: session.createdAt,
-      provider: OpenCodeProvider,
+      sinceMtime,
       env,
-      deps: { exec: fakeExec },
+      timeoutMs: 15_000,
+      deps: exporting(SAMPLE_EXPORT_JSON),
     });
 
-    // OpenCodeProvider.parseTranscript must extract "OPENCODE_OK" from the
-    // sample export JSON.
-    const text = OpenCodeProvider.parseTranscript(content);
-    expect(text).toBe('OPENCODE_OK');
+    expect((await read({ name, env, deps: exporting(SAMPLE_EXPORT_JSON) })).text).toBe(
+      'OPENCODE_OK',
+    );
   });
 });

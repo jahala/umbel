@@ -4,7 +4,6 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as jsonlAdapter from '../../src/adapters/jsonl.ts';
 import { killSession, paneState } from '../../src/adapters/tmux.ts';
 import { ProviderNotSignedInError } from '../../src/core/errors.ts';
 import { spawn } from '../../src/operations/spawn.ts';
@@ -30,7 +29,7 @@ describe('spawn: a CLI at its sign-in screen', () => {
     tmpDir = await mkdtemp(join(tmpdir(), 'umbel-sign-in-'));
     const env = { UMBEL_STATE: tmpDir };
     const name = `t${RUN_ID}signin`;
-    const projects = join(tmpDir, 'projects');
+    const _projects = join(tmpDir, 'projects');
 
     const err = await spawn({
       name,
@@ -39,13 +38,6 @@ describe('spawn: a CLI at its sign-in screen', () => {
       env: {
         ...env,
         FAKE_CLAUDE_SIGN_IN: join(import.meta.dir, '../fixtures/sign-in/claude-2.1.276-login.txt'),
-      },
-      deps: {
-        jsonl: {
-          ...jsonlAdapter,
-          discoverSessionJsonl: (o) =>
-            jsonlAdapter.discoverSessionJsonl({ ...o, projectsRoot: projects }),
-        },
       },
     }).catch((e: unknown) => e);
 

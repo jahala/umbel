@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ensureSessionDir, writeMeta } from '../../src/adapters/fs-state.ts';
+import { createSession, writeMeta } from '../../src/adapters/fs-state.ts';
 import { killSession, newSession } from '../../src/adapters/tmux.ts';
 import { SessionSchema } from '../../src/core/types.ts';
 
@@ -30,7 +30,7 @@ describe('umbel wait --json on a worker at its sign-in screen', () => {
     tmpDir = await mkdtemp(join(tmpdir(), 'umbel-wait-sign-in-e2e-'));
     const env = { UMBEL_STATE: tmpDir };
     name = `t${randomBytes(4).toString('hex')}signin`;
-    await ensureSessionDir(name, env);
+    await createSession(name, env);
     await newSession(
       { name, cwd: '/tmp', cmd: ['bash', '-c', `cat '${SIGN_IN}'; exec sleep 60`] },
       env,
@@ -42,7 +42,6 @@ describe('umbel wait --json on a worker at its sign-in screen', () => {
         cwd: '/tmp',
         anonymous: false,
         createdAt: Date.now(),
-        jsonlPath: null,
         provider: 'gemini',
       }),
       env,

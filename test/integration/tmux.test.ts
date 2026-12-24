@@ -5,14 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   capturePane,
-  hasSession,
   killSession,
-  listSessions,
   newSession,
   paneState,
   sendText,
 } from '../../src/adapters/tmux.ts';
 import { TmuxError } from '../../src/core/errors.ts';
+import { hasSession, listSessions } from '../support/tmux.ts';
 
 // Each test run uses a unique run-id so parallel runs don't collide.
 const RUN_ID = randomBytes(4).toString('hex');
@@ -82,6 +81,30 @@ describe('sendText + capturePane', () => {
     await Bun.sleep(300);
     const output = await capturePane(sessionForSend, 50);
     expect(output).toContain(marker);
+  });
+
+  // tmux reads a leading dash as its own option and a closing `;` as the end of
+  // its command.
+  test('text that looks like tmux syntax arrives as typed', async () => {
+    const name = sessionName('syntax');
+    CREATED.push(name);
+    await newSession({ name, cwd: '/tmp', cmd: ['cat'] });
+    for (const text of ['-l is a flag', 'rm the file;', 'a \\; b;;', '--']) {
+      await sendText(name, text);
+      const echoed = async (): Promise<number> =>
+        (await capturePane(name)).split('\n').filter((line) => line === text).length;
+      for (let i = 0; i < 100 && (await echoed()) < 2; i++) await Bun.sleep(50);
+      expect(`${text} x${await echoed()}`).toBe(`${text} x2`);
+    }
+  });
+
+  test('a worker argument ending in ; stays one argument', async () => {
+    const name = sessionName('arg');
+    CREATED.push(name);
+    await newSession({ name, cwd: '/tmp', cmd: ['printf', '<%s>', 'one;', ';', 'two'] });
+    const shown = async (): Promise<string> => (await capturePane(name)).trim();
+    for (let i = 0; i < 100 && !(await shown()).includes('two'); i++) await Bun.sleep(50);
+    expect(await shown()).toStartWith('<one;><;><two>');
   });
 
   test('multi-line send all lines appear in capturePane', async () => {
@@ -156,7 +179,7 @@ describe('TmuxError on invalid operations', () => {
 // ever run, which reaches the identical catch path with no blast radius.
 // ---------------------------------------------------------------------------
 
-describe('listSessions — no server (catch path)', () => {
+describe('paneStates with no server', () => {
   test('returns [] when tmux server is not running', async () => {
     await Promise.all(CREATED.splice(0).map(safeKill));
 
@@ -170,7 +193,7 @@ describe('listSessions — no server (catch path)', () => {
       [
         'bun',
         '-e',
-        `console.log(JSON.stringify(await (await import(${JSON.stringify(adapter)})).listSessions()))`,
+        `console.log(JSON.stringify([...await (await import(${JSON.stringify(adapter)})).paneStates()]))`,
       ],
       {
         env: { ...process.env, TMUX_TMPDIR: isolated },

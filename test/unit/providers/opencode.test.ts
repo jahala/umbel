@@ -302,10 +302,6 @@ describe('OpenCodeProvider static fields', () => {
   test('readyMatch does not match unrelated strings', () => {
     expect(OpenCodeProvider.readyMatch?.test('some random text')).toBe(false);
   });
-
-  test('anchorStrategy is undefined (opencode uses plugin-based lifecycle)', () => {
-    expect(OpenCodeProvider.anchorStrategy).toBeUndefined();
-  });
 });
 
 // ---------------------------------------------------------------------------

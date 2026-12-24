@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Env } from '../core/env.ts';
 import { TmuxError } from '../core/errors.ts';
+import { type Executed, execute, NoAnswerError } from './exec.ts';
 import { stateDir } from './fs-state.ts';
 
 // ---------------------------------------------------------------------------
@@ -81,56 +82,42 @@ export function tmuxClientEnv(): Record<string, string> {
 // (umbel#98). The client is ended and the caller told, rather than held.
 export const TMUX_CALL_TIMEOUT_MS = 5_000;
 
-// Every tmux client umbel starts runs through here, bounded. The bound is on
-// the wait, not only on the process: a client that is killed can leave a child
-// holding the pipe, and reading to its end would hold the caller anyway.
-async function runTmux(
-  args: string[],
-  env: Env,
-  input?: string,
-): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  // stdin is 'ignore' unless the command reads data from it, so the tmux client
-  // never consumes our parent's stdin. Bun.spawn otherwise inherits it, and a
-  // tmux client that briefly reads on startup can pull a byte from the test
-  // runner's stdin that was meant for the agent inside the new session.
-  const proc = Bun.spawn(['tmux', ...tmuxArgs(args, env)], {
-    stdin: input !== undefined ? new TextEncoder().encode(input) : 'ignore',
-    stdout: 'pipe',
-    stderr: 'pipe',
-    env: tmuxClientEnv(),
-  });
-  const answered = Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const bound = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), TMUX_CALL_TIMEOUT_MS);
-  });
+// A server ends with its last session. A client that reaches it on the way out
+// is told so and its command is lost, along with everything the server held.
+const SERVER_EXITED_RE = /server exited|lost server/i;
+
+// Every tmux client umbel starts runs through here, bounded.
+async function runTmux(args: string[], env: Env, input?: string): Promise<Executed> {
   try {
-    const settled = await Promise.race([answered, bound]);
-    if (settled === undefined) {
-      proc.kill('SIGKILL');
-      throw new TmuxError(
-        args[0] ?? 'tmux',
-        `tmux did not answer within ${TMUX_CALL_TIMEOUT_MS / 1000}s`,
-      );
-    }
-    const [stdout, stderr, exitCode] = settled;
-    return { stdout, stderr, exitCode };
-  } finally {
-    clearTimeout(timer);
+    return await execute(['tmux', ...tmuxArgs(args, env)], {
+      env: tmuxClientEnv(),
+      timeoutMs: TMUX_CALL_TIMEOUT_MS,
+      input,
+    });
+  } catch (err) {
+    if (!(err instanceof NoAnswerError)) throw err;
+    throw new TmuxError(
+      args[0] ?? 'tmux',
+      `tmux did not answer within ${TMUX_CALL_TIMEOUT_MS / 1000}s`,
+    );
   }
 }
+
+// tmux reads an argument that ends in `;` as the end of its command, and `\\;`
+// as the character.
+const literal = (text: string): string => (text.endsWith(';') ? `${text.slice(0, -1)}\\;` : text);
 
 async function tmux(
   args: string[],
   env: Env = {},
   input?: string,
 ): Promise<{ stdout: string; stderr: string }> {
-  const { stdout, stderr, exitCode } = await runTmux(args, env, input);
-  if (exitCode !== 0) {
+  let { stdout, stderr, code } = await runTmux(args, env, input);
+  // Sent again it meets a new server or none, never the state it was meant for.
+  if (code !== 0 && SERVER_EXITED_RE.test(stderr)) {
+    ({ stdout, stderr, code } = await runTmux(args, env, input));
+  }
+  if (code !== 0) {
     throw new TmuxError(args[0] ?? 'tmux', stderr.trim());
   }
   return { stdout, stderr };
@@ -139,10 +126,13 @@ async function tmux(
 // tmux names the target it could not resolve, and the name depends on the
 // command: kill-session says session, list-panes says window even when asked
 // for a session. A socket with no server behind it — or none at all, before the
-// first worker of a state root — reports connecting rather than finding. All of
-// them mean the same thing here: the worker is not there.
+// first worker of a state root — reports connecting rather than finding, and a
+// server on its way out has no current target. All of them mean the same thing here: the worker is not there.
 const NO_TARGET_RE =
-  /can't find session|can't find window|no current session|session not found|no server running|error connecting to/i;
+  /can't find session|can't find window|no current (?:session|target)|session not found|no server running|error connecting to/i;
+
+const isNoTarget = (err: unknown): boolean =>
+  err instanceof TmuxError && NO_TARGET_RE.test(err.stderr);
 
 // ---------------------------------------------------------------------------
 // Exported types
@@ -194,9 +184,9 @@ export async function newSession(opts: SpawnSessionOpts, env: Env = {}): Promise
       '-s',
       session,
       '-c',
-      opts.cwd,
+      literal(opts.cwd),
       '--',
-      ...opts.cmd,
+      ...opts.cmd.map(literal),
     ],
     env,
     opts.envBuffer?.content,
@@ -226,17 +216,6 @@ export async function attach(name: string, env: Env = {}): Promise<number> {
 }
 
 // ---------------------------------------------------------------------------
-// hasSession
-// ---------------------------------------------------------------------------
-
-export async function hasSession(name: string, env: Env = {}): Promise<boolean> {
-  // A tmux that never answers says nothing about the session, so runTmux throws
-  // rather than let `false` report a live worker as gone (umbel#98).
-  const { exitCode } = await runTmux(['has-session', '-t', target(name)], env);
-  return exitCode === 0;
-}
-
-// ---------------------------------------------------------------------------
 // paneState — liveness, from the worker's pane rather than its session
 // ---------------------------------------------------------------------------
 //
@@ -261,45 +240,58 @@ export interface PaneState {
   pid?: number;
 }
 
-export async function paneState(name: string, env: Env = {}): Promise<PaneState> {
-  let stdout: string;
-  try {
-    const result = await tmux(
-      [
-        'list-panes',
-        '-s',
-        '-t',
-        target(name),
-        '-F',
-        '#{pane_dead} #{pane_dead_status} #{pane_dead_signal} #{pane_pid}',
-      ],
-      env,
-    );
-    stdout = result.stdout;
-  } catch (err) {
-    if (err instanceof TmuxError && NO_TARGET_RE.test(err.stderr)) {
-      return { exists: false, dead: false };
-    }
-    throw err;
-  }
+const PANE_FORMAT = '#{pane_dead} #{pane_dead_status} #{pane_dead_signal} #{pane_pid}';
 
-  // The worker is the session's first pane — `-s` lists every window's panes in
-  // order, where without it tmux answers for the CURRENT window only. A worker
-  // has tmux in its own environment and can open a window of its own; that
-  // window's live pane would otherwise report the dead worker as running.
-  const [deadFlag = '', status = '', signal = '', pidText = ''] = (
-    stdout.split('\n')[0] ?? ''
-  ).split(' ');
-  const pid = Number.parseInt(pidText, 10);
+function parsePane(fields: string): PaneState {
+  const [deadFlag, status = '', signal = '', pidText = ''] = fields.split(' ');
   const dead = deadFlag === '1';
   const exitCode = Number.parseInt(status, 10);
+  const pid = Number.parseInt(pidText, 10);
   return {
     exists: true,
     dead,
-    ...(dead && Number.isInteger(exitCode) ? { exitCode } : {}),
-    ...(dead && signal !== '' ? { signal } : {}),
-    ...(!dead && Number.isInteger(pid) ? { pid } : {}),
+    exitCode: dead && Number.isInteger(exitCode) ? exitCode : undefined,
+    signal: dead && signal !== '' ? signal : undefined,
+    pid: !dead && Number.isInteger(pid) ? pid : undefined,
   };
+}
+
+export const NO_PANE: PaneState = { exists: false, dead: false };
+
+// The worker is the session's first pane. `-s` lists every window's panes in
+// order, where without it tmux answers for the CURRENT window only: a worker has
+// tmux in its own environment and can open a window of its own, whose live pane
+// would report the dead worker as running.
+export async function paneState(name: string, env: Env = {}): Promise<PaneState> {
+  try {
+    const { stdout } = await tmux(['list-panes', '-s', '-t', target(name), '-F', PANE_FORMAT], env);
+    return parsePane(stdout.split('\n')[0] ?? '');
+  } catch (err) {
+    if (isNoTarget(err)) return NO_PANE;
+    throw err;
+  }
+}
+
+// Every worker's pane from one tmux call, by session name. A session that is
+// not in the map has no pane.
+export async function paneStates(env: Env = {}): Promise<Map<string, PaneState>> {
+  const states = new Map<string, PaneState>();
+  let stdout: string;
+  try {
+    ({ stdout } = await tmux(['list-panes', '-a', '-F', `#{session_name} ${PANE_FORMAT}`], env));
+  } catch (err) {
+    if (isNoTarget(err)) return states;
+    throw err;
+  }
+  for (const line of stdout.split('\n')) {
+    const space = line.indexOf(' ');
+    const session = line.slice(0, space);
+    if (!session.startsWith(PREFIX)) continue;
+    const name = session.slice(PREFIX.length);
+    // The first line of a session is its first pane, the worker's.
+    if (!states.has(name)) states.set(name, parsePane(line.slice(space + 1)));
+  }
+  return states;
 }
 
 // ---------------------------------------------------------------------------
@@ -310,29 +302,9 @@ export async function killSession(name: string, env: Env = {}): Promise<void> {
   try {
     await tmux(['kill-session', '-t', target(name)], env);
   } catch (err) {
-    if (err instanceof TmuxError && NO_TARGET_RE.test(err.stderr)) return;
+    if (isNoTarget(err)) return;
     throw err;
   }
-}
-
-// ---------------------------------------------------------------------------
-// listSessions — returns bare names (umbel- prefix stripped)
-// ---------------------------------------------------------------------------
-
-export async function listSessions(env: Env = {}): Promise<string[]> {
-  let stdout: string;
-  try {
-    const result = await tmux(['list-sessions', '-F', '#{session_name}'], env);
-    stdout = result.stdout;
-  } catch {
-    // tmux returns non-zero when there are no sessions at all
-    return [];
-  }
-  return stdout
-    .split('\n')
-    .map((s) => s.trim())
-    .filter((s) => s.startsWith(PREFIX))
-    .map((s) => s.slice(PREFIX.length));
 }
 
 // ---------------------------------------------------------------------------
@@ -357,19 +329,11 @@ export async function sendText(
 
   if (useBuffer) {
     const bufName = `umbel-buf-${randomBytes(6).toString('hex')}`;
-    // Write text to buffer via stdin (this call MUST pipe stdin)
-    const { stderr: loadStderr, exitCode: loadCode } = await runTmux(
-      ['load-buffer', '-b', bufName, '-'],
-      env,
-      text,
-    );
-    if (loadCode !== 0) {
-      throw new TmuxError('load-buffer', loadStderr.trim());
-    }
+    await tmux(['load-buffer', '-b', bufName, '-'], env, text);
     // Paste buffer (bracketed paste, delete after)
     await tmux(['paste-buffer', '-p', '-d', '-b', bufName, '-t', paneTarget], env);
   } else {
-    await tmux(['send-keys', '-t', paneTarget, '-l', text], env);
+    await tmux(['send-keys', '-t', paneTarget, '-l', '--', literal(text)], env);
   }
   // Let the TUI ingest the text before the submitting Enter (see SendTextOpts).
   const delay = opts?.submitDelayMs ?? 0;

@@ -15,9 +15,10 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hasSession, killSession } from '../../src/adapters/tmux.ts';
+import { killSession } from '../../src/adapters/tmux.ts';
 import { runCli } from '../../src/faces/cli.ts';
 import { spawn } from '../../src/operations/spawn.ts';
+import { hasSession } from '../support/tmux.ts';
 
 const RUN_ID = randomBytes(4).toString('hex');
 const FAKE_OPENCODE = join(import.meta.dir, '../fixtures/fake-opencode.sh');

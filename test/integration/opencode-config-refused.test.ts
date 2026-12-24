@@ -13,11 +13,12 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { installGlobalPlugin } from '../../src/adapters/hooks.ts';
-import { hasSession, killSession } from '../../src/adapters/tmux.ts';
+import { killSession } from '../../src/adapters/tmux.ts';
 import { OpencodeConfigUnparsableError } from '../../src/core/errors.ts';
 import { getProvider } from '../../src/core/providers/registry.ts';
 import { runCli } from '../../src/faces/cli.ts';
 import { spawn } from '../../src/operations/spawn.ts';
+import { hasSession } from '../support/tmux.ts';
 
 const RUN_ID = randomBytes(4).toString('hex');
 const FAKE_OPENCODE = join(import.meta.dir, '../fixtures/fake-opencode.sh');
@@ -124,7 +125,7 @@ describe('opencode.jsonc that does not parse', () => {
       expect(err).toBeInstanceOf(OpencodeConfigUnparsableError);
       expect((err as Error).message).toContain(`${cfgPath}:${broken.line}:${broken.column}`);
       expect(await hasSession(name, env)).toBe(false);
-      // The plugin install precedes ensureSessionDir, so the dir is never made.
+      // The plugin install precedes createSession, so the dir is never made.
       expect(await exists(join(tmpDir, 'sessions', name))).toBe(false);
       expect((await readFile(cfgPath)).equals(before)).toBe(true);
     });

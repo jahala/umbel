@@ -20,11 +20,12 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hasSession, killSession } from '../../src/adapters/tmux.ts';
+import { killSession } from '../../src/adapters/tmux.ts';
 import { runCli } from '../../src/faces/cli.ts';
 import { send } from '../../src/operations/send.ts';
 import { spawn } from '../../src/operations/spawn.ts';
 import { waitFor } from '../../src/operations/wait.ts';
+import { hasSession } from '../support/tmux.ts';
 
 // Long enough that the pane holds the dying line and `wait` has settled `dead`
 // before the kill, so the kill is tested against a record that already exists.
@@ -87,7 +88,7 @@ async function dieMidTurn(
 ): Promise<string> {
   const name = await spawnFake(env, { FAKE_CLAUDE_DIE_MS: String(DIE_MS), ...fakeEnv });
   const { sinceMtime } = await send({ name, prompt: 'go', env });
-  const result = await waitFor({ name, sinceMtime, env, defaultTimeoutMs: 20_000 });
+  const result = await waitFor({ name, sinceMtime, env, timeoutMs: 20_000 });
   expect(result.reason).toBe('dead');
   return name;
 }
@@ -98,7 +99,7 @@ async function completeTurn(
 ): Promise<string> {
   const name = await spawnFake(env);
   const { sinceMtime } = await send({ name, prompt, env });
-  const result = await waitFor({ name, sinceMtime, env, defaultTimeoutMs: 20_000 });
+  const result = await waitFor({ name, sinceMtime, env, timeoutMs: 20_000 });
   expect(result.reason).toBe('stop');
   return name;
 }

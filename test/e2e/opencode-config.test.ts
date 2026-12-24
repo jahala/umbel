@@ -13,8 +13,9 @@ import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'jsonc-parser';
-import { hasSession, killSession } from '../../src/adapters/tmux.ts';
+import { killSession } from '../../src/adapters/tmux.ts';
 import { PLUGIN_SOURCE } from '../../src/core/providers/opencode.ts';
+import { hasSession } from '../support/tmux.ts';
 
 const RUN_ID = randomBytes(4).toString('hex');
 const MAIN = join(import.meta.dir, '../../src/main.ts');

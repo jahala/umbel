@@ -1,4 +1,3 @@
-import { unlink } from 'node:fs/promises';
 import type { Env } from '../core/env.ts';
 import type { DeadEvent } from '../core/types.ts';
 import { readDeathCause } from './death-record.ts';
@@ -44,13 +43,8 @@ export async function kill(opts: KillOpts): Promise<void> {
   await d.tmux.killSession(opts.name, env);
 
   // Provider-written files live in the project cwd, not in the session
-  // directory, so they go whether or not the tombstone stays. Best-effort —
-  // a missing file never blocks the kill.
-  if (meta !== undefined) {
-    for (const filePath of meta.providerFiles) {
-      await unlink(filePath).catch(() => undefined);
-    }
-  }
+  // directory, so they go whether or not the tombstone stays.
+  if (meta !== undefined) await d.launchFiles.remove(meta.providerFiles);
 
   if (opts.purge === true) {
     // The launch wrapper writes events/exit as the worker goes down, which is
@@ -65,7 +59,16 @@ export async function kill(opts: KillOpts): Promise<void> {
 // killMany — the same kill, for one or more names or a selector
 // ---------------------------------------------------------------------------
 
-export type KillOutcome = 'killed' | 'already-dead' | 'not-found' | 'failed';
+// `would-kill` is a dry run's answer for a live worker, so nobody reads a report
+// of what would happen as something that has (umbel#182).
+export const KILL_OUTCOMES = [
+  'killed',
+  'would-kill',
+  'already-dead',
+  'not-found',
+  'failed',
+] as const;
+export type KillOutcome = (typeof KILL_OUTCOMES)[number];
 
 export interface KillResult {
   name: string;
@@ -115,7 +118,11 @@ export async function killMany(opts: KillManyOpts): Promise<KillResult[]> {
   const results: KillResult[] = [];
   for (const name of targets) {
     const state = await inspect(name, env, opts.deps);
-    if (state.outcome === 'not-found' || opts.dryRun === true) {
+    if (opts.dryRun === true && state.outcome === 'killed') {
+      results.push({ name, outcome: 'would-kill' });
+      continue;
+    }
+    if (opts.dryRun === true || state.outcome === 'not-found') {
       results.push(state);
       continue;
     }

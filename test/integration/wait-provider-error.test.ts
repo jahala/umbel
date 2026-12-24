@@ -52,7 +52,6 @@ async function codexWorker(fakeEnv: Record<string, string>) {
     env: {
       ...env,
       FAKE_CODEX_JSONL_DIR: cwd,
-      FAKE_CODEX_HOOK: join(state, 'hooks', 'stop.sh'),
       ...fakeEnv,
     },
   });
@@ -96,7 +95,7 @@ async function timedWait(w: { name: string; env: Record<string, string>; sinceMt
     sinceMtime: w.sinceMtime,
     idleTimeoutMs: IDLE_MS,
     env: w.env,
-    defaultTimeoutMs: 20_000,
+    timeoutMs: 20_000,
   });
   return { result, elapsedMs: Date.now() - startedAt };
 }

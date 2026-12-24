@@ -84,7 +84,7 @@ describe('GeminiProvider.buildLaunch', () => {
       hookScriptPath: '/tmp/stop.sh',
     });
     expect(spec.files).toHaveLength(1);
-    expect(spec.files[0]!.path).toBe(`${cwd}/.gemini/settings.json`);
+    expect(spec.files[0]?.path).toBe(`${cwd}/.gemini/settings.json`);
   });
 
   test('settings.json content is valid JSON', () => {
@@ -130,8 +130,7 @@ describe('GeminiProvider.buildLaunch', () => {
         }>;
       };
     };
-    const afterAgentGroup = settings.hooks.AfterAgent[0]!;
-    expect(afterAgentGroup.matcher).toBe('*');
+    expect(settings.hooks.AfterAgent[0]?.matcher).toBe('*');
   });
 
   test('settings.json hook has type=command, name=umbel-stop, timeout=60000', () => {
@@ -148,10 +147,11 @@ describe('GeminiProvider.buildLaunch', () => {
         }>;
       };
     };
-    const hookEntry = settings.hooks.AfterAgent[0]!.hooks[0]!;
-    expect(hookEntry.type).toBe('command');
-    expect(hookEntry.name).toBe('umbel-stop');
-    expect(hookEntry.timeout).toBe(60000);
+    expect(settings.hooks.AfterAgent[0]?.hooks[0]).toMatchObject({
+      type: 'command',
+      name: 'umbel-stop',
+      timeout: 60000,
+    });
   });
 });
 
@@ -270,16 +270,6 @@ describe('GeminiProvider.parseTranscript', () => {
   test('returns empty string when gemini record has no content array', () => {
     const line = JSON.stringify({ type: 'gemini', id: 'g-1' });
     expect(GeminiProvider.parseTranscript(`${line}\n`)).toBe('');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// GeminiProvider.anchorStrategy
-// ---------------------------------------------------------------------------
-
-describe('GeminiProvider.anchorStrategy', () => {
-  test('is undefined (Gemini uses hook-based AfterAgent lifecycle)', () => {
-    expect(GeminiProvider.anchorStrategy).toBeUndefined();
   });
 });
 

@@ -1,18 +1,20 @@
-import { readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import type { PaneState } from '../adapters/tmux.ts';
 import type { Env } from '../core/env.ts';
+import { mapLimit } from '../core/map-limit.ts';
 import { classifyNotification, type NeedsInputReason } from '../core/notification.ts';
 import { type RunningCommand, runningCommands } from '../core/procs.ts';
-import { PROVIDERS } from '../core/providers/registry.ts';
+import { getProvider } from '../core/providers/registry.ts';
 import type { AgentProvider } from '../core/providers/types.ts';
 import { parseQuota, parseStatuslineModel, type Quota } from '../core/quota.ts';
+import { notificationStands, type TurnMarks, turnOpen } from '../core/turn.ts';
 import type { Session } from '../core/types.ts';
 import type { Workspace } from '../core/workspace.ts';
 import { readDeathCause } from './death-record.ts';
 import type { Deps } from './deps.ts';
 import { defaultDeps } from './deps.ts';
-import { discoverTranscriptPath, knownTranscriptPath } from './resolve-jsonl.ts';
 import { resolveWantedRepo } from './select.ts';
+import { readOnce, transcriptPath } from './transcript.ts';
+import { readTurnMarks } from './turn-marks.ts';
 
 // ---------------------------------------------------------------------------
 // StatusEntry / StatusOpts
@@ -89,278 +91,159 @@ export interface StatusOpts {
 }
 
 // ---------------------------------------------------------------------------
-// Internal: enrich a session with liveness, state, activity and the model it runs
+// describe: one session with its liveness, state, activity and work
 // ---------------------------------------------------------------------------
 
-async function fileMtime(path: string): Promise<number> {
-  try {
-    return (await stat(path)).mtimeMs;
-  } catch {
-    return 0;
-  }
-}
+// The process listing, read once per status call whatever the size of the fleet.
+type ProcessList = () => Promise<string>;
 
-async function enrich(
+async function describe(
   session: Session,
+  pane: PaneState,
+  processList: ProcessList,
   d: Deps,
   env: Env,
-  processList: () => Promise<string>,
-  // A listing that will hide the dead ones reads no git for them: one status
-  // call over hundreds of tombstones would otherwise run git in each.
-  workspaceForDead: boolean,
 ): Promise<StatusEntry> {
-  const eventsDir = d.fs.eventsDir(session.name, env);
-  // Started before the reads below so it overlaps them: a status call answers
-  // about the work and the worker together, not one after the other. It answers
-  // null rather than throwing, so one unreadable tree never fails a listing.
-  const paneRead = d.tmux.paneState(session.name, env);
-  const workspaceRead = workspaceForDead
-    ? d.git.workspace(session.cwd, session.baseHead)
-    : paneRead.then((p) =>
-        p.exists && !p.dead ? d.git.workspace(session.cwd, session.baseHead) : null,
-      );
-  const [pane, dead, logMtime, notifMtime, stopMtime, turnStartMtime, sentMtime] =
-    await Promise.all([
-      paneRead,
-      d.fs.readDead(session.name, env),
-      fileMtime(join(eventsDir, 'log')),
-      fileMtime(join(eventsDir, 'notification')),
-      fileMtime(join(eventsDir, 'stop')),
-      session.turnStartEvent === undefined ? 0 : fileMtime(join(eventsDir, session.turnStartEvent)),
-      fileMtime(join(eventsDir, 'sent')),
-    ]);
-
+  const { name } = session;
+  const provider = getProvider(session.provider);
   // Alive is the pane, not the session: remain-on-exit keeps a dead worker's
-  // session standing, and has-session would call that running.
-  const entry: StatusEntry = {
-    ...session,
-    alive: pane.exists && !pane.dead,
-    // Replaced below, once the notification has been classified: input outranks
-    // whatever the turn signal says.
-    state: 'alive',
-    needsInput: false,
-    runningCommands: [],
-    workspace: await workspaceRead,
-  };
-  if (pane.pid !== undefined) {
-    entry.runningCommands = runningCommands(await processList(), pane.pid);
-  }
-
-  // How it went: the record written when the death was found, or — for a worker
-  // nobody was waiting on — the launch wrapper's exit record, then the status
-  // its pane holds. A tombstone whose remains have been swept answers from the
-  // record alone.
-  if (dead !== null) {
-    entry.dead = {
-      at: dead.at,
-      exitCode: dead.exitCode,
-    };
-  } else if (pane.dead) {
-    const { exitCode } = await readDeathCause(d, session.name, pane, env);
-    if (exitCode !== undefined) entry.dead = { exitCode };
-  }
-
-  // A notification newer than the last turn-end may mean the worker is awaiting
-  // input. Classify the latest line to tell permission / idle / question from an
-  // informational ping (auth_success, elicitation completion → not awaiting).
-  if (notifMtime > 0 && notifMtime > stopMtime) {
-    const cls = classifyNotification(await readFileSafe(join(eventsDir, 'notification')));
-    if (cls.reason !== null) {
-      entry.needsInput = true;
-      entry.needsInputReason = cls.reason;
-      if (cls.tool !== undefined) entry.pendingTool = cls.tool;
-    }
-  }
-
-  const quota = parseQuota(await readFileSafe(join(eventsDir, 'quota')));
-  if (quota !== null) entry.quota = quota;
-
-  const provider = PROVIDERS[session.provider];
-  // The transcript answers LAST, the reported model and an in-flight request,
-  // so its path is resolved once and its bytes read at most once. Only a live
-  // worker's transcript is discovered: a listing of tombstones reads paths
-  // somebody recorded and never guesses.
-  const transcript = await transcriptPath(session, provider, d, env, entry.alive);
-  let transcriptContent: Promise<string | undefined> | undefined;
-  const readTranscript = (): Promise<string | undefined> => {
-    if (transcript === undefined) return Promise.resolve(undefined);
-    transcriptContent ??= d.jsonl.readTranscriptTail(transcript).catch(() => undefined);
-    return transcriptContent;
-  };
-
+  // session standing.
+  const alive = pane.exists && !pane.dead;
+  const [marks, asked, statusline, transcript, logAt, workspace, dead, commands] =
+    await Promise.all([
+      readTurnMarks(name, d, env),
+      d.fs.readEvent(name, 'notification', env),
+      d.fs.readEvent(name, 'quota', env),
+      transcriptPath(name, d, env),
+      d.fs.eventMtime(name, 'log', env),
+      d.git.workspace(session.cwd, session.baseHead),
+      deathOf(name, pane, d, env),
+      pane.pid === undefined ? [] : processList().then((ps) => runningCommands(ps, pane.pid ?? 0)),
+    ]);
+  const input = notificationStands(marks) ? classifyNotification(asked) : undefined;
+  const needsInputReason = input?.reason ?? undefined;
+  const [worked, transcriptAt] = await Promise.all([
+    readWork(session, provider, alive, transcript, d, env),
+    transcript === '' ? 0 : d.fs.fileMtime(transcript),
+  ]);
   // A hook fires only at a turn's boundaries, so the events log leaves a long
   // turn still; the transcript grows as the worker writes (umbel#71).
-  const transcriptMtime = transcript === undefined ? 0 : await fileMtime(transcript);
-  const lastActivityAt = Math.max(logMtime, transcriptMtime);
-  if (lastActivityAt > 0) entry.lastActivityAt = lastActivityAt;
-
-  // A model request in flight is a worker with nothing to write until the
-  // answer arrives, however long that takes (umbel#117). Absent when nothing is
-  // in flight: a caller can tell a slow provider from a wedged worker without a
-  // wait of its own.
-  if (entry.alive && provider?.requestInFlight !== undefined) {
-    const content = await readTranscript();
-    const awaiting = content === undefined ? undefined : provider.requestInFlight(content);
-    if (awaiting !== undefined) entry.awaitingProviderSince = awaiting;
-  }
-
-  if (session.model === undefined) {
-    const reported = await reportedModel(
-      session,
-      provider,
-      eventsDir,
-      d,
-      entry.alive,
-      readTranscript,
-    );
-    if (reported !== undefined) entry.reportedModel = reported;
-  }
-
-  entry.state = workerState(
-    entry.alive,
-    entry.needsInput,
-    entry.needsInputReason,
-    session.turnStartEvent !== undefined || sentMtime > 0,
-    Math.max(turnStartMtime, sentMtime),
-    stopMtime,
-  );
-  return entry;
+  const lastActivityAt = Math.max(logAt, transcriptAt);
+  return {
+    ...session,
+    alive,
+    state: workerState(alive, needsInputReason, session, marks),
+    lastActivityAt: lastActivityAt > 0 ? lastActivityAt : undefined,
+    reportedModel:
+      session.model === undefined ? (parseStatuslineModel(statusline) ?? worked.model) : undefined,
+    needsInput: needsInputReason !== undefined,
+    needsInputReason,
+    pendingTool: needsInputReason === undefined ? undefined : input?.tool,
+    awaitingProviderSince: worked.awaitingSince,
+    runningCommands: commands,
+    workspace,
+    quota: parseQuota(statusline) ?? undefined,
+    dead,
+  };
 }
 
-// Precedence: a gone worker is dead whatever its files say; a worker waiting on
-// a person (a permission, a question) is input even mid-turn. claude's
-// done-and-idle prompt is a notification too, but it means the worker finished
-// and waits for its next prompt, so it reads idle. Only a provider that signals
-// turn start, or a worker umbel has sent a prompt to (events/sent, written by
-// every send that opens a turn), can tell a turn in progress from an idle
-// prompt; a worker with neither answers `alive`. A stop landing in the same
-// millisecond as its turn start wins the tie: the turn has ended.
-function workerState(
-  alive: boolean,
-  needsInput: boolean,
-  needsInputReason: NeedsInputReason | undefined,
-  hasTurnSignal: boolean,
-  turnStartAt: number,
-  stoppedAt: number,
-): WorkerState {
-  if (!alive) return 'dead';
-  if (needsInput) return needsInputReason === 'idle' ? 'idle' : 'input';
-  if (!hasTurnSignal) return 'alive';
-  return turnStartAt > stoppedAt ? 'busy' : 'idle';
-}
-
-async function readFileSafe(path: string): Promise<string> {
-  try {
-    return await readFile(path, 'utf8');
-  } catch {
-    return '';
-  }
-}
-
-// The transcript status reads is resolved the cheap way: the path the newest
-// stop hook captured, then the one meta already holds, then a single discovery
-// scan. No waiting: a status call must answer now, and a session with no
-// transcript yet simply has no request in flight. Discovery is for a live worker
-// only; discoverTranscriptPath decides which workers a scan can name.
-async function transcriptPath(
-  session: Session,
-  provider: AgentProvider | undefined,
+// How it went: the record written when the death was found, or, for a worker
+// nobody was waiting on, what its launch wrapper and its pane hold.
+async function deathOf(
+  name: string,
+  pane: PaneState,
   d: Deps,
   env: Env,
-  discover: boolean,
-): Promise<string | undefined> {
-  const known = await knownTranscriptPath(session.name, session.jsonlPath, env, d);
-  if (known !== '') return known;
-  if (!discover || provider === undefined) return undefined;
+): Promise<StatusEntry['dead']> {
+  const record = await d.fs.readDead(name, env);
+  if (record !== null) return { at: record.at, exitCode: record.exitCode };
+  if (!pane.dead) return undefined;
+  const { exitCode } = await readDeathCause(d, name, pane, env);
+  return exitCode === undefined ? undefined : { exitCode };
+}
+
+// What only the transcript says: the model the provider ran (umbel#69), and
+// whether a request is in flight (umbel#117). A worker with nothing in flight,
+// or no transcript yet, has neither. opencode answers from an export, which
+// runs a process, so a tombstone is not asked.
+async function readWork(
+  session: Session,
+  provider: AgentProvider,
+  alive: boolean,
+  transcript: string,
+  d: Deps,
+  env: Env,
+): Promise<{ model?: string; awaitingSince?: string }> {
   try {
-    return await discoverTranscriptPath({
-      name: session.name,
-      cwd: session.cwd,
-      sinceMs: session.createdAt,
-      provider,
-      env,
-      deps: d,
-      timeoutMs: 0,
-    });
+    let content: string | undefined;
+    if (provider.exportTranscript === undefined) {
+      if (transcript !== '') content = await d.fs.readTextTail(transcript);
+    } else if (alive && session.model === undefined) {
+      content = await readOnce(session, provider, d, env);
+    }
+    if (content === undefined) return {};
+    return {
+      model: provider.extractUsage?.(content)?.model,
+      awaitingSince: alive ? provider.requestInFlight?.(content) : undefined,
+    };
   } catch {
-    return undefined;
+    // An unreadable transcript is no reason to fail a listing.
+    return {};
   }
 }
 
-// The model the worker runs, when the spawn named none (umbel#69). claude
-// writes it into its statusline payload at launch, before any turn exists;
-// every other provider writes it into the transcript, whose usage records the
-// newest model. opencode keeps only an export, which runs a process, so a
-// tombstone answers no model rather than spawn one per row.
-async function reportedModel(
-  session: Session,
-  provider: AgentProvider | undefined,
-  eventsDir: string,
-  d: Deps,
+// PURE. A gone worker is dead whatever its files say, and one waiting on a
+// person is `input` even mid-turn. claude's done-and-idle prompt is a
+// notification too, but it means the worker finished, so it reads idle. Where
+// the provider reports no turn start and umbel has sent nothing, nothing can
+// tell a turn in progress from an idle prompt, and the answer is `alive`.
+function workerState(
   alive: boolean,
-  readTranscript: () => Promise<string | undefined>,
-): Promise<string | undefined> {
-  const fromStatusline = parseStatuslineModel(await readFileSafe(join(eventsDir, 'quota')));
-  if (fromStatusline !== undefined) return fromStatusline;
-  if (provider?.extractUsage === undefined) return undefined;
-  if (provider.exportTranscript !== undefined) {
-    if (!alive) return undefined;
-    const sid = (await readFileSafe(join(eventsDir, 'session-id'))).trim();
-    if (sid === '') return undefined;
-    try {
-      const content = await d.exec.run(provider.exportTranscript(sid), { cwd: session.cwd });
-      return provider.extractUsage(content)?.model;
-    } catch {
-      return undefined;
-    }
-  }
-  const content = await readTranscript();
-  return content === undefined ? undefined : provider.extractUsage(content)?.model;
+  needsInput: NeedsInputReason | undefined,
+  session: Session,
+  marks: TurnMarks,
+): WorkerState {
+  if (!alive) return 'dead';
+  if (needsInput !== undefined) return needsInput === 'idle' ? 'idle' : 'input';
+  if (session.turnStartEvent === undefined && marks.sent === 0) return 'alive';
+  return turnOpen(marks) ? 'busy' : 'idle';
 }
 
 // ---------------------------------------------------------------------------
 // status
 // ---------------------------------------------------------------------------
 
+// Each session described runs git a few times.
+const DESCRIBED_AT_ONCE = 8;
+const READ_AT_ONCE = 64;
+
 export async function status(opts: StatusOpts): Promise<StatusEntry[]> {
   const d = { ...defaultDeps, ...opts.deps };
   const env = opts.env ?? {};
-
-  // One process listing per status call, shared by every session: a fleet is
-  // asked about together, and one ps per session would be a ps per row.
-  let processList: Promise<string> | undefined;
-  const processes = (): Promise<string> => (processList ??= d.procs.list());
+  let listed: Promise<string> | undefined;
+  const processList: ProcessList = () => (listed ??= d.procs.list());
 
   if (opts.name !== undefined) {
     const session = await d.fs.readMeta(opts.name, env);
-    const entry = await enrich(session, d, env, processes, true);
-    return [entry];
+    return [await describe(session, await d.tmux.paneState(opts.name, env), processList, d, env)];
   }
 
-  // A repo path resolves the way spawn recorded it; see resolveWantedRepo.
+  // One tmux call says which workers live, so a listing opens no record and runs
+  // no git for the hundreds of tombstones it will not show.
+  const panes = await d.tmux.paneStates(env);
+  const paneOf = (name: string): PaneState => panes.get(name) ?? d.tmux.NO_PANE;
+  const isAlive = (name: string): boolean => paneOf(name).exists && !paneOf(name).dead;
+  const names = (await d.fs.listSessionNames(env)).filter((n) => opts.all === true || isAlive(n));
   const wantedRepo = opts.repo === undefined ? undefined : await resolveWantedRepo(opts.repo, d);
-
-  const names = await d.fs.listSessionNames(env);
-  const entries: StatusEntry[] = [];
-
-  for (const name of names) {
-    let session: Session;
-    try {
-      session = await d.fs.readMeta(name, env);
-    } catch {
-      // Skip sessions whose meta cannot be read
-      continue;
-    }
-    // Before enrich: a session of another repository costs no tmux call.
-    if (wantedRepo !== undefined && session.repo !== wantedRepo) continue;
-    entries.push(await enrich(session, d, env, processes, opts.all === true));
-  }
-
-  // Liveness is read per session, so the filter comes after: there is no
-  // cheaper proof that a tombstone's worker is gone.
-  const listed = opts.all === true ? entries : entries.filter((e) => e.alive);
-
-  // Sort by createdAt ascending
-  listed.sort((a, b) => a.createdAt - b.createdAt);
-  return listed;
+  // A record that cannot be read names no session to list.
+  const records = await mapLimit(names, READ_AT_ONCE, (name) =>
+    d.fs.readMeta(name, env).catch(() => undefined),
+  );
+  const sessions = records
+    .filter((s) => s !== undefined)
+    .filter((s) => wantedRepo === undefined || s.repo === wantedRepo)
+    .sort((a, b) => a.createdAt - b.createdAt);
+  return await mapLimit(sessions, DESCRIBED_AT_ONCE, (session) =>
+    describe(session, paneOf(session.name), processList, d, env),
+  );
 }
