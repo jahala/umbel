@@ -135,7 +135,7 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
     flags: [
       {
         flag: '--json',
-        description: 'Print {sinceMtime} for a race-free wait --since across processes.',
+        description: 'Print {sinceMtime}, which ties a later wait --since to this prompt.',
       },
       { field: 'prompt', arg: 'PROMPT', description: 'Prompt text; also the second positional.' },
     ],
@@ -187,7 +187,7 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
         field: 'sinceMtime',
         flag: '--since',
         arg: 'MTIME',
-        description: 'The sinceMtime umbel send --json printed.',
+        description: 'The sinceMtime umbel send --json printed. Default: the turn now open.',
       },
     ],
     exitCodes: [

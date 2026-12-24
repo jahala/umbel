@@ -1,6 +1,7 @@
 import type { Env } from '../core/env.ts';
 import { getProvider } from '../core/providers/registry.ts';
 import type { TurnFailure } from '../core/providers/types.ts';
+import { turnOpen } from '../core/turn.ts';
 import {
   type ConditionReason,
   deadlineOf,
@@ -12,6 +13,7 @@ import { commandsLeftRunning } from './commands.ts';
 import type { Deps } from './deps.ts';
 import { defaultDeps } from './deps.ts';
 import { readTranscript, TURN_END_SETTLE_MS } from './transcript.ts';
+import { readTurnMarks } from './turn-marks.ts';
 import { deathWatch } from './wait-death.ts';
 import { failedTurn, failureWatch } from './wait-failure.ts';
 import { idleWatch } from './wait-idle.ts';
@@ -23,7 +25,8 @@ export interface WaitOpts {
   name: string;
   // Default: stop.
   condition?: WaitCondition;
-  // The stop mtime to wait past, as send returned it. Default 0: any stop.
+  // The stop mtime to wait past, as send returned it. Default: with a turn open,
+  // the stop of the turn before it; with none open, any stop will do.
   sinceMtime?: number;
   signal?: AbortSignal;
   env?: Env;
@@ -77,6 +80,8 @@ export async function waitFor(opts: WaitOpts): Promise<WaitResult> {
 
   async function look(): Promise<WaitResult> {
     const startedAt = Date.now();
+    const marks = await readTurnMarks(worker.name, d, env);
+    const since = opts.sinceMtime ?? (turnOpen(marks) ? marks.stop : 0);
     const input = await inputWatch(worker);
     const failure = failureWatch(worker);
     const idle =
@@ -92,7 +97,7 @@ export async function waitFor(opts: WaitOpts): Promise<WaitResult> {
       );
       const elapsedMs = Date.now() - startedAt;
       const met = metBy(condition, {
-        stopped: stop > (opts.sinceMtime ?? 0),
+        stopped: stop > since,
         existing: new Set(present.flat()),
         pane,
         elapsedMs,

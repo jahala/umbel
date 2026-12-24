@@ -13,7 +13,7 @@ Verbs are short-lived. Per-session state lives in $UMBEL_STATE/sessions/<name>/ 
 ## spawn → send → wait → read → kill
 
 - spawn: starts a tmux session running the provider TUI; returns the session name.
-- send: types the prompt via tmux paste-buffer and confirms a turn started (claude, gemini and opencode: error if none starts within 10s). Does NOT wait for the turn to finish. Returns { sinceMtime }: the mtime (ms) of events/stop immediately before the prompt was typed. Pass it to umbel_wait for race-free stop detection. 0 is valid: it means no turn has ended yet, so every stop after this send is newer than the baseline.
+- send: types the prompt via tmux paste-buffer and confirms a turn started (claude, gemini and opencode: error if none starts within 10s). Does NOT wait for the turn to finish. Returns { sinceMtime }: the mtime (ms) of events/stop immediately before the prompt was typed. Pass it to umbel_wait to tie the wait to this prompt; without it umbel_wait waits for the turn that is open. 0 is valid: it means no turn has ended yet, so every stop after this send is newer than the baseline.
 - wait: blocks until a condition is met. Default: Stop hook fires (end-of-turn).
 - read: returns the last assistant message from the session's transcript file. Call AFTER wait.
 - kill: tears down one or more sessions and leaves each directory as a tombstone (events/dead, logs, transcript); purge=true removes it. Pass names=[a, b, c], or select live sessions with prefix and/or repo (never both forms). dryRun=true lists the targets and kills nothing. The result reports each session as killed, already dead or not found; one failure does not stop the others. There is no "all": killing every session on a shared machine is the accident this guards against.

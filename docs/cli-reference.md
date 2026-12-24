@@ -167,7 +167,7 @@ umbel send [--json] <name> <prompt>
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--json` | off | Emit `{"sinceMtime": N}` to stdout: the mtime of `events/stop`, in milliseconds since the epoch, read immediately before the keys were sent. Pass this value to `umbel wait --since N` to make stop-detection race-free when send and wait run in separate processes. **`0` is a valid value, not a failure:** `events/stop` does not exist until a worker's first turn ends, so a send to a fresh worker reports 0, meaning "any stop is newer than this baseline". A conductor that spawns a worker per node and sends one prompt will therefore see 0 every time, correctly. After a turn has ended, the next send reports that stop's mtime, a positive number. |
+| `--json` | off | Emit `{"sinceMtime": N}` to stdout: the mtime of `events/stop`, in milliseconds since the epoch, read immediately before the keys were sent. Pass this value to `umbel wait --since N` to tie the wait to this very prompt when send and wait run in separate processes. **`0` is a valid value, not a failure:** `events/stop` does not exist until a worker's first turn ends, so a send to a fresh worker reports 0, meaning "any stop is newer than this baseline". A conductor that spawns a worker per node and sends one prompt will therefore see 0 every time, correctly. After a turn has ended, the next send reports that stop's mtime, a positive number. |
 
 Multi-line prompts are handled automatically via `tmux load-buffer` + `paste-buffer` (see `src/adapters/tmux.ts`).
 
@@ -184,9 +184,8 @@ A provider that can lose the paste declares a turn-start signal. opencode's plug
 ```bash
 umbel send reviewer "Review the diff in review.md and list issues."
 
-# Capture sinceMtime for race-free wait
-SINCE=$(umbel send --json reviewer "Fix the bug" | jq -r .sinceMtime)
-umbel wait --since "$SINCE" reviewer
+# wait waits for the turn the send began
+umbel send reviewer "Fix the bug" && umbel wait reviewer
 
 # Multi-line via shell heredoc
 umbel send fixer "$(cat <<'EOF'
@@ -219,7 +218,7 @@ umbel wait [--json] [--since N] <name> [--until stop|file|pattern] [--file PATH]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--json` | off | Emit one JSON object to stdout instead of the human-readable stderr output. The exit code is the same as without `--json`. `reason` is always present. `message` comes with `input` (the prompt), `idle` (the still sources), `provider-error` (the error line) and `stop` (a handback that had not landed within 5 s); `inputReason` comes with `input` (`permission`, `idle`, `question`, or `sign-in`); `exitCode` and `paneSnapshot` come with `dead`; `paneSnapshot` comes with `timeout`; `runningCommands` and `usage` come with `stop`. When the pane is showing the provider's usage-limit dialog, an `input` result's `message` is that dialog's own line instead of the hook's text; when the pane is showing the provider's own error line (a refused turn), it is that line, and a limit line wins when both show. |
-| `--since N` | 0 | Stop-mtime baseline in milliseconds (the `sinceMtime` value from `umbel send --json`). Makes stop-detection race-free when send and wait run in different processes: `wait` only resolves when the stop file's mtime exceeds N. 0 means no stop has been recorded yet, so any stop after the send resolves the wait. |
+| `--since N` | the open turn | Stop-mtime baseline in milliseconds (the `sinceMtime` value from `umbel send --json`): `wait` resolves only on a stop newer than N, and 0 takes any stop. Without it, `wait` after a `send` waits for that prompt's turn, and with no turn open it resolves at once. Pass it when someone else may prompt the same worker in between. |
 | `--until stop\|file\|pattern` | `stop` | Condition kind. |
 | `--file PATH` | — | Required when `--until=file`. Path to watch for existence. |
 | `--pattern REGEX` | — | Required when `--until=pattern`. Regex matched against tmux pane output. |
