@@ -107,5 +107,5 @@ binaries and attaches them. No version has been released yet.
 | The workflow file | [workflows.md](workflows.md) |
 | What was decided, and why | [decisions.md](decisions.md) |
 | What is left | [roadmap.md](roadmap.md) |
-| Planned work and its proof | `docs/tend2/`, read with `tend2 next docs/tend2` |
+| Planned work and its proof | `docs/tend/`, read with `tend next docs/tend` |
 | Past audits | `docs/reviews/` |

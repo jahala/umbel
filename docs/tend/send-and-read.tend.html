@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>send-and-read · umbel</title>
+<link rel="stylesheet" href="./loop.css">
+<body>
+<noscript>This page renders its markdown payload with JavaScript — enable JS, or read the raw payload in the page source.</noscript>
+<script type="text/markdown" id="loop">
+# Give a worker a prompt and get its answer
+**Goal.** A prompt sent to a worker is taken or the send fails, and a read returns what that worker answered, cut to the size the caller asked for.
+
+## Why it exists
+Each CLI takes a paste in its own way and can lose one. The answer is written a moment after the turn ends, so a read that does not wait for it returns the one before.
+
+## How
+docs/architecture.md, "A worker's life". The transcript is the file the worker's own hook named (D-12).
+
+## Tests
+- [x] (code) A send returns the mark a later wait measures from, taken before the prompt is typed · test/integration/send.test.ts @99a5e6b3e12fa8 · by cli
+- [!] (code) A read at the moment of the stop returns that turn's final message · test/integration/read-at-stop.test.ts
+- [x] (code) A read never returns another worker's answer · test/integration/read-own-transcript.test.ts @c7c1c2e5715a42 · by cli
+- [x] (code) A long answer is cut in the middle, and `--section` or `--full` returns the rest · test/unit/truncate.test.ts @b1b843ed5a5f92 · by cli
+- [x] (code) `actions` lists the tools, files, commands and errors of a session · test/integration/actions.test.ts @147569929e2548 · by cli
+- [x] (code) `diff` shows what changed between two turns · test/integration/diff.test.ts @184665f03abde5 · by cli
+
+## Needs #worker-lifecycle #provider-contract
+
+## For #host-agent#its-answer
+
+## Tried
+- 2026-12-24 rewritten from the page of June 2026, which described an umbel that has since changed. The older page is in git, in docs/tend/features/.
+</script>
+<script src="./loop.js"></script>

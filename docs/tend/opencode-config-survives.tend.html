@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>opencode-config-survives · umbel</title>
+<link rel="stylesheet" href="./loop.css">
+<body>
+<noscript>This page renders its markdown payload with JavaScript — enable JS, or read the raw payload in the page source.</noscript>
+<script type="text/markdown" id="loop">
+# The user's opencode config survives a spawn
+
+**Goal.** A spawn with the opencode provider never reads or writes the user's `opencode.jsonc`, so nothing in it can be lost or stop a worker.
+
+## Why it exists
+A spawn with the opencode provider leaves the user's `opencode.jsonc` alone: umbel never reads or writes it, so no comment, provider block or syntax error in it can be lost or stop a worker. umbel's plugin lives in opencode's own plugin directory. A `--model` that opencode does not list refuses the spawn before a worker exists, so a request for a free local model can never silently become a paid remote one.
+
+jahala/umbel#53. umbel once registered its plugin inside `opencode.jsonc` and parsed the file with `JSON.parse`; a single `//` comment turned the config into `{}`, and the file was rewritten without the user's providers, models or settings. The worker then bound to whatever provider opencode falls back to, with whatever credential the environment carried.
+
+## How
+
+The plugin is one file, `$XDG_CONFIG_HOME/opencode/plugin/opencode-stop.ts`, which opencode 1.18.18 loads on every launch (umbel#124). `installGlobalPlugin` writes it when it is missing or differs, and touches nothing else there.
+
+`ModelUnknownError` (provider, model, the listed ids; named `OpencodeModelUnknownError` until umbel#113) is a typed error in `src/core/errors.ts`, thrown by `spawn` after consulting `opencode models` (one `provider/model` id per line, about half a second on the real binary) and mapped to exit 2 like an unknown provider. The probe runs the same binary the launch will use (the `claudeBin` override, which the CLI takes from `UMBEL_CLAUDE_BIN` for every provider), so the fake binary answers it in tests.
+
+The fake grows the `models` verb. `test/fixtures/fake-opencode.sh models` prints a fixed list, so integration and e2e tests exercise the check without the real binary; the smoke suite is not touched.
+
+## Tests
+- [x] (code) Two spawns from two state roots, over a commented `opencode.jsonc` and over one that does not parse, leave the file byte-identical with its mtime unmoved, and share one plugin file; another version of the plugin is replaced; with no config, none is created · test/integration/opencode-config-untouched.test.ts @f19384730a2c33 · by cli
+- [x] (code) The plugin umbel ships, run as opencode runs it, marks a turn's start, a permission prompt and the turn's end, acts only for the first session it saw, and writes nothing for an opencode the user runs · test/integration/opencode-plugin.test.ts @79c5bca5bf51fe · by cli
+- [x] (code) `spawn` with the opencode provider and a model consults `opencode models` before launching; a model not listed rejects with `ModelUnknownError` naming the model and the ids that exist, with no session created; a listed model launches with `-m` · test/integration/opencode-model-check.test.ts @7b000b7262a4ba · by cli
+- [x] (code) docs/cli-reference.md and the `umbel_help` providers topic say umbel never reads or writes `opencode.jsonc`, and that an unlisted model refuses the spawn with exit 2 · test/unit/opencode-config-doc.test.ts @fb2517d287e1c8 · by cli
+- [x] (code) Through the CLI with the fake opencode binary, a commented config survives a spawn byte for byte, an unlisted model exits 2 with no session, and a listed one spawns · test/e2e/opencode-config.test.ts @fc28a85a2de39f · by cli
+
+#umbel
+
+## For #host-agent#second-model
+
+## Tried
+- 2026-09-11 shaped from jahala/umbel#53 as the first loop of the umbrella's tier-one order; the issue's five suggested fixes become six checks (parse and preserve, refuse, idempotence, model check, docs, e2e); its sixth (document the hazard) is the docs check. Decided: `jsonc-parser` as a dependency rather than a hand-rolled JSONC editor — the issue's own suggestion, pure JS, and the only way to preserve comments on write without inventing a parser. Decided: the model probe is a spawn-time `opencode models` call on the same binary the launch uses (half a second on the real binary), so a wrong model costs a probe, never a worker. Scoped out: the issue's side note that `umbel read` reports a live session dead before its first session id — its own issue.
+- 2026-09-11 (c1 oc.parse, transcribed from the handback pleach kept beside the receipt) GREEN c1: re-ran bun run check (exit 0, 799 pass, 0 fail) and weeder check --strict (exit 0; its only finding is D1 on package.json for the jsonc-parser@3.3.1 dependency the check requires, so it stays in this change); no new code changed in this phase; the test file no longer shows in the working-tree diff, so it seems already in HEAD; the next worker owns the integration proof that installGlobalPlugin refuses an unparsable opencode.jsonc before tmux and leaves it byte-identical.
+- 2026-09-11 (c2 oc.refuse, transcribed from the handback pleach kept beside the receipt) GREEN for c2: bun run check exits 0 (804 pass, 0 fail) with no further edits. The diff is the one-line "or move it aside" message change in src/core/errors.ts and the explicit exit-1 mapping in src/faces/cli.ts. The RED test was committed by the conductor as 3a6c549. The refused spawn never creates a session dir because spawn installs the plugin before ensureSessionDir and newSession.
+- 2026-09-11 (c3 oc.idempotent, transcribed from the handback pleach kept beside the receipt) GREEN: bun run check exits 0 (807 pass, 0 fail) with no further changes needed; the diff against the red commit 3059961 is the $schema line in mergeOpencodePluginConfig's fresh-file branch plus one comment in test/unit/opencode-install.test.ts. The 7 biome warnings are older non-null assertions in test/unit/providers/gemini.test.ts, untouched here. Still open for its own issue: installGlobalPlugin's non-atomic writeFile lets two concurrent first spawns clobber the user's config (fix: write a temp file and rename it).
+- 2026-09-11 (c4 oc.model, transcribed from the handback pleach kept beside the receipt) GREEN c4. `bun run check` exit 0 (812 pass, 0 fail) and `weeder check --strict` found nothing, so no code changed in this phase; the diff is the five IMPLEMENT files (errors.ts, opencode.ts, types.ts, cli.ts, spawn.ts). The c5 docs worker must document both exits: 2 for OpencodeModelUnknownError and 1 for ModelListUnavailableError when the `opencode models` probe itself fails.
+- 2026-09-11 (c5 oc.docs, transcribed from the handback pleach kept beside the receipt) GREEN for c5: `bun run check` exited 0 (816 pass) with only the IMPLEMENT doc edits in the tree (docs/cli-reference.md, docs/workflows.md, src/faces/mcp-help.ts); no code or test changes were needed. Note for the next worker: keep any check log in .loop-scratch/, not the repo root.
+- 2026-09-11 (c6 oc.e2e, transcribed from the handback pleach kept beside the receipt) Resumed from the quarantined attempt: removed the tracked BLOCKED.md with `git rm`, since the proof phase drops the red gate it described. Kept test/e2e/opencode-config.test.ts unchanged; it drives the real CLI entry with fake-opencode.sh via UMBEL_CLAUDE_BIN, XDG_CONFIG_HOME and UMBEL_STATE under a tmp dir, and real tmux. It covers the issue's Case A (exit 0, every line and the comment kept, plugin appended), a broken file (exit 1, `<path>:4:3`, bytes identical, no session), an unlisted model (exit 2, model named, absent from `umbel ls`, config untouched), `/* */` comments and trailing commas with a second spawn that doesn't move the mtime, and a listed model (exit 0, sess
+- 2026-10-22 changed (jahala/umbel#124): the mechanism moved, the goal did not. umbel no longer inserts its plugin path into `opencode.jsonc`; each state root used to add a permanent entry, and opencode loading an old, unguarded copy defeated the umbel#118 fix. The plugin is now one file in opencode's global plugin directory, and spawn removes the entries an older umbel added, preserving every other byte. c1's claim now names `removeUmbelPluginEntries`; c4's names `ModelUnknownError`, the rename from umbel#113.
+- 2026-12-24 changed: umbel no longer touches opencode.jsonc at all. The one-time removal of entries an older umbel added is gone with its jsonc-parser dependency, since no install still carries one (0 found on the only machine that ran it). The checks that pinned the parser, the refusal and the in-place edit are replaced by one that the file is left alone.
+</script>
+<script src="./loop.js"></script>

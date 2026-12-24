@@ -16,8 +16,6 @@ Umbel is ready for a first release when every line below holds.
 
 ## Ready to build
 
-- **One map instead of two.** `docs/tend/` is the older format. Done when its features
-  are carried into `docs/tend2/` and the folder is gone.
 - **The transcript readers as a library** (#64). They are now one pure file per
   provider with no other dependency, so what is left is an entry point and a promise
   to keep it stable.

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wait-verdict · umbel</title>
+<link rel="stylesheet" href="./loop.css">
+<body>
+<noscript>This page renders its markdown payload with JavaScript — enable JS, or read the raw payload in the page source.</noscript>
+<script type="text/markdown" id="loop">
+# One answer about a quiet worker
+**Goal.** `wait` ends with one reason a caller can branch on: stop, input, provider-error, idle, dead or timeout.
+
+## Why it exists
+Guessing from a still screen cannot tell a slow model from a stuck one. Runs have been lost both ways.
+
+## How
+docs/architecture.md, "A worker's life". The CLIs' own hooks answer first, and the screen only backs them up. The reasons are a contract with plotplot (D-5).
+
+## Tests
+- [x] (code) A wait settles stop, input, idle, dead or timeout by what happened to the worker · test/integration/wait.test.ts @b15b68ee617aea · by cli
+- [ ] (code) claude's usage limit settles `input`, with the line that names the reset time · test/e2e/wait-limit.test.ts
+- [ ] (code) A turn that codex's provider refused settles `provider-error` at once with its reason, and the next turn is judged on its own · test/e2e/wait-failed-turn.test.ts
+- [ ] (code) opencode's stop for a turn its provider refused settles `provider-error`, not `stop` · test/e2e/opencode-turn-end.test.ts
+- [x] (code) Each reason has its own exit code, the one the contract names · test/unit/runner-contract.test.ts @e254f2c18d8cd3 · by cli
+- [x] (code) The deadline ends a wait even when tmux does not answer · test/unit/wait-deadline.test.ts @8174a9a2ad445a · by cli
+- [x] (code) A worker that sits on a sign-in screen settles `input` · test/e2e/wait-sign-in.test.ts @a836a74ca2057f · by cli
+- [x] (code) A stop says which commands the worker left running · test/e2e/background-commands.test.ts @b8d7bd8d5f3a8e · by cli
+
+## Needs #send-and-read
+
+## For #host-agent#quiet-worker #supervisor#leave-it-running
+
+## Tried
+- 2026-12-24 rewritten from the page of June 2026, which described an umbel that has since changed. The older page is in git, in docs/tend/features/.
+</script>
+<script src="./loop.js"></script>

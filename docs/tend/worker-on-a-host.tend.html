@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>worker-on-a-host · umbel</title>
+<link rel="stylesheet" href="./loop.css">
+<body>
+<noscript>This page renders its markdown payload with JavaScript — enable JS, or read the raw payload in the page source.</noscript>
+<script type="text/markdown" id="loop">
+# A worker on another machine
+**Goal.** A worker runs on another machine that has umbel, and every verb follows it there by its name.
+
+## Why it exists
+A laptop sleeps, and runs out of room for workers. A host is a command that runs umbel somewhere else, so nothing new listens on a port (D-8).
+
+## How
+docs/architecture.md, "Hosts". `src/operations/remote.ts` holds every verb with the local one's shape.
+
+## Tests
+- [ ] (code) A worker on a host answers every verb as a local one does · test/e2e/host-contract.test.ts
+- [x] (code) A wait on a host keeps the caller's deadline and survives a dropped round · test/unit/remote-wait.test.ts @6b8c7943e7dcfa · by cli
+
+## Needs #worker-lifecycle #wait-verdict
+
+## For #host-agent#second-model #supervisor#leave-it-running
+
+## Tried
+- 2026-12-24 rewritten from the page of June 2026, which described an umbel that has since changed. The older page is in git, in docs/tend/features/.
+</script>
+<script src="./loop.js"></script>

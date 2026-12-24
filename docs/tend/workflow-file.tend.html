@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>workflow-file · umbel</title>
+<link rel="stylesheet" href="./loop.css">
+<body>
+<noscript>This page renders its markdown payload with JavaScript — enable JS, or read the raw payload in the page source.</noscript>
+<script type="text/markdown" id="loop">
+# The same steps again, from a file
+**Goal.** `umbel run FILE` runs one prompt each for several workers in the order they need, and hands one's answer to the next.
+
+## Why it exists
+Steps that repeat should not need an agent to remember them. The file stays small on purpose: retries and fan-out belong to the caller.
+
+## How
+docs/workflows.md is the reference. `src/core/workflow.ts` reads the file and `src/faces/workflow.ts` runs it.
+
+## Tests
+- [x] (code) A file that is wrong is refused before any worker starts · test/unit/workflow.test.ts @aad8df8e873c91 · by cli
+- [ ] (code) Steps that need nothing from each other run together, answers pass on, and the first failure stops the run · test/e2e/workflow.test.ts
+- [x] (code) The document and the schema list the same fields · test/unit/workflow-docs.test.ts @7252f1cbd95020 · by cli
+
+## Needs #worker-lifecycle #send-and-read #wait-verdict
+
+## For #supervisor#same-again
+
+## Tried
+- 2026-12-24 rewritten from the page of June 2026, which described an umbel that has since changed. The older page is in git, in docs/tend/features/.
+</script>
+<script src="./loop.js"></script>
