@@ -67,6 +67,20 @@ subscription.
 - There are no users to protect yet, so replacing something deletes the old version
   in the same change.
 
+## GitHub Actions
+
+GitHub's [terms for Actions](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features#actions)
+allow its machines to build, test, deploy and publish this repository, and nothing
+unrelated to that. A load out of proportion to its benefit can cost the account its
+access.
+
+- A workflow runs because something changed in this repository, never on a timer.
+- Every job has a time limit of 20 minutes or less. A full CI run uses about 11
+  machine minutes.
+- CI never starts a real agent CLI and never calls a model.
+
+`test/unit/workflows-fair-use.test.ts` holds the first two. A reviewer holds the third.
+
 ## Dependencies
 
 Three at run time: the MCP SDK, `zod` and `yaml`. Bun's version is pinned by
