@@ -52,7 +52,7 @@ function makeOpts(
     prompt: 'hello',
     cwd,
     outputFormat: 'text',
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: {
       ...env,
       FAKE_CLAUDE_JSONL_DIR: jsonlDir,
@@ -201,7 +201,7 @@ describe('p-mode', () => {
 
     const opts = makeOpts(env, tmpDir, {
       prompt: 'will crash',
-      claudeBin: dyingClaude,
+      bin: dyingClaude,
       timeoutMs: 30_000,
     });
 

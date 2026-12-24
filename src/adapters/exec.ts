@@ -19,8 +19,8 @@ export interface Executed {
 // Side-effect at the edge.
 export async function execute(argv: readonly string[], opts?: RunOpts): Promise<Executed> {
   const proc = Bun.spawn([...argv], {
-    ...(opts?.cwd !== undefined ? { cwd: opts.cwd } : {}),
-    ...(opts?.env !== undefined ? { env: opts.env } : {}),
+    cwd: opts?.cwd,
+    env: opts?.env,
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',

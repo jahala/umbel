@@ -69,6 +69,6 @@ export function usageOf(totals: UsageTotals, model?: string): Usage | undefined 
     ...(totals.hasOutputTokens ? { outputTokens: totals.outputTokens } : {}),
     ...(totals.hasCacheReadTokens ? { cacheReadTokens: totals.cacheReadTokens } : {}),
     ...(totals.hasCacheWriteTokens ? { cacheWriteTokens: totals.cacheWriteTokens } : {}),
-    ...(model !== undefined ? { model } : {}),
+    model,
   };
 }

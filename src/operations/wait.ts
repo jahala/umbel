@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type DeathCause, describeDeath } from '../core/death.ts';
+import type { Env } from '../core/env.ts';
 import {
   formatIdleMessage,
   type IdleSource,
@@ -33,7 +34,7 @@ export interface WaitOpts {
   condition?: WaitCondition;
   sinceMtime?: number;
   signal?: AbortSignal;
-  env?: Record<string, string | undefined>;
+  env?: Env;
   defaultTimeoutMs?: number;
   // Opt-in universal idle net: if nothing the worker touches moves for this many
   // ms — its tmux pane, its events dir, its transcript tree — settle
@@ -367,7 +368,7 @@ export async function waitFor(opts: WaitOpts): Promise<WaitResult> {
           sinceMs: meta.createdAt,
           provider,
           env,
-          ...(opts.deps !== undefined ? { deps: opts.deps } : {}),
+          deps: opts.deps,
         });
         if (ended) {
           const usage = provider.extractUsage?.(content);
@@ -489,8 +490,8 @@ export async function waitFor(opts: WaitOpts): Promise<WaitResult> {
               stopped: false,
               reason: 'input',
               inputReason: cls.reason,
-              ...(message !== undefined ? { message } : {}),
-              ...(paneSnapshot !== undefined ? { paneSnapshot } : {}),
+              message,
+              paneSnapshot,
             });
             return;
           }
@@ -572,7 +573,7 @@ export async function waitFor(opts: WaitOpts): Promise<WaitResult> {
           if (paneSnapshot === undefined || paneSnapshot === '') paneSnapshot = lastAlivePane;
           if (settled) return;
           const evidence = {
-            ...(cause.exitCode !== undefined ? { exitCode: cause.exitCode } : {}),
+            exitCode: cause.exitCode,
             ...(paneSnapshot !== undefined && paneSnapshot !== '' ? { paneSnapshot } : {}),
           };
           // The death outlives this process: written down so a post-mortem needs
@@ -609,7 +610,7 @@ export async function waitFor(opts: WaitOpts): Promise<WaitResult> {
         settle({
           stopped: false,
           reason,
-          ...(paneSnapshot !== undefined ? { paneSnapshot } : {}),
+          paneSnapshot,
           notificationSince,
         });
       } else if (reason === 'stop') {
@@ -622,9 +623,9 @@ export async function waitFor(opts: WaitOpts): Promise<WaitResult> {
         settle({
           stopped: true,
           reason,
-          ...(handbackResult.message !== undefined ? { message: handbackResult.message } : {}),
-          ...(handbackResult.usage !== undefined ? { usage: handbackResult.usage } : {}),
-          ...(left !== undefined ? { runningCommands: left } : {}),
+          message: handbackResult.message,
+          usage: handbackResult.usage,
+          runningCommands: left,
         });
       } else {
         settle({ stopped: true, reason });
@@ -679,7 +680,7 @@ export async function waitFor(opts: WaitOpts): Promise<WaitResult> {
           reason: 'timeout',
           message: `tmux did not answer within ${DEADLINE_GRACE_MS / 1000}s of the deadline; ${pane}`,
           notificationSince,
-          ...(lastAlivePane !== undefined ? { paneSnapshot: lastAlivePane } : {}),
+          paneSnapshot: lastAlivePane,
         });
       }, deadlineMs + DEADLINE_GRACE_MS);
       cleanupFns.push(() => clearTimeout(handle));

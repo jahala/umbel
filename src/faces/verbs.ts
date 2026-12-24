@@ -662,8 +662,8 @@ export interface KillRequest {
 export function killRequest(args: VerbArgs<'kill'>): KillRequest {
   return {
     names: args.names,
-    ...(args.prefix !== undefined ? { prefix: args.prefix } : {}),
-    ...(args.repo !== undefined ? { repo: args.repo } : {}),
+    prefix: args.prefix,
+    repo: args.repo,
     dryRun: args.dryRun,
     purge: args.purge,
   };

@@ -109,7 +109,7 @@ async function spawnIn(cwd: string, name?: string): Promise<Session> {
   const { session } = await spawn({
     cwd,
     ...(name !== undefined ? { name } : {}),
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: spawnEnv(),
   });
   CREATED.push(session.name);

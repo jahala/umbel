@@ -1,5 +1,6 @@
 import { mkdir, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Env } from '../core/env.ts';
 import {
   type ExecHost,
   HostsFileSchema,
@@ -15,8 +16,6 @@ import { stateDir } from './fs-state.ts';
 // $UMBEL_STATE/hosts.json holds the hosts; $UMBEL_STATE/remote/<session>.json
 // holds one record per session that runs on a host. A record lives until the
 // session is purged or pruned, as a local session directory does.
-
-type Env = Record<string, string | undefined>;
 
 function hostsPath(env: Env): string {
   return join(stateDir(env), 'hosts.json');

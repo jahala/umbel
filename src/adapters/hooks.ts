@@ -1,6 +1,7 @@
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import type { Env } from '../core/env.ts';
 import { OpencodeConfigUnparsableError } from '../core/errors.ts';
 import { removeUmbelPluginEntries } from '../core/providers/opencode.ts';
 import { stateDir } from './fs-state.ts';
@@ -255,7 +256,7 @@ done
 // ensureGlobalHooks — install stop.sh idempotently
 // ---------------------------------------------------------------------------
 
-export async function ensureGlobalHooks(env: Record<string, string | undefined> = {}): Promise<{
+export async function ensureGlobalHooks(env: Env = {}): Promise<{
   stopScriptPath: string;
   notifyScriptPath: string;
   bindScriptPath: string;
@@ -315,7 +316,7 @@ export async function ensureGlobalHooks(env: Record<string, string | undefined> 
 
 export async function installGlobalPlugin(
   spec: { fileName: string; content: string },
-  env: Record<string, string | undefined> = {},
+  env: Env = {},
 ): Promise<void> {
   // Resolve the opencode global config path, respecting XDG_CONFIG_HOME.
   const xdgCfgHome =

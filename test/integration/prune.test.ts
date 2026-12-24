@@ -104,7 +104,7 @@ async function spawnFake(
   const { session } = await spawn({
     cwd,
     ...(name !== undefined ? { name } : {}),
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: {
       ...env,
       ...fakeEnv,

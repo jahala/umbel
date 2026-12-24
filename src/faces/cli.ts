@@ -1,4 +1,5 @@
 import { basename } from 'node:path';
+import type { Env } from '../core/env.ts';
 import {
   AllowedToolsUnsupportedError,
   EnvRefUnresolvedError,
@@ -184,7 +185,7 @@ function listFilter(flags: Map<string, string | boolean>): { all: boolean; repo?
   }
   return {
     all: flagBool(flags, 'all'),
-    ...(repo !== undefined ? { repo } : {}),
+    repo,
   };
 }
 
@@ -347,8 +348,8 @@ function printError(err: unknown, json = false): void {
 // Forward env vars the user may set in their shell that affect umbel's
 // behaviour. We deliberately whitelist instead of passing process.env wholesale
 // (see src/operations/spawn.ts for why).
-function getCliEnv(): Record<string, string | undefined> {
-  const out: Record<string, string | undefined> = {};
+function getCliEnv(): Env {
+  const out: Env = {};
   if (process.env.UMBEL_STATE !== undefined) out.UMBEL_STATE = process.env.UMBEL_STATE;
   return out;
 }
@@ -469,7 +470,7 @@ async function runPMode(
   const timeoutMs = rawTimeout !== undefined ? parseDuration(rawTimeout) : undefined;
   // UMBEL_CLAUDE_BIN overrides the binary of whichever provider runs. The name
   // is historical; tests inject a fake claude, codex, gemini, opencode or agy.
-  const claudeBin = process.env.UMBEL_CLAUDE_BIN;
+  const bin = process.env.UMBEL_CLAUDE_BIN;
 
   try {
     const envEntries = repeated.get('env') ?? [];
@@ -479,16 +480,15 @@ async function runPMode(
       cwd: flagStr(flags, 'cwd') ?? process.cwd(),
       outputFormat,
       env: getCliEnv(),
-      ...(name !== undefined ? { name } : {}),
-      ...(resume !== undefined ? { resume } : {}),
-      ...(provider !== undefined ? { provider } : {}),
-      ...(model !== undefined ? { model } : {}),
-      ...(allowedTools !== undefined ? { allowedTools } : {}),
-      ...(permissionMode !== undefined ? { permissionMode } : {}),
-      ...(permissionMode !== undefined ? { permissionMode } : {}),
-      ...(workerEnv !== undefined ? { workerEnv } : {}),
-      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-      ...(claudeBin !== undefined ? { claudeBin } : {}),
+      name,
+      resume,
+      provider,
+      model,
+      allowedTools,
+      permissionMode,
+      workerEnv,
+      timeoutMs,
+      bin,
     };
     const result = await runP(pOpts);
 
@@ -527,21 +527,21 @@ async function verbSpawn(
   const unattended = flagBool(flags, 'unattended');
   // UMBEL_CLAUDE_BIN overrides the binary of whichever provider runs. The name
   // is historical; tests inject a fake claude, codex, gemini, opencode or agy.
-  const claudeBin = process.env.UMBEL_CLAUDE_BIN;
+  const bin = process.env.UMBEL_CLAUDE_BIN;
   const envEntries = repeated.get('env') ?? [];
   const workerEnv = envEntries.length > 0 ? parseEnvFlags(envEntries) : undefined;
 
   const spawnOpts = {
     cwd,
     env: getCliEnv(),
-    ...(name !== undefined ? { name } : {}),
-    ...(provider !== undefined ? { provider } : {}),
-    ...(model !== undefined ? { model } : {}),
-    ...(allowedTools !== undefined ? { allowedTools } : {}),
-    ...(permissionMode !== undefined ? { permissionMode } : {}),
+    name,
+    provider,
+    model,
+    allowedTools,
+    permissionMode,
     ...(unattended ? { unattended } : {}),
-    ...(workerEnv !== undefined ? { workerEnv } : {}),
-    ...(claudeBin !== undefined ? { claudeBin } : {}),
+    workerEnv,
+    bin,
   };
   const hosts = await defaultDeps.hostState.readHosts(spawnOpts.env);
   const result = await spawnOn(resolveHost(flagStr(flags, 'host'), hosts), spawnOpts);
@@ -620,12 +620,12 @@ async function verbWait(
       until,
       ...(flagStr(flags, 'file') !== undefined ? { file: flagStr(flags, 'file') } : {}),
       ...(flagStr(flags, 'pattern') !== undefined ? { pattern: flagStr(flags, 'pattern') } : {}),
-      ...(rawTimeout !== undefined ? { timeout: rawTimeout } : {}),
+      timeout: rawTimeout,
       ...(flagStr(flags, 'idle-timeout') !== undefined
         ? { idleTimeout: flagStr(flags, 'idle-timeout') }
         : {}),
-      ...(sinceMtime !== undefined ? { sinceMtime } : {}),
-      ...(notificationSince !== undefined ? { notificationSince } : {}),
+      sinceMtime,
+      notificationSince,
     }),
   };
 
@@ -724,7 +724,7 @@ async function verbStatus(
 ): Promise<number> {
   const name = flagStr(flags, 'name') ?? positionals[0];
   const listing = await statusEverywhere({
-    ...(name !== undefined ? { name } : {}),
+    name,
     ...listFilter(flags),
     env: getCliEnv(),
   });
@@ -776,8 +776,8 @@ async function verbKill(
   }
   const request = killRequest({
     names: positionals,
-    ...(prefix !== undefined ? { prefix } : {}),
-    ...(repo !== undefined ? { repo } : {}),
+    prefix,
+    repo,
     dryRun: flagBool(flags, 'dry-run'),
     purge: flagBool(flags, 'purge'),
   });
@@ -845,8 +845,8 @@ async function verbPrune(
   const dryRun = flagBool(flags, 'dry-run');
   const result = await pruneEverywhere({
     names: positionals,
-    ...(prefix !== undefined ? { prefix } : {}),
-    ...(repo !== undefined ? { repo } : {}),
+    prefix,
+    repo,
     dryRun,
     ...(olderThan !== undefined ? { olderThanMs: parseDuration(olderThan) } : {}),
     env: getCliEnv(),
@@ -1074,7 +1074,7 @@ async function verbHost(
   const args = VerbSchemas.host.safeParse({
     action: positionals[0],
     name: positionals[1],
-    ...(command !== undefined ? { command } : {}),
+    command,
   });
   if (!args.success) {
     const why = args.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
@@ -1153,11 +1153,11 @@ async function verbRun(positionals: string[]): Promise<number> {
   // The same environment every other verb runs with. Started with none, a
   // workflow wrote its run and its workers under ~/.umbel whatever UMBEL_STATE
   // said.
-  const claudeBin = process.env.UMBEL_CLAUDE_BIN;
+  const bin = process.env.UMBEL_CLAUDE_BIN;
   const result = await runWorkflow({
     file,
     env: getCliEnv(),
-    ...(claudeBin !== undefined ? { claudeBin } : {}),
+    bin,
   });
   if (result.status === 'failed') {
     const step = result.failedStep;

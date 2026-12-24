@@ -73,7 +73,7 @@ async function dieMidTurn(fakeEnv: Record<string, string>): Promise<{
 
   const { session } = await spawn({
     cwd: '/tmp',
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: {
       ...env,
       ...fakeEnv,

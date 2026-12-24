@@ -112,7 +112,7 @@ describe('opencode.jsonc that does not parse', () => {
 
       const err = await spawn({
         provider: 'opencode',
-        claudeBin: FAKE_OPENCODE,
+        bin: FAKE_OPENCODE,
         cwd,
         env,
         name,

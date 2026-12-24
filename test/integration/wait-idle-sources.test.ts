@@ -39,7 +39,7 @@ async function spawnFake(fakeEnv: Record<string, string>) {
   };
   const { session } = await spawn({
     cwd,
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: {
       ...env,
       ...fakeEnv,

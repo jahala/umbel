@@ -1,4 +1,5 @@
 import { unifiedDiff } from '../core/diff.ts';
+import type { Env } from '../core/env.ts';
 import { SessionDeadError, UmbelUsageError } from '../core/errors.ts';
 import { getProvider } from '../core/providers/registry.ts';
 import type { Deps } from './deps.ts';
@@ -20,7 +21,7 @@ export interface DiffOpts {
   name: string;
   from?: number;
   to?: number;
-  env?: Record<string, string | undefined>;
+  env?: Env;
   deps?: Partial<Deps>;
 }
 
@@ -42,7 +43,7 @@ export async function diff(opts: DiffOpts): Promise<string> {
       sinceMs: session.createdAt,
       provider,
       env,
-      ...(opts.deps !== undefined ? { deps: opts.deps } : {}),
+      deps: opts.deps,
     });
   } catch (err) {
     if (err instanceof SessionDeadError) return '(no transcript yet)';

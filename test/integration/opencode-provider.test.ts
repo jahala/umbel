@@ -161,7 +161,7 @@ function makeSpawnOpts(
   return {
     cwd,
     provider: 'opencode',
-    claudeBin: FAKE_OPENCODE,
+    bin: FAKE_OPENCODE,
     env: {
       ...env,
     },

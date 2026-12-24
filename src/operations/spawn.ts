@@ -1,6 +1,7 @@
 import { access, copyFile, mkdir, realpath, symlink, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import type { Env } from '../core/env.ts';
 import { resolveEnvRefs } from '../core/env.ts';
 import {
   AllowedToolsUnsupportedError,
@@ -52,7 +53,7 @@ export async function dismissStartupDialogs(
   dialogs: readonly StartupDialog[],
   readyMatch?: RegExp,
   readySettleMs?: number,
-  env: Record<string, string | undefined> = {},
+  env: Env = {},
   signInMatch?: RegExp,
   signInCause?: (pane: string) => string | undefined,
 ): Promise<{ line: string; cause: string | undefined } | undefined> {
@@ -185,8 +186,8 @@ export interface SpawnOpts {
   permissionMode?: string;
   unattended?: boolean;
   anonymous?: boolean;
-  claudeBin?: string;
-  env?: Record<string, string | undefined>;
+  bin?: string;
+  env?: Env;
   // Explicit per-worker environment overrides (e.g. from `--env KEY=VAL`).
   // Values may be literals or {fromEnv} references; merged OVER the inherited
   // environment after resolution. Never persisted to meta.json.
@@ -297,15 +298,15 @@ export async function spawn(opts: SpawnOpts): Promise<SpawnResult> {
     turnStartScriptPath,
     stateDir: stateRoot,
     userCodexHome,
-    ...(opts.model !== undefined ? { model: opts.model } : {}),
-    ...(opts.allowedTools !== undefined ? { allowedTools: opts.allowedTools } : {}),
-    ...(opts.permissionMode !== undefined ? { permissionMode: opts.permissionMode } : {}),
-    ...(opts.unattended !== undefined ? { unattended: opts.unattended } : {}),
+    model: opts.model,
+    allowedTools: opts.allowedTools,
+    permissionMode: opts.permissionMode,
+    unattended: opts.unattended,
   });
 
-  // claudeBin overrides the provider's default bin (used by tests to inject
+  // bin overrides the provider's default bin (used by tests to inject
   // fake-claude.sh). When not provided, use the provider's bin.
-  const bin = opts.claudeBin ?? launchSpec.bin;
+  const bin = opts.bin ?? launchSpec.bin;
   // The wrapper takes the worker's environment from this buffer, records how the
   // worker ends into events/exit, and passes the worker's own argv through
   // untouched.
@@ -455,11 +456,11 @@ export async function spawn(opts: SpawnOpts): Promise<SpawnResult> {
     throw err;
   }
 
-  // Fakes (opts.claudeBin) go through the same loop: each prints its provider's
+  // Fakes (opts.bin) go through the same loop: each prints its provider's
   // ready line, so the e2e path is the real startup path. A provider with no
   // readyMatch (gemini) gives a fake nothing to print, and the loop would poll
   // to its timeout, so its fake keeps the warm-up.
-  const fakeWithoutReadySignal = opts.claudeBin !== undefined && provider.readyMatch === undefined;
+  const fakeWithoutReadySignal = opts.bin !== undefined && provider.readyMatch === undefined;
   let signIn: { line: string; cause: string | undefined } | undefined;
   // The watch runs for any provider with something to watch for. Gating it on
   // startupDialogs alone skipped the sign-in check of a CLI that has no dialogs.

@@ -1,4 +1,5 @@
 import { unlink } from 'node:fs/promises';
+import type { Env } from '../core/env.ts';
 import type { DeadEvent } from '../core/types.ts';
 import { readDeathCause } from './death-record.ts';
 import type { Deps } from './deps.ts';
@@ -16,7 +17,7 @@ export interface KillOpts {
   // worker on failure are the ones that need its record afterwards, so what is
   // left behind is a tombstone. `prune` is the sweep.
   purge?: boolean;
-  env?: Record<string, string | undefined>;
+  env?: Env;
   deps?: Partial<Deps>;
 }
 
@@ -82,7 +83,7 @@ export interface KillManyOpts {
   // Report the targets and kill nothing.
   dryRun?: boolean;
   purge?: boolean;
-  env?: Record<string, string | undefined>;
+  env?: Env;
   deps?: Partial<Deps>;
 }
 
@@ -105,8 +106,8 @@ export async function killMany(opts: KillManyOpts): Promise<KillResult[]> {
       : (
           await status({
             env,
-            ...(opts.repo !== undefined ? { repo: opts.repo } : {}),
-            ...(opts.deps !== undefined ? { deps: opts.deps } : {}),
+            repo: opts.repo,
+            deps: opts.deps,
           })
         ).map((entry) => ({ name: entry.name, repo: entry.repo }));
   const targets = selectSessions(opts, candidates, wantedRepo);
@@ -121,9 +122,9 @@ export async function killMany(opts: KillManyOpts): Promise<KillResult[]> {
     try {
       await kill({
         name,
-        ...(opts.purge !== undefined ? { purge: opts.purge } : {}),
+        purge: opts.purge,
         env,
-        ...(opts.deps !== undefined ? { deps: opts.deps } : {}),
+        deps: opts.deps,
       });
       results.push(state);
     } catch (err) {
@@ -143,7 +144,7 @@ export async function killMany(opts: KillManyOpts): Promise<KillResult[]> {
 // still killable, as it always was.
 async function inspect(
   name: string,
-  env: Record<string, string | undefined>,
+  env: Env,
   deps: Partial<Deps> | undefined,
 ): Promise<KillResult> {
   const d = { ...defaultDeps, ...deps };
@@ -163,11 +164,7 @@ async function inspect(
 const EXIT_RECORD_WAIT_MS = 1000;
 const EXIT_RECORD_POLL_MS = 25;
 
-async function awaitExitRecord(
-  d: Deps,
-  name: string,
-  env: Record<string, string | undefined>,
-): Promise<void> {
+async function awaitExitRecord(d: Deps, name: string, env: Env): Promise<void> {
   const by = Date.now() + EXIT_RECORD_WAIT_MS;
   while ((await d.fs.readExit(name, env).catch(() => null)) === null && Date.now() < by) {
     await Bun.sleep(EXIT_RECORD_POLL_MS);
@@ -187,11 +184,7 @@ const TOMBSTONE_PANE_LINES = 100;
 // already wrote is closer to the death than anything readable now, so it is
 // kept and only `by` is added on top. Best-effort throughout: a post-mortem is
 // worth having, never worth failing the kill for.
-async function recordDeath(
-  d: Deps,
-  name: string,
-  env: Record<string, string | undefined>,
-): Promise<void> {
+async function recordDeath(d: Deps, name: string, env: Env): Promise<void> {
   try {
     const pane = await d.tmux.paneState(name, env);
     if (!pane.exists) return;
@@ -210,7 +203,7 @@ async function recordDeath(
     const dead: DeadEvent = {
       at: existing?.at ?? Date.now(),
       by: 'kill',
-      ...(exitCode !== undefined ? { exitCode } : {}),
+      exitCode,
       ...(paneSnapshot !== undefined && paneSnapshot !== '' ? { paneSnapshot } : {}),
     };
     await d.fs.writeDead(name, dead, env);

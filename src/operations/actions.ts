@@ -1,3 +1,4 @@
+import type { Env } from '../core/env.ts';
 import { SessionDeadError, UmbelUsageError } from '../core/errors.ts';
 import { getProvider } from '../core/providers/registry.ts';
 import type { ActionManifest } from '../core/providers/types.ts';
@@ -14,7 +15,7 @@ import { resolveTranscriptContent } from './resolve-transcript.ts';
 
 export interface ActionsOpts {
   name: string;
-  env?: Record<string, string | undefined>;
+  env?: Env;
   deps?: Partial<Deps>;
 }
 
@@ -39,7 +40,7 @@ export async function actionsManifest(opts: ActionsOpts): Promise<ActionManifest
     sinceMs: session.createdAt,
     provider,
     env,
-    ...(opts.deps !== undefined ? { deps: opts.deps } : {}),
+    deps: opts.deps,
   });
 
   return provider.extractActions(content);

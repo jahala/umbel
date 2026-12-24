@@ -1,5 +1,6 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Env } from '../core/env.ts';
 import { classifyNotification, type NeedsInputReason } from '../core/notification.ts';
 import { type RunningCommand, runningCommands } from '../core/procs.ts';
 import { PROVIDERS } from '../core/providers/registry.ts';
@@ -83,7 +84,7 @@ export interface StatusOpts {
   // resolves to that repository's main worktree, so a caller can pass its own
   // worktree and still meet its siblings (umbel#65).
   repo?: string;
-  env?: Record<string, string | undefined>;
+  env?: Env;
   deps?: Partial<Deps>;
 }
 
@@ -102,7 +103,7 @@ async function fileMtime(path: string): Promise<number> {
 async function enrich(
   session: Session,
   d: Deps,
-  env: Record<string, string | undefined>,
+  env: Env,
   processList: () => Promise<string>,
   // A listing that will hide the dead ones reads no git for them: one status
   // call over hundreds of tombstones would otherwise run git in each.
@@ -152,7 +153,7 @@ async function enrich(
   if (dead !== null) {
     entry.dead = {
       at: dead.at,
-      ...(dead.exitCode !== undefined ? { exitCode: dead.exitCode } : {}),
+      exitCode: dead.exitCode,
     };
   } else if (pane.dead) {
     const { exitCode } = await readDeathCause(d, session.name, pane, env);
@@ -265,7 +266,7 @@ async function transcriptPath(
   session: Session,
   provider: AgentProvider | undefined,
   d: Deps,
-  env: Record<string, string | undefined>,
+  env: Env,
   discover: boolean,
 ): Promise<string | undefined> {
   const known = await knownTranscriptPath(session.name, session.jsonlPath, env, d);

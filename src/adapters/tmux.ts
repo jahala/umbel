@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import type { Env } from '../core/env.ts';
 import { TmuxError } from '../core/errors.ts';
 import { stateDir } from './fs-state.ts';
 
@@ -34,7 +35,7 @@ function target(name: string): string {
 // than careful — tests run against a temp UMBEL_STATE and therefore cannot see,
 // let alone reap, a real worker. UMBEL_TMUX_SOCKET overrides it for callers that
 // deliberately want several roots on one socket.
-export function socketFor(env: Record<string, string | undefined> = {}): string {
+export function socketFor(env: Env = {}): string {
   const override = env.UMBEL_TMUX_SOCKET ?? process.env.UMBEL_TMUX_SOCKET;
   if (override !== undefined && override !== '') return override;
   const digest = createHash('sha256').update(stateDir(env)).digest('hex').slice(0, 12);
@@ -44,7 +45,7 @@ export function socketFor(env: Record<string, string | undefined> = {}): string 
 // Every tmux invocation in this file goes through here or carries -L itself.
 // A bare `tmux` call would silently land on the default socket and undo the
 // isolation above.
-function tmuxArgs(args: string[], env: Record<string, string | undefined> = {}): string[] {
+function tmuxArgs(args: string[], env: Env = {}): string[] {
   return ['-L', socketFor(env), ...args];
 }
 
@@ -85,7 +86,7 @@ export const TMUX_CALL_TIMEOUT_MS = 5_000;
 // holding the pipe, and reading to its end would hold the caller anyway.
 async function runTmux(
   args: string[],
-  env: Record<string, string | undefined>,
+  env: Env,
   input?: string,
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   // stdin is 'ignore' unless the command reads data from it, so the tmux client
@@ -125,7 +126,7 @@ async function runTmux(
 
 async function tmux(
   args: string[],
-  env: Record<string, string | undefined> = {},
+  env: Env = {},
   input?: string,
 ): Promise<{ stdout: string; stderr: string }> {
   const { stdout, stderr, exitCode } = await runTmux(args, env, input);
@@ -160,10 +161,7 @@ export interface SpawnSessionOpts {
 // newSession
 // ---------------------------------------------------------------------------
 
-export async function newSession(
-  opts: SpawnSessionOpts,
-  env: Record<string, string | undefined> = {},
-): Promise<void> {
+export async function newSession(opts: SpawnSessionOpts, env: Env = {}): Promise<void> {
   const session = prefixed(opts.name);
   // The environment goes in by stdin to a buffer the pane's launch wrapper reads
   // and deletes, never as `-e K=V`: those flags sit on the client's argv, and on
@@ -207,10 +205,7 @@ export async function newSession(
 
 // Best-effort removal of a buffer newSession loaded, for a spawn that unwinds
 // before its worker could read and delete it.
-export async function deleteBuffer(
-  name: string,
-  env: Record<string, string | undefined> = {},
-): Promise<void> {
+export async function deleteBuffer(name: string, env: Env = {}): Promise<void> {
   await tmux(['delete-buffer', '-b', name], env).catch(() => undefined);
 }
 
@@ -220,10 +215,7 @@ export async function deleteBuffer(
 
 // On the worker's own socket, like every other call. Not bounded: the client
 // lives for as long as the person stays attached.
-export async function attach(
-  name: string,
-  env: Record<string, string | undefined> = {},
-): Promise<number> {
+export async function attach(name: string, env: Env = {}): Promise<number> {
   const proc = Bun.spawn(['tmux', ...tmuxArgs(['attach', '-t', target(name)], env)], {
     stdin: 'inherit',
     stdout: 'inherit',
@@ -237,10 +229,7 @@ export async function attach(
 // hasSession
 // ---------------------------------------------------------------------------
 
-export async function hasSession(
-  name: string,
-  env: Record<string, string | undefined> = {},
-): Promise<boolean> {
+export async function hasSession(name: string, env: Env = {}): Promise<boolean> {
   // A tmux that never answers says nothing about the session, so runTmux throws
   // rather than let `false` report a live worker as gone (umbel#98).
   const { exitCode } = await runTmux(['has-session', '-t', target(name)], env);
@@ -272,10 +261,7 @@ export interface PaneState {
   pid?: number;
 }
 
-export async function paneState(
-  name: string,
-  env: Record<string, string | undefined> = {},
-): Promise<PaneState> {
+export async function paneState(name: string, env: Env = {}): Promise<PaneState> {
   let stdout: string;
   try {
     const result = await tmux(
@@ -320,10 +306,7 @@ export async function paneState(
 // killSession — idempotent (swallows "no such session" errors)
 // ---------------------------------------------------------------------------
 
-export async function killSession(
-  name: string,
-  env: Record<string, string | undefined> = {},
-): Promise<void> {
+export async function killSession(name: string, env: Env = {}): Promise<void> {
   try {
     await tmux(['kill-session', '-t', target(name)], env);
   } catch (err) {
@@ -336,9 +319,7 @@ export async function killSession(
 // listSessions — returns bare names (umbel- prefix stripped)
 // ---------------------------------------------------------------------------
 
-export async function listSessions(
-  env: Record<string, string | undefined> = {},
-): Promise<string[]> {
+export async function listSessions(env: Env = {}): Promise<string[]> {
   let stdout: string;
   try {
     const result = await tmux(['list-sessions', '-F', '#{session_name}'], env);
@@ -369,7 +350,7 @@ export async function sendText(
   name: string,
   text: string,
   opts?: SendTextOpts,
-  env: Record<string, string | undefined> = {},
+  env: Env = {},
 ): Promise<void> {
   const paneTarget = target(name);
   const useBuffer = text.includes('\n') || text.length > 1000;
@@ -411,7 +392,7 @@ export async function sendText(
 export async function sendKeys(
   name: string,
   keys: readonly string[],
-  env: Record<string, string | undefined> = {},
+  env: Env = {},
 ): Promise<void> {
   if (keys.length === 0) return;
   const paneTarget = target(name);
@@ -422,11 +403,7 @@ export async function sendKeys(
 // capturePane — last N lines (default 100)
 // ---------------------------------------------------------------------------
 
-export async function capturePane(
-  name: string,
-  lines = 100,
-  env: Record<string, string | undefined> = {},
-): Promise<string> {
+export async function capturePane(name: string, lines = 100, env: Env = {}): Promise<string> {
   const paneTarget = target(name);
   const { stdout } = await tmux(['capture-pane', '-p', '-t', paneTarget, '-S', `-${lines}`], env);
   return stdout;

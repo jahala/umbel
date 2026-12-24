@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Env } from '../core/env.ts';
 import { SessionDeadError } from '../core/errors.ts';
 import type { AgentProvider } from '../core/providers/types.ts';
 import type { Deps } from './deps.ts';
@@ -23,7 +24,7 @@ export interface ResolveJsonlOpts {
   cwd: string;
   sinceMs: number;
   provider: AgentProvider;
-  env?: Record<string, string | undefined>;
+  env?: Env;
   deps?: Partial<Deps>;
 }
 
@@ -48,7 +49,7 @@ export async function discoverTranscriptPath(opts: {
   cwd: string;
   sinceMs: number;
   provider: AgentProvider;
-  env?: Record<string, string | undefined>;
+  env?: Env;
   deps?: Partial<Deps>;
   timeoutMs?: number;
 }): Promise<string> {
@@ -73,7 +74,7 @@ export async function discoverTranscriptPath(opts: {
       sinceMs: opts.sinceMs,
       workerSession,
       search,
-      ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+      timeoutMs: opts.timeoutMs,
     });
   }
 
@@ -81,15 +82,11 @@ export async function discoverTranscriptPath(opts: {
     sessionName: opts.name,
     cwd: opts.cwd,
     workerSession,
-    ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+    timeoutMs: opts.timeoutMs,
   });
 }
 
-async function hookedTranscriptPath(
-  name: string,
-  env: Record<string, string | undefined>,
-  d: Deps,
-): Promise<string> {
+async function hookedTranscriptPath(name: string, env: Env, d: Deps): Promise<string> {
   return readTrimmed(join(d.fs.eventsDir(name, env), 'transcript-path'));
 }
 
@@ -100,7 +97,7 @@ async function hookedTranscriptPath(
 export async function knownTranscriptPath(
   name: string,
   cached: string | null,
-  env: Record<string, string | undefined>,
+  env: Env,
   d: Deps,
 ): Promise<string> {
   const hooked = await hookedTranscriptPath(name, env, d);
@@ -122,7 +119,7 @@ export async function resolveJsonlPath(opts: ResolveJsonlOpts): Promise<string> 
       sinceMs: opts.sinceMs,
       provider: opts.provider,
       env,
-      ...(opts.deps !== undefined ? { deps: opts.deps } : {}),
+      deps: opts.deps,
     });
   }
 

@@ -489,17 +489,13 @@ const claudeProvider: AgentProvider = {
   buildLaunch(opts): ProviderLaunchSpec {
     const settingsJson = buildSettingsJson({
       hookScriptPath: opts.hookScriptPath,
-      ...(opts.bindScriptPath !== undefined ? { bindScriptPath: opts.bindScriptPath } : {}),
-      ...(opts.notifyScriptPath !== undefined ? { notifyScriptPath: opts.notifyScriptPath } : {}),
-      ...(opts.allowedTools !== undefined ? { allowedTools: opts.allowedTools } : {}),
-      ...(opts.permissionMode !== undefined ? { permissionMode: opts.permissionMode } : {}),
-      ...(opts.unattended !== undefined ? { unattended: opts.unattended } : {}),
-      ...(opts.statusLineScriptPath !== undefined
-        ? { statusLineScriptPath: opts.statusLineScriptPath }
-        : {}),
-      ...(opts.turnStartScriptPath !== undefined
-        ? { turnStartScriptPath: opts.turnStartScriptPath }
-        : {}),
+      bindScriptPath: opts.bindScriptPath,
+      notifyScriptPath: opts.notifyScriptPath,
+      allowedTools: opts.allowedTools,
+      permissionMode: opts.permissionMode,
+      unattended: opts.unattended,
+      statusLineScriptPath: opts.statusLineScriptPath,
+      turnStartScriptPath: opts.turnStartScriptPath,
     });
 
     const args: string[] = ['--settings', settingsJson];

@@ -54,7 +54,7 @@ async function lateWorker(
   await spawn({
     name,
     cwd: '/tmp',
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: {
       ...env,
       FAKE_CLAUDE_JSONL_DIR: join(projectsDir, '-tmp'),

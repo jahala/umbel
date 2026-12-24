@@ -93,7 +93,7 @@ describe('spawn --provider opencode --model', () => {
     const err = await rejection(
       spawn({
         provider: 'opencode',
-        claudeBin: FAKE_OPENCODE,
+        bin: FAKE_OPENCODE,
         model: 'ollama/qwen3-coder',
         cwd,
         env,
@@ -118,7 +118,7 @@ describe('spawn --provider opencode --model', () => {
 
     const { session } = await spawn({
       provider: 'opencode',
-      claudeBin: FAKE_OPENCODE,
+      bin: FAKE_OPENCODE,
       model: 'ollama/some-model',
       cwd,
       env: { ...env, FAKE_OPENCODE_ARGV: argvFile },
@@ -139,7 +139,7 @@ describe('spawn --provider opencode --model', () => {
 
     const { session } = await spawn({
       provider: 'opencode',
-      claudeBin: FAKE_OPENCODE,
+      bin: FAKE_OPENCODE,
       model: 'lmstudio/local-only',
       cwd,
       env: { ...env, FAKE_OPENCODE_MODELS_EXTRA: 'lmstudio/local-only' },
@@ -158,7 +158,7 @@ describe('spawn --provider opencode --model', () => {
     const err = await rejection(
       spawn({
         provider: 'opencode',
-        claudeBin: FAKE_OPENCODE,
+        bin: FAKE_OPENCODE,
         model: 'opencode/big-pickle',
         cwd,
         env: { ...env, FAKE_OPENCODE_MODELS_EXIT: '3', FAKE_OPENCODE_MODELS_CALLS: callFile },
@@ -181,7 +181,7 @@ describe('spawn --provider opencode --model', () => {
 
     const { session } = await spawn({
       provider: 'opencode',
-      claudeBin: FAKE_OPENCODE,
+      bin: FAKE_OPENCODE,
       model: 'ollama/some-model',
       cwd,
       env: { ...env, FAKE_OPENCODE_MODELS_LOCKED: lockFile },
@@ -203,7 +203,7 @@ describe('spawn --provider opencode --model', () => {
     const err = await rejection(
       spawn({
         provider: 'opencode',
-        claudeBin: FAKE_OPENCODE,
+        bin: FAKE_OPENCODE,
         model: 'opencode/big-pickle',
         cwd,
         env: {

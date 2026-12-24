@@ -157,7 +157,7 @@ describe('spawn — the startup check reads the pane', () => {
       await spawn({
         name,
         cwd: '/tmp',
-        claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+        bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
         env: {
           ...env,
           FAKE_CLAUDE_EXIT_AT_START: '3',

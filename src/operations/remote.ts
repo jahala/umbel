@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Env } from '../core/env.ts';
 import { HostUnreachableError, SessionNotFoundError, UmbelUsageError } from '../core/errors.ts';
 import { type ExecHost, type Host, LOCAL_HOST } from '../core/host.ts';
 import type { ActionManifest } from '../core/providers/types.ts';
@@ -32,8 +33,6 @@ import { DEFAULT_WAIT_TIMEOUT_MS, type WaitOpts, type WaitResult, waitFor } from
 // as one `<prefix> <verb> ... --json` on the host. A face picks local or remote
 // by the session's record ($UMBEL_STATE/remote/<name>.json), so a caller drives
 // a worker on a host exactly as a local one.
-
-type Env = Record<string, string | undefined>;
 
 export interface RemoteTarget {
   host: ExecHost;

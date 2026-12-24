@@ -51,7 +51,7 @@ function makeOpts(
   const jsonlDir = join(projectsDir, encodedCwd);
   return {
     cwd,
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: {
       ...env,
       FAKE_CLAUDE_JSONL_DIR: jsonlDir,

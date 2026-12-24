@@ -1,6 +1,7 @@
 import { appendFile, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import type { Env } from '../core/env.ts';
 import { SessionNotFoundError } from '../core/errors.ts';
 import type { DeadEvent, ExitRecord, Session } from '../core/types.ts';
 import { DeadEventSchema, ExitRecordSchema, SessionSchema } from '../core/types.ts';
@@ -9,15 +10,15 @@ import { DeadEventSchema, ExitRecordSchema, SessionSchema } from '../core/types.
 // Path helpers — all accept env explicitly, no direct process.env reads
 // ---------------------------------------------------------------------------
 
-export function stateDir(env: Record<string, string | undefined> = {}): string {
+export function stateDir(env: Env = {}): string {
   return env.UMBEL_STATE ?? join(homedir(), '.umbel');
 }
 
-export function sessionDir(name: string, env: Record<string, string | undefined> = {}): string {
+export function sessionDir(name: string, env: Env = {}): string {
   return join(stateDir(env), 'sessions', name);
 }
 
-export function eventsDir(name: string, env: Record<string, string | undefined> = {}): string {
+export function eventsDir(name: string, env: Env = {}): string {
   return join(sessionDir(name, env), 'events');
 }
 
@@ -25,10 +26,7 @@ export function eventsDir(name: string, env: Record<string, string | undefined> 
 // ensureSessionDir
 // ---------------------------------------------------------------------------
 
-export async function ensureSessionDir(
-  name: string,
-  env: Record<string, string | undefined> = {},
-): Promise<void> {
+export async function ensureSessionDir(name: string, env: Env = {}): Promise<void> {
   await mkdir(eventsDir(name, env), { recursive: true });
 }
 
@@ -48,11 +46,7 @@ async function writeJson(dir: string, file: string, value: unknown): Promise<voi
 // writeMeta
 // ---------------------------------------------------------------------------
 
-export async function writeMeta(
-  name: string,
-  session: Session,
-  env: Record<string, string | undefined> = {},
-): Promise<void> {
+export async function writeMeta(name: string, session: Session, env: Env = {}): Promise<void> {
   await writeJson(sessionDir(name, env), 'meta.json', SessionSchema.parse(session));
 }
 
@@ -60,10 +54,7 @@ export async function writeMeta(
 // readMeta
 // ---------------------------------------------------------------------------
 
-export async function readMeta(
-  name: string,
-  env: Record<string, string | undefined> = {},
-): Promise<Session> {
+export async function readMeta(name: string, env: Env = {}): Promise<Session> {
   const path = join(sessionDir(name, env), 'meta.json');
   const file = Bun.file(path);
   const exists = await file.exists();
@@ -83,11 +74,7 @@ export async function readMeta(
 // the session directory. Written once per death; the events dir is created if
 // the writer got there before it existed.
 
-export async function writeDead(
-  name: string,
-  event: DeadEvent,
-  env: Record<string, string | undefined> = {},
-): Promise<void> {
+export async function writeDead(name: string, event: DeadEvent, env: Env = {}): Promise<void> {
   const dir = eventsDir(name, env);
   await mkdir(dir, { recursive: true });
   await writeJson(dir, 'dead', DeadEventSchema.parse(event));
@@ -97,10 +84,7 @@ export async function writeDead(
 // turn reads open from the send until the next stop even where the CLI reports
 // no turn start of its own (codex, gemini, agy). The log line keeps the event
 // timeline whole.
-export async function markSent(
-  name: string,
-  env: Record<string, string | undefined> = {},
-): Promise<void> {
+export async function markSent(name: string, env: Env = {}): Promise<void> {
   const dir = eventsDir(name, env);
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, 'sent'), '');
@@ -109,10 +93,7 @@ export async function markSent(
 
 // null when the worker has not been found dead, or when the record on disk is
 // unreadable — a post-mortem that cannot be read is the same as none.
-export async function readDead(
-  name: string,
-  env: Record<string, string | undefined> = {},
-): Promise<DeadEvent | null> {
+export async function readDead(name: string, env: Env = {}): Promise<DeadEvent | null> {
   const file = Bun.file(join(eventsDir(name, env), 'dead'));
   if (!(await file.exists())) return null;
   try {
@@ -127,10 +108,7 @@ export async function readDead(
 // ---------------------------------------------------------------------------
 
 // null while the worker runs, and when the record is unreadable.
-export async function readExit(
-  name: string,
-  env: Record<string, string | undefined> = {},
-): Promise<ExitRecord | null> {
+export async function readExit(name: string, env: Env = {}): Promise<ExitRecord | null> {
   const file = Bun.file(join(eventsDir(name, env), 'exit'));
   if (!(await file.exists())) return null;
   try {
@@ -142,10 +120,7 @@ export async function readExit(
 
 // A name spawned again keeps its tombstone, and a record left from the last
 // worker would otherwise answer for the new one if it dies unrecorded.
-export async function clearExit(
-  name: string,
-  env: Record<string, string | undefined> = {},
-): Promise<void> {
+export async function clearExit(name: string, env: Env = {}): Promise<void> {
   await rm(join(eventsDir(name, env), 'exit'), { force: true });
 }
 
@@ -153,10 +128,7 @@ export async function clearExit(
 // rmSession — idempotent
 // ---------------------------------------------------------------------------
 
-export async function rmSession(
-  name: string,
-  env: Record<string, string | undefined> = {},
-): Promise<void> {
+export async function rmSession(name: string, env: Env = {}): Promise<void> {
   await rm(sessionDir(name, env), { recursive: true, force: true });
 }
 
@@ -164,9 +136,7 @@ export async function rmSession(
 // listSessionNames — sorted alphabetically
 // ---------------------------------------------------------------------------
 
-export async function listSessionNames(
-  env: Record<string, string | undefined> = {},
-): Promise<string[]> {
+export async function listSessionNames(env: Env = {}): Promise<string[]> {
   const sessionsRoot = join(stateDir(env), 'sessions');
   let entries: string[];
   try {

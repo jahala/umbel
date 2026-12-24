@@ -105,7 +105,7 @@ describe('umbel_spawn — with fake claude', () => {
     const encodedCwd = tmpDir.replace(/[^a-zA-Z0-9]/g, '-');
     const jsonlDir = join(projectsDir, encodedCwd);
 
-    // Inject claudeBin via a modified deps that wraps spawn
+    // Inject bin via a modified deps that wraps spawn
     const { spawn: originalSpawn } = await import('../../src/operations/spawn.ts');
     const fakeBin = join(import.meta.dir, '../fixtures/fake-claude.sh');
 
@@ -124,11 +124,11 @@ describe('umbel_spawn — with fake claude', () => {
       },
     });
 
-    // Call spawn operation directly with claudeBin, then verify the tool
+    // Call spawn operation directly with bin, then verify the tool
     const spawnResult = await originalSpawn({
       name,
       cwd: tmpDir,
-      claudeBin: fakeBin,
+      bin: fakeBin,
       env: {
         ...env,
         FAKE_CLAUDE_JSONL_DIR: jsonlDir,
@@ -210,7 +210,7 @@ describe('umbel_ls', () => {
     const spawnOpts = (name: string): Parameters<typeof spawnSession>[0] => ({
       name,
       cwd: tmpDir,
-      claudeBin: fakeBin,
+      bin: fakeBin,
       env: {
         ...env,
         FAKE_CLAUDE_JSONL_DIR: jsonlDir,
@@ -285,7 +285,7 @@ describe('umbel_ls', () => {
     const spawnOpts = (name: string, cwd: string): Parameters<typeof spawnSession>[0] => ({
       name,
       cwd,
-      claudeBin: fakeBin,
+      bin: fakeBin,
       env: {
         ...env,
         FAKE_CLAUDE_JSONL_DIR: join(projectsDir, 'jsonl'),

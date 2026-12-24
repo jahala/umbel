@@ -39,7 +39,7 @@ function windowOf(value: unknown): { pct?: number; resetsAt?: string } | null {
   const pct = typeof w.used_percentage === 'number' ? w.used_percentage : undefined;
   const resetsAt = resetsAtOf(w.resets_at);
   if (pct === undefined && resetsAt === undefined) return null;
-  return { ...(pct !== undefined ? { pct } : {}), ...(resetsAt !== undefined ? { resetsAt } : {}) };
+  return { pct, resetsAt };
 }
 
 // The model claude names in the same statusLine payload. `model.id` is the full

@@ -447,7 +447,7 @@ describe('cli — read', () => {
     await spawnOp({
       name,
       cwd: tmpDir,
-      claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+      bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
       env: {
         UMBEL_STATE: tmpDir,
         FAKE_CLAUDE_JSONL_DIR: jsonlDir,
@@ -554,7 +554,7 @@ steps:
     const savedJsonlDir = process.env.FAKE_CLAUDE_JSONL_DIR;
     const savedHook = process.env.FAKE_CLAUDE_HOOK;
 
-    // verbRun calls runWorkflow({ file }) with no claudeBin injection — not testable
+    // verbRun calls runWorkflow({ file }) with no bin injection — not testable
     // with fake-claude via env alone. We test the error path instead.
     // (verbRun is at lines 539-554 in cli.ts — covered via the usage error path above)
     if (savedBin !== undefined) process.env.UMBEL_CLAUDE_BIN = savedBin;

@@ -1,3 +1,4 @@
+import type { Env } from '../core/env.ts';
 import type { Deps } from './deps.ts';
 import { defaultDeps } from './deps.ts';
 
@@ -8,7 +9,7 @@ import { defaultDeps } from './deps.ts';
 export interface CaptureOpts {
   name: string;
   lines?: number;
-  env?: Record<string, string | undefined>;
+  env?: Env;
   deps?: Partial<Deps>;
 }
 

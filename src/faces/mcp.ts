@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import type { Env } from '../core/env.ts';
 import { SessionDeadError } from '../core/errors.ts';
 import { LOCAL_HOST, resolveHost } from '../core/host.ts';
 import type { RunningCommand } from '../core/procs.ts';
@@ -71,7 +72,7 @@ export const TOOL_DESCRIPTIONS = {
 // ---------------------------------------------------------------------------
 
 export interface McpServerOpts {
-  env?: Record<string, string | undefined>;
+  env?: Env;
   signal?: AbortSignal;
   deps?: Partial<Deps>;
 }
@@ -167,7 +168,7 @@ function listFilter(args: { all?: boolean | undefined; repo?: string | undefined
 } {
   return {
     all: args.all === true,
-    ...(args.repo !== undefined ? { repo: args.repo } : {}),
+    repo: args.repo,
   };
 }
 
@@ -194,14 +195,14 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
       const spawnOpts = {
         cwd: args.cwd,
         env,
-        ...(args.name !== undefined ? { name: args.name } : {}),
-        ...(args.provider !== undefined ? { provider: args.provider } : {}),
-        ...(args.model !== undefined ? { model: args.model } : {}),
-        ...(args.allowedTools !== undefined ? { allowedTools: args.allowedTools } : {}),
-        ...(args.permissionMode !== undefined ? { permissionMode: args.permissionMode } : {}),
-        ...(args.unattended !== undefined ? { unattended: args.unattended } : {}),
-        ...(args.env !== undefined ? { workerEnv: args.env } : {}),
-        ...(deps !== undefined ? { deps } : {}),
+        name: args.name,
+        provider: args.provider,
+        model: args.model,
+        allowedTools: args.allowedTools,
+        permissionMode: args.permissionMode,
+        unattended: args.unattended,
+        workerEnv: args.env,
+        deps,
       };
       const host = resolveHost(args.host, await d.hostState.readHosts(env));
       const result = await spawnOn(host, spawnOpts);
@@ -215,7 +216,7 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
         name: args.name,
         prompt: args.prompt,
         env,
-        ...(deps !== undefined ? { deps } : {}),
+        deps,
       };
       const result = await (await verbsFor(args.name, env, deps)).send(sendOpts);
       return {
@@ -230,8 +231,8 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
         name: args.name,
         env,
         ...waitRequest(args),
-        ...(deps !== undefined ? { deps } : {}),
-        ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+        deps,
+        signal: opts.signal,
       };
       const result = await (await verbsFor(args.name, env, deps)).wait(waitOpts);
       // Surface WHY the wait ended so the orchestrator can branch: 'input' (the
@@ -269,8 +270,8 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
       const statusOpts = {
         env,
         ...listFilter(args),
-        ...(args.name !== undefined ? { name: args.name } : {}),
-        ...(deps !== undefined ? { deps } : {}),
+        name: args.name,
+        deps,
       };
       return listingResult(await statusEverywhere(statusOpts));
     },
@@ -280,7 +281,7 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
         await statusEverywhere({
           env,
           ...listFilter(args),
-          ...(deps !== undefined ? { deps } : {}),
+          deps,
         }),
       );
     },
@@ -290,7 +291,7 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
       const results = await killEverywhere({
         ...request,
         env,
-        ...(deps !== undefined ? { deps } : {}),
+        deps,
       });
       return { content: [{ type: 'text' as const, text: JSON.stringify(results) }] };
     },
@@ -298,12 +299,12 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
     umbel_prune: async (args) => {
       const result = await pruneEverywhere({
         names: args.names,
-        ...(args.prefix !== undefined ? { prefix: args.prefix } : {}),
-        ...(args.repo !== undefined ? { repo: args.repo } : {}),
+        prefix: args.prefix,
+        repo: args.repo,
         dryRun: args.dryRun,
         ...(args.olderThan !== undefined ? { olderThanMs: parseDuration(args.olderThan) } : {}),
         env,
-        ...(deps !== undefined ? { deps } : {}),
+        deps,
       });
       // What was swept stays the first content item; a host that did not answer
       // is a second item naming it, as a listing reports one.
@@ -324,7 +325,7 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
         answer = await verbs.read({
           name: args.name,
           env,
-          ...(deps !== undefined ? { deps } : {}),
+          deps,
         });
       } catch (err) {
         if (err instanceof SessionDeadError) {
@@ -334,10 +335,10 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
       }
       const { usage } = answer;
       const truncated = truncateAssistantText(answer.text, {
-        ...(args.head !== undefined ? { head: args.head } : {}),
-        ...(args.tail !== undefined ? { tail: args.tail } : {}),
-        ...(args.section !== undefined ? { section: args.section } : {}),
-        ...(args.full !== undefined ? { full: args.full } : {}),
+        head: args.head,
+        tail: args.tail,
+        section: args.section,
+        full: args.full,
       });
       return {
         content: [{ type: 'text' as const, text: truncated }],
@@ -349,7 +350,7 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
       const actionsOpts = {
         name: args.name,
         env,
-        ...(deps !== undefined ? { deps } : {}),
+        deps,
       };
       const text = await (await verbsFor(args.name, env, deps)).actions(actionsOpts);
       return { content: [{ type: 'text' as const, text }] };
@@ -359,9 +360,9 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
       const diffOpts = {
         name: args.name,
         env,
-        ...(deps !== undefined ? { deps } : {}),
-        ...(args.from !== undefined ? { from: args.from } : {}),
-        ...(args.to !== undefined ? { to: args.to } : {}),
+        deps,
+        from: args.from,
+        to: args.to,
       };
       const text = await (await verbsFor(args.name, env, deps)).diff(diffOpts);
       return { content: [{ type: 'text' as const, text }] };
@@ -382,7 +383,7 @@ export function createMcpTools(opts: McpServerOpts): McpToolHandlers {
       const text = await (await verbsFor(args.name, env, deps)).logs({
         name: args.name,
         env,
-        ...(deps !== undefined ? { deps } : {}),
+        deps,
       });
       return { content: [{ type: 'text' as const, text }] };
     },

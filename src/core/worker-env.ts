@@ -1,3 +1,5 @@
+import type { Env } from './env.ts';
+
 // ---------------------------------------------------------------------------
 // worker-env: what of the caller's environment a worker inherits (umbel#93)
 // ---------------------------------------------------------------------------
@@ -45,10 +47,7 @@ const matches = (name: string, entry: string): boolean =>
 
 // PURE. The subset of `source` a worker inherits, given the entries its provider
 // reads.
-export function inheritedEnv(
-  source: Record<string, string | undefined>,
-  providerEnv: readonly string[],
-): Record<string, string> {
+export function inheritedEnv(source: Env, providerEnv: readonly string[]): Record<string, string> {
   const wanted = [...INHERITED, ...providerEnv];
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(source)) {

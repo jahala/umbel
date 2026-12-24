@@ -459,7 +459,7 @@ export function extractCodexUsageFromContent(content: string): Usage | undefined
 
     if (payload.type === 'task_complete' || payload.type === 'turn_aborted') {
       if (inTurn && usageOf(turnTotals) !== undefined) {
-        completed = { totals: turnTotals, ...(model !== undefined ? { model } : {}) };
+        completed = { totals: turnTotals, model };
       }
       inTurn = false;
       turnTotals = emptyUsageTotals();

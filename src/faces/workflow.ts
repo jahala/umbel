@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Env } from '../core/env.ts';
 import { LOCAL_HOST, resolveHost } from '../core/host.ts';
 import { generateSessionName } from '../core/id.ts';
 import type { WorkflowSpec, WorkflowStep } from '../core/types.ts';
@@ -14,8 +15,8 @@ import { killEverywhere, spawnOn, verbsFor } from '../operations/remote.ts';
 
 export interface RunWorkflowOpts {
   file: string;
-  env?: Record<string, string | undefined>;
-  claudeBin?: string;
+  env?: Env;
+  bin?: string;
   signal?: AbortSignal;
   deps?: Partial<Deps>;
 }
@@ -72,9 +73,7 @@ export async function runWorkflow(opts: RunWorkflowOpts): Promise<WorkflowRunRes
       if (result.status === 'rejected') {
         await Promise.allSettled(
           activeSessions.map((n) =>
-            killEverywhere({ names: [n], env, ...(deps !== undefined ? { deps } : {}) }).catch(
-              () => undefined,
-            ),
+            killEverywhere({ names: [n], env, deps }).catch(() => undefined),
           ),
         );
         await persistStatus('failed');
@@ -107,7 +106,7 @@ function flattenOutputs(
 }
 
 interface StepContext {
-  env: Record<string, string | undefined>;
+  env: Env;
   d: Deps;
   opts: RunWorkflowOpts;
   activeSessions: string[];
@@ -159,16 +158,14 @@ async function executeStep(
       cwd,
       anonymous: true as const,
       env,
-      ...(workerSpec?.provider !== undefined ? { provider: workerSpec.provider } : {}),
-      ...(workerSpec?.model !== undefined ? { model: workerSpec.model } : {}),
-      ...(workerSpec?.allowedTools !== undefined ? { allowedTools: workerSpec.allowedTools } : {}),
-      ...(workerSpec?.permissionMode !== undefined
-        ? { permissionMode: workerSpec.permissionMode }
-        : {}),
-      ...(workerSpec?.unattended !== undefined ? { unattended: workerSpec.unattended } : {}),
-      ...(workerSpec?.env !== undefined ? { workerEnv: workerSpec.env } : {}),
-      ...(opts.claudeBin !== undefined ? { claudeBin: opts.claudeBin } : {}),
-      ...(deps !== undefined ? { deps } : {}),
+      provider: workerSpec?.provider,
+      model: workerSpec?.model,
+      allowedTools: workerSpec?.allowedTools,
+      permissionMode: workerSpec?.permissionMode,
+      unattended: workerSpec?.unattended,
+      workerEnv: workerSpec?.env,
+      bin: opts.bin,
+      deps,
     };
     await spawnOn(host, spawnOpts);
     const verbs = await verbsFor(sessionName, env, deps);
@@ -177,7 +174,7 @@ async function executeStep(
       name: sessionName,
       prompt,
       env,
-      ...(deps !== undefined ? { deps } : {}),
+      deps,
     };
     const sendResult = await verbs.send(sendOpts);
 
@@ -185,9 +182,9 @@ async function executeStep(
       name: sessionName,
       sinceMtime: sendResult.sinceMtime,
       env,
-      ...(step.wait !== undefined ? { condition: step.wait } : {}),
-      ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
-      ...(deps !== undefined ? { deps } : {}),
+      condition: step.wait,
+      signal: opts.signal,
+      deps,
     };
     const waitResult = await verbs.wait(waitOpts);
 
@@ -214,9 +211,7 @@ async function executeStep(
     let lastAnswer: string | undefined;
     for (const [outputKey, outputSpec] of Object.entries(step.outputs ?? {})) {
       if (outputSpec === 'assistant_last_message') {
-        lastAnswer ??= (
-          await verbs.read({ name: sessionName, env, ...(deps !== undefined ? { deps } : {}) })
-        ).text;
+        lastAnswer ??= (await verbs.read({ name: sessionName, env, deps })).text;
         outputs[outputKey] = lastAnswer;
       } else if (outputSpec.startsWith('file:')) {
         const filePath = outputSpec.slice('file:'.length);
@@ -238,7 +233,7 @@ async function executeStep(
     await killEverywhere({
       names: [sessionName],
       env,
-      ...(deps !== undefined ? { deps } : {}),
+      deps,
     }).catch(() => undefined);
   }
 }

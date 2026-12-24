@@ -1,3 +1,4 @@
+import type { Env } from '../core/env.ts';
 import {
   SessionDeadError,
   SessionNotFoundError,
@@ -30,8 +31,8 @@ export interface PModeOpts {
   workerEnv?: Record<string, EnvValue>;
   outputFormat: 'text' | 'json';
   timeoutMs?: number;
-  env?: Record<string, string | undefined>;
-  claudeBin?: string;
+  env?: Env;
+  bin?: string;
   signal?: AbortSignal;
   deps?: Partial<Deps>;
 }
@@ -85,12 +86,12 @@ export async function runP(opts: PModeOpts): Promise<PModeResult> {
         cwd: opts.cwd,
         anonymous: false as const,
         env,
-        ...(opts.provider !== undefined ? { provider: opts.provider } : {}),
-        ...(opts.model !== undefined ? { model: opts.model } : {}),
-        ...(opts.allowedTools !== undefined ? { allowedTools: opts.allowedTools } : {}),
-        ...(opts.workerEnv !== undefined ? { workerEnv: opts.workerEnv } : {}),
-        ...(opts.claudeBin !== undefined ? { claudeBin: opts.claudeBin } : {}),
-        ...(deps !== undefined ? { deps } : {}),
+        provider: opts.provider,
+        model: opts.model,
+        allowedTools: opts.allowedTools,
+        workerEnv: opts.workerEnv,
+        bin: opts.bin,
+        deps,
       };
       const result = await spawn(spawnOpts);
       sessionName = result.session.name;
@@ -105,12 +106,12 @@ export async function runP(opts: PModeOpts): Promise<PModeResult> {
       cwd: opts.cwd,
       anonymous: true as const,
       env,
-      ...(opts.provider !== undefined ? { provider: opts.provider } : {}),
-      ...(opts.model !== undefined ? { model: opts.model } : {}),
-      ...(opts.allowedTools !== undefined ? { allowedTools: opts.allowedTools } : {}),
-      ...(opts.workerEnv !== undefined ? { workerEnv: opts.workerEnv } : {}),
-      ...(opts.claudeBin !== undefined ? { claudeBin: opts.claudeBin } : {}),
-      ...(deps !== undefined ? { deps } : {}),
+      provider: opts.provider,
+      model: opts.model,
+      allowedTools: opts.allowedTools,
+      workerEnv: opts.workerEnv,
+      bin: opts.bin,
+      deps,
     };
     const result = await spawn(spawnOpts);
     sessionName = result.session.name;
@@ -122,7 +123,7 @@ export async function runP(opts: PModeOpts): Promise<PModeResult> {
   const killOpts = {
     name: sessionName,
     env,
-    ...(deps !== undefined ? { deps } : {}),
+    deps,
   };
 
   // Anonymous sessions are killed on any exit path; named sessions persist.
@@ -131,7 +132,7 @@ export async function runP(opts: PModeOpts): Promise<PModeResult> {
       name: sessionName,
       prompt: opts.prompt,
       env,
-      ...(deps !== undefined ? { deps } : {}),
+      deps,
     });
     const sinceMtime = sendResult.sinceMtime;
 
@@ -147,8 +148,8 @@ export async function runP(opts: PModeOpts): Promise<PModeResult> {
       sinceMtime,
       defaultTimeoutMs: timeoutMs,
       env,
-      ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
-      ...(deps !== undefined ? { deps } : {}),
+      signal: opts.signal,
+      deps,
     });
 
     if (waitResult.reason === 'aborted') {
@@ -182,7 +183,7 @@ export async function runP(opts: PModeOpts): Promise<PModeResult> {
       sinceMs: spawnSinceMs,
       provider,
       env,
-      ...(deps !== undefined ? { deps } : {}),
+      deps,
     });
     const text = provider.parseTranscript(content);
     // resolveTranscriptContent (file branch) persists jsonlPath into meta on first

@@ -63,7 +63,7 @@ describe('read of a worker that shares its cwd with another', () => {
     await spawn({
       name: b,
       cwd,
-      claudeBin: FAKE_CLAUDE,
+      bin: FAKE_CLAUDE,
       env: { ...env, ...fakeEnv, FAKE_CLAUDE_HANG_MS: '30000' },
       deps,
     });
@@ -72,7 +72,7 @@ describe('read of a worker that shares its cwd with another', () => {
     // A starts in the same cwd and finishes a turn, so its transcript is the
     // newest file in the project folder.
     const a = `a${RUN_ID}`;
-    await spawn({ name: a, cwd, claudeBin: FAKE_CLAUDE, env: { ...env, ...fakeEnv }, deps });
+    await spawn({ name: a, cwd, bin: FAKE_CLAUDE, env: { ...env, ...fakeEnv }, deps });
     CREATED.push(a);
     const sentA = await send({ name: a, prompt: 'answer for A', env });
     const waited = await waitFor({

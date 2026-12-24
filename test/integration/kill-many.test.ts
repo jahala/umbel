@@ -66,7 +66,7 @@ async function spawnIn(cwd: string, name: string): Promise<string> {
   const { session } = await spawn({
     name,
     cwd,
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: env(),
   });
   CREATED.push(session.name);

@@ -1,3 +1,4 @@
+import type { Env } from '../core/env.ts';
 import { getProvider } from '../core/providers/registry.ts';
 import type { Usage } from '../core/providers/types.ts';
 import type { Deps } from './deps.ts';
@@ -10,7 +11,7 @@ import { resolveTranscriptContent } from './resolve-transcript.ts';
 
 export interface ReadOpts {
   name: string;
-  env?: Record<string, string | undefined>;
+  env?: Env;
   deps?: Partial<Deps>;
 }
 
@@ -30,8 +31,8 @@ export async function read(opts: ReadOpts): Promise<ReadResult> {
     sinceMs: session.createdAt,
     provider,
     env,
-    ...(opts.deps !== undefined ? { deps: opts.deps } : {}),
+    deps: opts.deps,
   });
   const usage = provider.extractUsage?.(content);
-  return { text: provider.parseTranscript(content), ...(usage !== undefined ? { usage } : {}) };
+  return { text: provider.parseTranscript(content), usage };
 }

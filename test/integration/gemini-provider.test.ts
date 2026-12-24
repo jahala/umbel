@@ -58,7 +58,7 @@ function makeOpts(
   return {
     cwd,
     provider: 'gemini',
-    claudeBin: FAKE_GEMINI,
+    bin: FAKE_GEMINI,
     env: {
       ...env,
       FAKE_GEMINI_TRANSCRIPT_DIR: transcriptDir,

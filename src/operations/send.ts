@@ -1,5 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Env } from '../core/env.ts';
 import {
   SendNotSubmittedError,
   SendTurnNotStartedError,
@@ -17,7 +18,7 @@ import { defaultDeps } from './deps.ts';
 export interface SendOpts {
   name: string;
   prompt: string;
-  env?: Record<string, string | undefined>;
+  env?: Env;
   deps?: Partial<Deps>;
 }
 
@@ -102,7 +103,7 @@ async function confirmTurnStarted(
   name: string,
   path: string,
   sinceMtime: number,
-  env: Record<string, string | undefined>,
+  env: Env,
 ): Promise<void> {
   const deadline = Date.now() + TURN_START_TIMEOUT_MS;
   for (;;) {
@@ -119,11 +120,7 @@ async function confirmTurnStarted(
   }
 }
 
-async function assertAlive(
-  d: Pick<Deps, 'tmux'>,
-  name: string,
-  env: Record<string, string | undefined>,
-): Promise<void> {
+async function assertAlive(d: Pick<Deps, 'tmux'>, name: string, env: Env): Promise<void> {
   // Liveness comes from the worker's pane, not its session: with
   // remain-on-exit the session outlives the worker, so a send to a corpse would
   // otherwise be accepted and silently go nowhere.
@@ -157,7 +154,7 @@ async function confirmSubmitted(
   d: Pick<Deps, 'tmux'>,
   name: string,
   pendingInputMatch: RegExp,
-  env: Record<string, string | undefined>,
+  env: Env,
 ): Promise<void> {
   for (let extraEnters = 0; ; extraEnters++) {
     const pending = await pendingAfterGrace(d, name, pendingInputMatch, env);
@@ -173,7 +170,7 @@ async function pendingAfterGrace(
   d: Pick<Deps, 'tmux'>,
   name: string,
   pendingInputMatch: RegExp,
-  env: Record<string, string | undefined>,
+  env: Env,
 ): Promise<{ pane: string; line: string } | undefined> {
   const deadline = Date.now() + SUBMIT_GRACE_MS;
   for (;;) {

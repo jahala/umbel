@@ -94,7 +94,7 @@ describe('worker environment (umbel#93)', () => {
       await spawn({
         name,
         cwd: '/tmp',
-        claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+        bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
         env: {
           ...env,
           FAKE_CLAUDE_JSONL_DIR: join(tmpDir, 'projects', '-tmp'),

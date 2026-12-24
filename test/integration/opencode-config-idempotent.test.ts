@@ -78,7 +78,7 @@ async function spawnOpencode(
   name: string,
 ): Promise<void> {
   CREATED.push({ name, state: env.UMBEL_STATE ?? '' });
-  await spawn({ provider: 'opencode', claudeBin: FAKE_OPENCODE, cwd, env, name });
+  await spawn({ provider: 'opencode', bin: FAKE_OPENCODE, cwd, env, name });
 }
 
 async function exists(path: string): Promise<boolean> {

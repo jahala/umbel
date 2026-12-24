@@ -5,6 +5,7 @@ import {
   parseTree,
   printParseErrorCode,
 } from 'jsonc-parser';
+import type { Env } from '../env.ts';
 import type { ActionManifest, AgentProvider, ProviderLaunchSpec, Turn, Usage } from './types.ts';
 import {
   addCacheReadTokens,
@@ -450,11 +451,7 @@ function pluginEventSessionId(event: JsonObj): string | undefined {
   return typeof id === 'string' && id.length > 0 ? id : undefined;
 }
 
-function pluginOwnsSession(
-  event: JsonObj,
-  env: Record<string, string | undefined>,
-  boundSessionId: string | undefined,
-): boolean {
+function pluginOwnsSession(event: JsonObj, env: Env, boundSessionId: string | undefined): boolean {
   if (!env?.UMBEL_STATE || !env?.UMBEL_SESSION_ID) return false;
   if (boundSessionId === undefined || boundSessionId === '') return true;
   return pluginEventSessionId(event) === boundSessionId;
@@ -463,7 +460,7 @@ function pluginOwnsSession(
 // session.status idle means the turn ended (Stop).
 export function opencodePluginShouldFire(
   event: unknown,
-  env: Record<string, string | undefined>,
+  env: Env,
   boundSessionId?: string,
 ): boolean {
   if (event === null || typeof event !== 'object') return false;
@@ -484,7 +481,7 @@ export function opencodePluginShouldFire(
 // (umbel#116). Pure + total: never throws; gated like the stop predicate.
 export function opencodePluginShouldFireTurnStart(
   event: unknown,
-  env: Record<string, string | undefined>,
+  env: Env,
   boundSessionId?: string,
 ): boolean {
   if (event === null || typeof event !== 'object') return false;
@@ -506,7 +503,7 @@ export function opencodePluginShouldFireTurnStart(
 // Pure + total: never throws; gated like opencodePluginShouldFire.
 export function opencodePluginShouldFireNotification(
   event: unknown,
-  env: Record<string, string | undefined>,
+  env: Env,
   boundSessionId?: string,
 ): boolean {
   if (event === null || typeof event !== 'object') return false;

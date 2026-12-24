@@ -1,4 +1,5 @@
 import { parse as parseYaml } from 'yaml';
+import type { Env } from './env.ts';
 import { UmbelUsageError, WorkflowCycleError } from './errors.ts';
 import { type WorkflowSpec, WorkflowSpecSchema, type WorkflowStep } from './types.ts';
 
@@ -90,7 +91,7 @@ const TEMPLATE_RE = /\{\{([^}]+)\}\}/g;
 export function substitute(
   template: string,
   ctx: {
-    env: Record<string, string | undefined>;
+    env: Env;
     steps: Record<string, { outputs: Record<string, string> }>;
     currentSession?: string;
   },

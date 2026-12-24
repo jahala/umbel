@@ -35,7 +35,7 @@ describe('spawn: a CLI at its sign-in screen', () => {
     const err = await spawn({
       name,
       cwd: '/tmp',
-      claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+      bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
       env: {
         ...env,
         FAKE_CLAUDE_SIGN_IN: join(import.meta.dir, '../fixtures/sign-in/claude-2.1.276-login.txt'),

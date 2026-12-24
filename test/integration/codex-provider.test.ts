@@ -69,7 +69,7 @@ function makeSpawnOpts(
   return {
     cwd,
     provider: 'codex',
-    claudeBin: join(import.meta.dir, '../fixtures/fake-codex.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-codex.sh'),
     env: {
       ...env,
       // fake-codex.sh writes its JSONL here instead of $CODEX_HOME/sessions/...

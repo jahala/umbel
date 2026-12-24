@@ -77,7 +77,7 @@ function makeWorkflowOpts(
 ): Parameters<typeof runWorkflow>[0] {
   return {
     file,
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: {
       ...env,
       FAKE_CLAUDE_JSONL_DIR: jsonlDir,
@@ -192,7 +192,7 @@ steps:
 
     const failOpts = {
       ...makeWorkflowOpts(env, yamlFile),
-      claudeBin: failingClaude,
+      bin: failingClaude,
     };
 
     const result = await runWorkflow(failOpts);

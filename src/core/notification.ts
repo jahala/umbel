@@ -55,10 +55,10 @@ export function classifyNotification(jsonlContent: string): NotificationClassifi
 
   if (type !== undefined && NON_BLOCKING.has(type)) return { reason: null };
   if (type === 'idle_prompt') {
-    return { reason: 'idle', ...(message !== undefined ? { message } : {}) };
+    return { reason: 'idle', message };
   }
   if (type === 'elicitation_dialog') {
-    return { reason: 'question', ...(message !== undefined ? { message } : {}) };
+    return { reason: 'question', message };
   }
 
   // Everything else that reached the notification hook is the worker awaiting a
@@ -67,8 +67,8 @@ export function classifyNotification(jsonlContent: string): NotificationClassifi
   // unrecognized event, which we surface conservatively rather than hide.
   return {
     reason: 'permission',
-    ...(tool !== undefined ? { tool } : {}),
-    ...(message !== undefined ? { message } : {}),
+    tool,
+    message,
   };
 }
 

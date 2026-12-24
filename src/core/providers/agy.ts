@@ -132,9 +132,9 @@ export function extractAgyUsageFromContent(content: string): Usage | undefined {
   const cacheRead = delta('cache_read_tokens');
   if (input === undefined && output === undefined && cacheRead === undefined) return undefined;
   return {
-    ...(input !== undefined ? { inputTokens: input } : {}),
-    ...(output !== undefined ? { outputTokens: output } : {}),
-    ...(cacheRead !== undefined ? { cacheReadTokens: cacheRead } : {}),
+    inputTokens: input,
+    outputTokens: output,
+    cacheReadTokens: cacheRead,
   };
 }
 

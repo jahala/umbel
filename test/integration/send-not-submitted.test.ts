@@ -46,7 +46,7 @@ async function codexThatNeverTakesThePaste() {
   const { session } = await spawn({
     cwd,
     provider: 'codex',
-    claudeBin: join(import.meta.dir, '../fixtures/fake-codex.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-codex.sh'),
     env: {
       ...env,
       FAKE_CODEX_JSONL_DIR: cwd,

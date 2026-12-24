@@ -1,5 +1,6 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Env } from '../core/env.ts';
 import { SessionDeadError } from '../core/errors.ts';
 import type { AgentProvider } from '../core/providers/types.ts';
 import type { Deps } from './deps.ts';
@@ -11,7 +12,7 @@ export interface ResolveTranscriptOpts {
   cwd: string;
   sinceMs: number;
   provider: AgentProvider; // caller already resolves this via getProvider
-  env?: Record<string, string | undefined>;
+  env?: Env;
   deps?: Partial<Deps>;
 }
 
@@ -54,7 +55,7 @@ async function readOnce(opts: ResolveTranscriptOpts): Promise<string> {
     sinceMs: opts.sinceMs,
     provider: opts.provider,
     env,
-    ...(opts.deps !== undefined ? { deps: opts.deps } : {}),
+    deps: opts.deps,
   });
   if (path.length === 0) return '';
   return await readFile(path, 'utf8');

@@ -44,7 +44,7 @@ async function hungClaude() {
   };
   const { session } = await spawn({
     cwd,
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: {
       ...env,
       FAKE_CLAUDE_HANG_MS: '6000',
@@ -65,7 +65,7 @@ async function silentOpencode() {
   const { session } = await spawn({
     cwd: tmpDir,
     provider: 'opencode',
-    claudeBin: join(import.meta.dir, '../fixtures/fake-opencode.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-opencode.sh'),
     env: { ...env, FAKE_OPENCODE_DELAY: '6000' },
   });
   CREATED.push(session.name);
