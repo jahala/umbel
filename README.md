@@ -6,7 +6,9 @@
 
 🌱 **[What is umbel? →](https://plotplot.ai/umbel/)** &nbsp;·&nbsp; the visual overview
 
-**Spawn other-provider agent workers from inside your agent session.** Drive `claude`, `codex`, `gemini`, or `opencode` interactively in tmux from a CLI, MCP server, or YAML workflow. One binary, one provider abstraction — subscription-billed for claude/codex/gemini, bring-any-model for opencode.
+**Umbel lets any coding agent run other agents as its subagents, whichever company makes them.** Your agent can start one, give it work, watch it, answer its questions, correct it and stop it, just as you would at the keyboard. It works the same whichever tool your agent runs in, as long as that tool can connect to an MCP server or run a command.
+
+It drives `claude`, `codex`, `opencode`, `agy` and `gemini` (not yet proven, [#149](https://github.com/jahala/umbel/issues/149)) in tmux, from a CLI, an MCP server or a YAML workflow. One binary, one provider abstraction — subscription-billed for claude/codex/gemini, bring-any-model for opencode.
 
 ## Claude Code orchestrating Codex (and Gemini, in parallel)
 
@@ -120,7 +122,7 @@ Providers without their binary installed simply can't be selected. `umbel spawn 
 
 No daemon. `tmux` keeps the workers alive and `~/.umbel/` keeps the state, so every `umbel` call is short-lived. A worker's own CLI reports the end of its turn through a hook, and its answer is read from the CLI's transcript, never from the screen. Each CLI is two small files in `src/core/providers/`. See [docs/architecture.md](docs/architecture.md) and [docs/providers.md](docs/providers.md).
 
-**What it is, and where it's headed:** umbel is the reliable, neutral execution boundary for *one unit of agent work* — the worker an orchestrator (agent, workflow, or human) commands and reads structured results back from. The thesis, the contract, and the trust-layer roadmap (typed + verified results) live in [`docs/positioning.md`](docs/positioning.md).
+**Where it's headed:** the contract behind each worker, and the plan for typed and verified results, are in [`docs/positioning.md`](docs/positioning.md).
 
 ## Why this exists
 
