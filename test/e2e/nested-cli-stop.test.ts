@@ -104,9 +104,7 @@ async function turn(name: string, prompt: string, env: Record<string, string>): 
 
 describe('a CLI a worker starts must not fire the worker stop', () => {
   test('the nested stop is ignored; wait settles on the worker own stop', async () => {
-    const env = await setup({
-      FAKE_CLAUDE_BIND_HOOK: join(tmpDir, 'hooks', 'bind.sh'),
-    });
+    const env = await setup();
     await Bun.write(join(tmpDir, 'nested.jsonl'), NESTED_TRANSCRIPT_CONTENT);
     const name = sessionName('own');
     CREATED.push(name);
@@ -136,7 +134,7 @@ describe('a CLI a worker starts must not fire the worker stop', () => {
   }, 120_000);
 
   test('with nothing bound yet, the nested stop still counts (today behaviour)', async () => {
-    const env = await setup();
+    const env = await setup({ FAKE_CLAUDE_NO_START_EVENT: '1' });
     await Bun.write(join(tmpDir, 'nested.jsonl'), NESTED_TRANSCRIPT_CONTENT);
     const name = sessionName('unbound');
     CREATED.push(name);

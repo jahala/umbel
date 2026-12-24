@@ -8,9 +8,8 @@ import { defaultDeps } from './deps.ts';
 // Resolves a session's JSONL transcript path. The order of precedence:
 //   1. events/transcript-path, the path the newest Stop hook recorded
 //   2. session.jsonlPath in meta.json, cached by an earlier resolve
-//   3. discovery of what the provider writes before its first hook fires:
-//      the provider's transcriptSearch (codex rollouts), else claude's project
-//      directory
+//   3. discovery of what the provider writes before its first stop, by the
+//      worker's own session id (events/worker-session)
 //
 // The hook outranks the cache because a worker's /clear or /new continues in a
 // new transcript while meta still names the one before it (umbel#141).
@@ -28,8 +27,22 @@ export interface ResolveJsonlOpts {
   deps?: Partial<Deps>;
 }
 
+async function readTrimmed(path: string): Promise<string> {
+  try {
+    return (await readFile(path, 'utf8')).trim();
+  } catch {
+    return '';
+  }
+}
+
 // The discovery step alone, without meta or the hook file. Shared by `read`,
 // `actions`, status and wait's idle net, which each hold the pieces already.
+//
+// A transcript is found only by the session id the worker's start event bound.
+// Workers in one cwd share a claude project folder and a codex cwd, so a file
+// picked by age or cwd can be another worker's, and a caller would branch on
+// that worker's answer. With no id bound, or a provider whose transcript only a
+// hook names, there is nothing to find: it throws, never guesses.
 export async function discoverTranscriptPath(opts: {
   name: string;
   cwd: string;
@@ -45,12 +58,20 @@ export async function discoverTranscriptPath(opts: {
     stateDir: d.fs.stateDir(env),
     cwd: opts.cwd,
   });
+  if (search === undefined && opts.provider.name !== 'claude') {
+    throw new SessionDeadError(opts.name, 'only its stop hook can name its transcript');
+  }
+
+  const workerSession = await readTrimmed(join(d.fs.eventsDir(opts.name, env), 'worker-session'));
+  if (workerSession === '') {
+    throw new SessionDeadError(opts.name, 'no session id bound, so its transcript cannot be named');
+  }
 
   if (search !== undefined) {
     return d.jsonl.discoverTranscript({
       sessionName: opts.name,
-      cwd: opts.cwd,
       sinceMs: opts.sinceMs,
+      workerSession,
       search,
       ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
     });
@@ -59,7 +80,7 @@ export async function discoverTranscriptPath(opts: {
   return d.jsonl.discoverSessionJsonl({
     sessionName: opts.name,
     cwd: opts.cwd,
-    sinceMs: opts.sinceMs,
+    workerSession,
     ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
   });
 }
@@ -69,11 +90,7 @@ async function hookedTranscriptPath(
   env: Record<string, string | undefined>,
   d: Deps,
 ): Promise<string> {
-  try {
-    return (await readFile(join(d.fs.eventsDir(name, env), 'transcript-path'), 'utf8')).trim();
-  } catch {
-    return '';
-  }
+  return readTrimmed(join(d.fs.eventsDir(name, env), 'transcript-path'));
 }
 
 // The path known from state alone, without discovery. The hook's newest record
@@ -99,21 +116,14 @@ export async function resolveJsonlPath(opts: ResolveJsonlOpts): Promise<string> 
   let resolved = await knownTranscriptPath(opts.name, meta.jsonlPath, env, d);
 
   if (resolved === '') {
-    try {
-      resolved = await discoverTranscriptPath({
-        name: opts.name,
-        cwd: opts.cwd,
-        sinceMs: opts.sinceMs,
-        provider: opts.provider,
-        env,
-        ...(opts.deps !== undefined ? { deps: opts.deps } : {}),
-      });
-    } catch (err) {
-      if (err instanceof SessionDeadError) {
-        throw new SessionDeadError(opts.name, 'transcript path unresolved after Stop');
-      }
-      throw err;
-    }
+    resolved = await discoverTranscriptPath({
+      name: opts.name,
+      cwd: opts.cwd,
+      sinceMs: opts.sinceMs,
+      provider: opts.provider,
+      env,
+      ...(opts.deps !== undefined ? { deps: opts.deps } : {}),
+    });
   }
 
   // Refresh the cache when the hook named a newer transcript (best-effort).

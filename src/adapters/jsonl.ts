@@ -24,65 +24,42 @@ export function encodeCwd(cwd: string): string {
   return resolved.replace(/[^a-zA-Z0-9]/g, '-');
 }
 
-// ---------------------------------------------------------------------------
-// discoverSessionJsonl
-// ---------------------------------------------------------------------------
-
 // Filesystem mtime precision is 1s on ext4 with old kernels and on FAT-family
 // mounts. sinceMs is captured at ms precision; comparing them naively misses
 // files created in the same second. Subtract 1s of tolerance.
 const FS_PRECISION_TOLERANCE_MS = 1000;
 
+// ---------------------------------------------------------------------------
+// discoverSessionJsonl — claude's transcript, named by the worker's session id
+// ---------------------------------------------------------------------------
+//
+// claude writes <projectsRoot>/<encoded cwd>/<session id>.jsonl, and every
+// session started in that cwd shares the folder. The worker's id, bound by its
+// SessionStart hook, names its own file; nothing else can tell two workers in
+// one cwd apart. claude creates the file with the first prompt, so this waits
+// for it to appear.
+
 export async function discoverSessionJsonl(opts: {
   sessionName: string;
   cwd: string;
-  sinceMs: number;
+  workerSession: string;
   projectsRoot?: string;
   timeoutMs?: number;
 }): Promise<string> {
   const projectsRoot = opts.projectsRoot ?? join(homedir(), '.claude', 'projects');
-  const projectDir = join(projectsRoot, encodeCwd(opts.cwd));
-  const timeoutMs = opts.timeoutMs ?? 5000;
-  const deadline = Date.now() + timeoutMs;
-
-  const sinceThreshold = opts.sinceMs - FS_PRECISION_TOLERANCE_MS;
-
-  async function findCandidates(): Promise<string[]> {
-    let entries: string[];
-    try {
-      entries = await readdir(projectDir);
-    } catch {
-      return [];
-    }
-    const jsonlFiles = entries.filter((e) => e.endsWith('.jsonl'));
-    const candidates: Array<{ path: string; createdAt: number }> = [];
-    for (const f of jsonlFiles) {
-      const fullPath = join(projectDir, f);
-      try {
-        const s = await stat(fullPath);
-        // birthtimeMs is unreliable on some Linux filesystems (returns 0).
-        // Fall back to mtimeMs when birthtime is unavailable.
-        const createdAt = s.birthtimeMs > 0 ? s.birthtimeMs : s.mtimeMs;
-        if (createdAt >= sinceThreshold) {
-          candidates.push({ path: fullPath, createdAt });
-        }
-      } catch {
-        // skip unreadable
-      }
-    }
-    candidates.sort((a, b) => b.createdAt - a.createdAt);
-    return candidates.map((c) => c.path);
-  }
+  const path = join(projectsRoot, encodeCwd(opts.cwd), `${opts.workerSession}.jsonl`);
+  const deadline = Date.now() + (opts.timeoutMs ?? 5000);
 
   let delay = 100;
   while (true) {
-    const found = await findCandidates();
-    const first = found[0];
-    if (first !== undefined) {
-      return first;
+    try {
+      await stat(path);
+      return path;
+    } catch {
+      // not written yet
     }
     if (Date.now() + delay > deadline) {
-      throw new SessionDeadError(opts.sessionName, 'no JSONL file appeared within timeout');
+      throw new SessionDeadError(opts.sessionName, 'its transcript has not been written yet');
     }
     await Bun.sleep(delay);
     delay = Math.min(delay * 2, 500);
@@ -96,10 +73,10 @@ export async function discoverSessionJsonl(opts: {
 // Used before any hook names a transcript (codex writes its rollout at the
 // first turn start, under $CODEX_HOME/sessions/<yyyy>/<mm>/<dd>/). The tree is
 // shared by every worker on this state root, so a candidate counts only when
-// the provider's `belongs` says its first line is this worker's.
+// the provider's `belongs` says its first line names the worker's session id.
 
 // A session_meta line carries the instruction body; only its head is needed to
-// read the cwd, and a full rollout can be hundreds of megabytes.
+// read the session id, and a full rollout can be hundreds of megabytes.
 const FIRST_LINE_MAX_BYTES = 256 * 1024;
 
 function isTranscriptName(name: string, search: TranscriptSearch): boolean {
@@ -160,20 +137,14 @@ export async function readTranscriptTail(
 
 export async function discoverTranscript(opts: {
   sessionName: string;
-  cwd: string;
   sinceMs: number;
+  workerSession: string;
   search: TranscriptSearch;
   timeoutMs?: number;
 }): Promise<string> {
   const timeoutMs = opts.timeoutMs ?? 5000;
   const deadline = Date.now() + timeoutMs;
   const sinceThreshold = opts.sinceMs - FS_PRECISION_TOLERANCE_MS;
-  let realCwd = opts.cwd;
-  try {
-    realCwd = realpathSync(opts.cwd);
-  } catch {
-    // Path does not exist; the raw cwd is the only thing to compare against.
-  }
 
   async function findCandidates(): Promise<string[]> {
     const files: string[] = [];
@@ -193,12 +164,12 @@ export async function discoverTranscript(opts: {
     }
     candidates.sort((a, b) => b.createdAt - a.createdAt);
 
-    const belongs = opts.search.belongs;
-    if (belongs === undefined) return candidates.map((c) => c.path);
     const matching: string[] = [];
     for (const candidate of candidates) {
       const firstLine = await firstLineOf(candidate.path);
-      if (firstLine !== '' && belongs(firstLine, realCwd)) matching.push(candidate.path);
+      if (firstLine !== '' && opts.search.belongs(firstLine, opts.workerSession)) {
+        matching.push(candidate.path);
+      }
     }
     return matching;
   }

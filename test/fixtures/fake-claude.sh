@@ -57,8 +57,9 @@
 #   FAKE_CLAUDE_BACKGROUND_CMD optional, a shell command the worker starts once,
 #                         through `<shell> -c`, and leaves running across the turn
 #                         as a background Bash tool call does (e.g. `sleep 30`)
-#   FAKE_CLAUDE_BIND_HOOK optional, exec this (bind.sh) at startup with a
-#                         SessionStart payload carrying the worker's own id
+#   FAKE_CLAUDE_NO_START_EVENT optional, 1 = never run the SessionStart hook the
+#                         settings register, as when it cannot reach bind.sh (no
+#                         jq): the worker's id is never bound
 #   FAKE_CLAUDE_NESTED_HOOK optional, exec this (stop.sh) mid-turn under another
 #                         session id: a CLI the worker started, holding the same
 #                         UMBEL_* environment (jahala/umbel#118)
@@ -74,7 +75,7 @@
 #   FAKE_CLAUDE_MODEL     optional, the model recorded on that entry
 #   FAKE_CLAUDE_CLEAR_SESSION_ID optional, a session id: a /clear prompt starts a
 #                         new session, as real claude does: a new id, SessionStart
-#                         through bind.sh rebind, and a new transcript file for
+#                         through the registered hook, and a new transcript file for
 #                         every later turn (umbel#141)
 
 set -euo pipefail
@@ -157,7 +158,6 @@ stop_movers() {
 trap stop_movers EXIT
 SESSION_ID="${UMBEL_SESSION_ID:-fake-session}"
 CLEAR_SESSION_ID="${FAKE_CLAUDE_CLEAR_SESSION_ID:-}"
-BIND_HOOK="${FAKE_CLAUDE_BIND_HOOK:-}"
 NESTED_HOOK="${FAKE_CLAUDE_NESTED_HOOK:-}"
 NESTED_SESSION_ID="${FAKE_CLAUDE_NESTED_SESSION_ID:-nested-session}"
 NESTED_TRANSCRIPT="${FAKE_CLAUDE_NESTED_TRANSCRIPT:-}"
@@ -185,9 +185,23 @@ for arg in "$@"; do
   prev="$arg"
 done
 TURN_START_HOOK=''
+START_HOOK=''
 if [[ -n "$SETTINGS_JSON" ]]; then
   TURN_START_HOOK=$(printf '%s' "$SETTINGS_JSON" | jq -r '.hooks.UserPromptSubmit[0].hooks[0].command // empty' 2>/dev/null || true)
+  START_HOOK=$(printf '%s' "$SETTINGS_JSON" | jq -r '.hooks.SessionStart[0].hooks[0].command // empty')
 fi
+if [[ "${FAKE_CLAUDE_NO_START_EVENT:-}" == "1" ]]; then START_HOOK=''; fi
+
+# claude fires SessionStart at launch, before any prompt and before its
+# transcript file exists (seen on 2.1.332), and again for each new session a
+# /clear starts. The registered command carries its own arguments
+# (`bind.sh rebind`), so it runs through a shell as claude runs it.
+fire_session_start() {
+  if [[ -n "$START_HOOK" ]]; then
+    printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","hook_event_name":"SessionStart","source":"%s"}' \
+      "${SESSION_ID}" "${JSONL_FILE}" "$(pwd)" "$1" | sh -c "$START_HOOK"
+  fi
+}
 
 set_jsonl_file() {
   if [[ -n "${FAKE_CLAUDE_JSONL_DIR:-}" ]]; then
@@ -215,10 +229,7 @@ fi
 touch "${JSONL_FILE}"
 
 # The provider's start event binds the worker's own id before any turn runs.
-if [[ -n "$BIND_HOOK" && -x "$BIND_HOOK" ]]; then
-  printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","hook_event_name":"SessionStart","source":"startup"}' \
-    "${SESSION_ID}" "${JSONL_FILE}" "$(pwd)" | bash "$BIND_HOOK"
-fi
+fire_session_start startup
 
 fire_hook() {
   if [[ -n "${FAKE_CLAUDE_HOOK:-}" && -x "${FAKE_CLAUDE_HOOK}" ]]; then
@@ -414,10 +425,7 @@ while IFS= read -r line || [[ -n "${line:-}" ]]; do
     SESSION_ID="$CLEAR_SESSION_ID"
     set_jsonl_file
     touch "${JSONL_FILE}"
-    if [[ -n "$BIND_HOOK" && -x "$BIND_HOOK" ]]; then
-      printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","hook_event_name":"SessionStart","source":"clear"}' \
-        "${SESSION_ID}" "${JSONL_FILE}" "$(pwd)" | bash "$BIND_HOOK" rebind
-    fi
+    fire_session_start clear
     continue
   fi
   fire_turn_start

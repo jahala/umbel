@@ -6,7 +6,7 @@
  * transcript file, and a Stop hook carrying the new path. A path cached in
  * meta.json by an earlier read must not outrank that newer record. The fake
  * switches transcript file mid-session exactly as the real binary did on
- * 2.1.308: the new session binds through bind.sh rebind, and every later turn
+ * 2.1.308: the new session binds through its SessionStart hook, and every later turn
  * lands in the new file.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
@@ -69,7 +69,6 @@ async function setup(): Promise<Record<string, string>> {
     UMBEL_CLAUDE_BIN: FAKE_CLAUDE,
     FAKE_CLAUDE_JSONL_DIR: join(tmpDir, 'projects'),
     FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
-    FAKE_CLAUDE_BIND_HOOK: join(tmpDir, 'hooks', 'bind.sh'),
     FAKE_CLAUDE_CLEAR_SESSION_ID: CLEARED_SESSION,
   };
 }
