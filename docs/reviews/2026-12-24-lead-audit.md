@@ -113,16 +113,15 @@ Ranked by who gets hurt. All are CONFIRMED: reproduced, or read in the exact cod
 | Two feature maps, `docs/tend/` and `docs/tend2/` | next change | one map |
 | gemini is unproven: the account is refused (#149). It also overwrites `<cwd>/.gemini/settings.json` | needs an account | the real-CLI suite passes on gemini |
 | No release exists | owner | tag `v0.1.0`, and the binaries are attached |
-| Green CI is not required to merge to `master` | owner | the ruleset is on |
 | Two spawns that both find the claim of a killed spawn could both take the name. PLAUSIBLE, and never seen: it needs a spawn killed halfway and two more within a millisecond | accepted | |
 
-## Questions for the owner
+## Decided the same day
 
-| Question | If you say nothing |
+| Question | Answer |
 |---|---|
-| Keep offering gemini while nobody can test it? | It stays, marked as unproven |
-| Turn on the "Protect master" rule? | It stays off, and the rule stays a habit |
-| Delete old codex transcripts on this Mac? | Nothing is deleted |
+| Keep offering gemini while nobody can test it? | Yes, marked as unproven |
+| Turn on the "Protect master" rule? | On. It had named no branch and no check, so it was filled in first |
+| Delete old codex transcripts on this Mac? | No. They are the owner's records, and from more than umbel |
 
 ## Refuted, for calibration
 

@@ -4,9 +4,10 @@
 # See: https://github.com/actions/dependency-review-action
 name: dependency review
 
+# On every pull request: master requires this check, and one that is moved to
+# master from another base starts no new run.
 on:
   pull_request:
-    branches: [master]
 
 permissions:
   contents: read
