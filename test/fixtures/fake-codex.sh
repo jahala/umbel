@@ -19,6 +19,19 @@
 
 set -euo pipefail
 
+# `codex delete --force <id>`, as 0.154.0 answers it: the rollout goes, and an id
+# it does not know is an error.
+if [[ "${1:-}" == delete && "${2:-}" == --force ]]; then
+  rollout=$(find "$CODEX_HOME/sessions" -name "rollout-*-$3.jsonl")
+  if [[ -z "$rollout" ]]; then
+    echo "Error: failed to delete session" >&2
+    exit 1
+  fi
+  mv "$rollout" "$CODEX_HOME/deleted-$3"
+  echo "Deleted session $3."
+  exit 0
+fi
+
 # Sleep for a whole number of milliseconds. Plain bash arithmetic: bc is not in
 # every image the suite runs in (Debian slim lacks it).
 sleep_ms() {

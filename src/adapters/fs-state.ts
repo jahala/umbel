@@ -16,8 +16,13 @@ import { join } from 'node:path';
 import type { Env } from '../core/env.ts';
 import { SessionNotFoundError } from '../core/errors.ts';
 import { mapLimit } from '../core/map-limit.ts';
-import type { DeadEvent, ExitRecord, Session } from '../core/types.ts';
-import { DeadEventSchema, ExitRecordSchema, SessionSchema } from '../core/types.ts';
+import type { DeadEvent, ExitRecord, Session, WorkflowRun } from '../core/types.ts';
+import {
+  DeadEventSchema,
+  ExitRecordSchema,
+  SessionSchema,
+  WorkflowRunSchema,
+} from '../core/types.ts';
 import { isRunning } from './procs.ts';
 
 // ---------------------------------------------------------------------------
@@ -311,4 +316,52 @@ export async function listSessionNames(env: Env = {}): Promise<string[]> {
     Bun.file(join(sessionsRoot, entry, 'meta.json')).exists(),
   );
   return entries.filter((_, i) => recorded[i]).sort();
+}
+
+// ---------------------------------------------------------------------------
+// Workflow runs
+// ---------------------------------------------------------------------------
+
+export function runDir(runId: string, env: Env = {}): string {
+  return join(stateDir(env), 'workflows', runId);
+}
+
+export async function writeRun(run: WorkflowRun, env: Env = {}): Promise<void> {
+  await writeJson(runDir(run.runId, env), 'status.json', run);
+}
+
+// Every run with a status, and when that was last written. A directory without
+// one is a run being set up this moment.
+export async function listRuns(env: Env = {}): Promise<Array<WorkflowRun & { writtenAt: number }>> {
+  const ids = await readdir(join(stateDir(env), 'workflows')).catch(() => []);
+  const runs = await mapLimit(ids.sort(), READ_AT_ONCE, async (id) => {
+    const path = join(runDir(id, env), 'status.json');
+    const text = await readTextFile(path);
+    if (text === undefined) return [];
+    return [{ ...WorkflowRunSchema.parse(JSON.parse(text)), writtenAt: await fileMtime(path) }];
+  });
+  return runs.flat();
+}
+
+export async function rmRun(runId: string, env: Env = {}): Promise<void> {
+  await rm(runDir(runId, env), { recursive: true, force: true });
+}
+
+// ---------------------------------------------------------------------------
+// filesUnder: every file below a directory, sorted by path
+// ---------------------------------------------------------------------------
+
+export interface StoredFile {
+  path: string;
+  bytes: number;
+  writtenAt: number;
+}
+
+export async function filesUnder(dir: string): Promise<StoredFile[]> {
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true }).catch(() => []);
+  const paths = entries.filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name));
+  return await mapLimit(paths.sort(), READ_AT_ONCE, async (path) => {
+    const { size, mtimeMs } = await stat(path);
+    return { path, bytes: size, writtenAt: mtimeMs };
+  });
 }

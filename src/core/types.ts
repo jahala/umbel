@@ -91,6 +91,19 @@ export const ExitRecordSchema = z.union([
 export type ExitRecord = z.infer<typeof ExitRecordSchema>;
 
 // ---------------------------------------------------------------------------
+// WorkflowRun (persisted as workflows/<run>/status.json)
+// ---------------------------------------------------------------------------
+
+// `pid` is the umbel that runs it: one that was killed leaves `running` behind.
+export const WorkflowRunSchema = z.object({
+  runId: z.string(),
+  status: z.enum(['running', 'completed', 'failed']),
+  pid: z.number().int().positive(),
+});
+
+export type WorkflowRun = z.infer<typeof WorkflowRunSchema>;
+
+// ---------------------------------------------------------------------------
 // Worker env value — literal or {fromEnv} reference
 // ---------------------------------------------------------------------------
 

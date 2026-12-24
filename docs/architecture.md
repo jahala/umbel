@@ -91,8 +91,10 @@ workflows/<run>/         a workflow run's file, status and outputs
 
 **What removes it.** `kill` keeps a dead session's record so that it can be read,
 and `kill --purge` or `prune` removes it. A spawn that reuses a dead session's name
-clears the old record first. `workflows/` and `codex-home/` are never cleaned
-([roadmap.md](roadmap.md)).
+clears the old record first. `prune` also removes the workflow runs that are over.
+codex's transcripts go only by `prune --transcripts --older-than`, since they hold
+whole conversations, and codex's own `delete` does it. The rest of `codex-home/`
+(databases, caches, generated images) is codex's to manage.
 
 ## A worker's life
 

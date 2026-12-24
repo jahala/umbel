@@ -436,10 +436,11 @@ umbel kill a b c
 
 Sweep tombstones. Removes the state directory and the tmux remains of every dead session: the pane a dead worker leaves standing, and the directory `kill` keeps. A live session is never removed: liveness is read from the pane, because a session whose worker has exited is still a session. After the sweep, nothing answers for that session: `read`, `actions` and `status <name>` are gone with its directory.
 
-`prune` takes the same selectors as `kill`: one or more names, or `--prefix` and/or `--repo`, and a session must match every selector given. Names and selectors cannot be mixed. A live session a selector matches is reported and left alone. With no selector, every dead session is swept, including the dead sessions this state root spawned on a host (see [host](#host)).
+`prune` takes the same selectors as `kill`: one or more names, or `--prefix` and/or `--repo`, and a session must match every selector given. Names and selectors cannot be mixed. A live session a selector matches is reported and left alone. With no selector, every dead session is swept, including the dead sessions this state root spawned on a host (see [host](#host)), and so is every workflow run that is over.
 
 ```
 umbel prune [<name>... | --prefix PREFIX [--repo PATH]] [--older-than DURATION] [flags...]
+umbel prune --transcripts --older-than DURATION [--dry-run]
 ```
 
 **Flags**
@@ -448,9 +449,12 @@ umbel prune [<name>... | --prefix PREFIX [--repo PATH]] [--older-than DURATION] 
 |------|---------|-------------|
 | `--prefix PREFIX` | off | Sweep only dead sessions whose name starts with `PREFIX`. |
 | `--repo PATH` | off | Sweep only dead sessions of the repository at `PATH`. A worktree path matches its main worktree. |
-| `--older-than DURATION` | off | Grace period. Keep any session that died more recently than this, dated from `events/dead` (or, for a worker nobody waited on, from when it was spawned). Format: `5m`, `30s`, `1h`. Without it, every matching dead session goes. |
+| `--older-than DURATION` | off | Grace period. Keep any session that died more recently than this, dated from `events/dead` (or, for a worker nobody waited on, from when it was spawned). A workflow run counts from its end. Format: `30s`, `5m`, `1h`, `30d`. Without it, every matching dead session goes. |
+| `--transcripts` | off | Also delete the codex transcripts that nothing has written to since `--older-than`, which it requires. It takes no name or selector. |
 | `--dry-run` | off | Print the targets and remove nothing. |
-| `--json` | off | Print `{removed, kept, live, notFound}` as one JSON object, with the same exit code. |
+| `--json` | off | Print `{removed, kept, live, notFound, runs, transcripts}` as one JSON object, with the same exit code. |
+
+A codex transcript is a whole conversation, and it stays when its session is swept, so `--transcripts` is the only thing that removes one. All codex workers share the codex home in `$UMBEL_STATE/codex-home/`, and `--transcripts` deletes every old session there, whoever started it. One that a session umbel still has a record of leads to is kept. umbel asks codex itself to delete each (`codex delete`), so its databases let go of it too. Look with `--dry-run` first: it prints the list and its size, and nothing brings a deleted one back.
 
 A name reaches a session on any host, and pruning it removes its record in `~/.umbel/remote/` too, as does a name the host no longer knows. A selector, or a plain sweep, takes local tombstones only.
 
@@ -464,6 +468,10 @@ umbel prune
 
 # Keep the last day of post-mortems
 umbel prune --older-than 24h
+
+# See which codex transcripts are older than three months, then delete them
+umbel prune --transcripts --older-than 90d --dry-run
+umbel prune --transcripts --older-than 90d
 
 # Show what one overnight run left behind, then remove it
 umbel prune --prefix run-42- --dry-run

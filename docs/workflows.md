@@ -124,7 +124,7 @@ A reference with no value fails the step before its worker starts, since a promp
   outputs/<worker>/<key>           what each step kept
 ```
 
-umbel does not remove these folders.
+[`umbel prune`](cli-reference.md#prune) removes the folders of runs that are over.
 
 ## A full example
 
