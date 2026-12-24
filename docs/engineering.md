@@ -31,11 +31,11 @@ wrong shape reads as absent. Input from a caller is parsed with zod and refused.
 Write the failing test first. If you cannot make it fail, the problem is not
 understood yet.
 
-| Kind | Command | What it is | Time |
+| Kind | Command | What it is | Time in CI |
 |---|---|---|---|
-| Unit | `bun run test:unit` | pure functions, and operations with stand-in adapters | @UNIT@ |
-| Integration | `bun run test:integration` | real tmux, real files, a fake CLI | @INT@ |
-| End to end | `bun run test:e2e` | the command line and the MCP server as a caller runs them | @E2E@ |
+| Unit | `bun run test:unit` | pure functions, and operations with stand-in adapters | half a minute |
+| Integration | `bun run test:integration` | real tmux, real files, a fake CLI | 5 to 6 minutes |
+| End to end | `bun run test:e2e` | the command line and the MCP server as a caller runs them | 4 to 5 minutes |
 | Smoke | `UMBEL_SMOKE=1 bun run test:smoke` | the real CLIs, on a real subscription | by hand |
 
 - While you work, run the files you touch: `bun test --timeout 60000 FILE`.
