@@ -17,13 +17,19 @@ export type McpTools = Record<
   (args?: Record<string, unknown>) => Promise<ToolAnswer>
 >;
 
-// umbel's tools as an agent reaches them: the real server and a real client,
-// joined in this process. A call the server refuses throws its message.
-export async function mcpTools(opts: McpServerOpts): Promise<McpTools> {
+// The real server and a real client, joined in this process.
+export async function mcpClient(opts: McpServerOpts): Promise<Client> {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'umbel-test', version: '0' });
   await createMcpServer(opts).connect(serverSide);
   await client.connect(clientSide);
+  return client;
+}
+
+// umbel's tools as an agent reaches them. A call the server refuses throws its
+// message.
+export async function mcpTools(opts: McpServerOpts): Promise<McpTools> {
+  const client = await mcpClient(opts);
   const call =
     (name: string) =>
     async (args: Record<string, unknown> = {}): Promise<ToolAnswer> => {

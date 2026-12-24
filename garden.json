@@ -1,0 +1,39 @@
+{
+  "name": "umbel",
+  "summary": "Runs one unit of agent work in an interactive agent CLI over tmux, and hands back a result the caller can branch on.",
+  "kind": ["conductor", "channel"],
+  "version": "0.0.1",
+  "install": {
+    "git": {
+      "url": "https://github.com/jahala/umbel",
+      "rev": "6ab6ac2bb5054bace3dd60a7f13b7345bc070035"
+    }
+  },
+  "faces": {
+    "cli": "umbel",
+    "mcp": {
+      "tools": 13,
+      "command": "umbel",
+      "args": ["mcp"]
+    }
+  },
+  "check": null,
+  "metric": "UMBEL_SMOKE=1 bun run test:smoke",
+  "context": {
+    "upfront_tokens": 2227
+  },
+  "coverage": {
+    "languages": [],
+    "kinds": []
+  },
+  "flagged": [
+    {
+      "what": "metric",
+      "why": "It runs every provider on its real CLI and spends a real subscription, so CI never runs it. It passes or fails; it gives no number."
+    },
+    {
+      "what": "context.upfront_tokens",
+      "why": "Measured on the MCP tool list and server instructions at four characters per token. The garden asks for 900, which needs fewer tools."
+    }
+  ]
+}
