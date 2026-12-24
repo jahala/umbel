@@ -20,6 +20,12 @@
 
 set -euo pipefail
 
+# Sleep for a whole number of milliseconds. Plain bash arithmetic: bc is not in
+# every image the suite runs in (Debian slim lacks it).
+sleep_ms() {
+  sleep "$(printf '%d.%03d' "$(($1 / 1000))" "$(($1 % 1000))")"
+}
+
 # JSON-encode one string for a transcript line. jq ships with what umbel
 # already requires; an interpreter is not, and may be missing (umbel#81).
 json_str() {
@@ -71,7 +77,7 @@ write_turn() {
   local now response
   now="$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")"
   response="Response to: ${prompt}"
-  [[ "$DELAY" -gt 0 ]] && sleep "$(echo "scale=3; $DELAY / 1000" | bc)"
+  [[ "$DELAY" -gt 0 ]] && sleep_ms "$DELAY"
 
   # response_item: model-visible user message (OpenAI Responses API envelope).
   printf '{"timestamp":"%s","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":%s}]}}\n' \
