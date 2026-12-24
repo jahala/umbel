@@ -227,9 +227,15 @@ export async function writeDead(name: string, event: DeadEvent, env: Env = {}): 
 }
 
 // umbel is about to type into the worker. The line goes in before the text, so
-// the log stays in the order things happened however fast the turn is.
-export async function logSent(name: string, typedAt: number, env: Env = {}): Promise<void> {
-  await appendFile(eventPath(name, 'log', env), `${BigInt(typedAt) * 1_000_000n} sent\n`);
+// the log stays in the order things happened however fast the turn is. Answers
+// that moment for markSent, from the file system: Linux stamps files a few
+// milliseconds behind the process clock, and a mark from the other clock could
+// be newer than the stop of a short turn.
+export async function logSent(name: string, env: Env = {}): Promise<number> {
+  const log = eventPath(name, 'log', env);
+  await appendFile(log, `${BigInt(Date.now()) * 1_000_000n} sent\n`);
+  // Rounded down: a mark must not round past an event of the same instant.
+  return Math.floor(await fileMtime(log));
 }
 
 // umbel typed a prompt and the worker took it. Every provider gets this mark, so
