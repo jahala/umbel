@@ -299,9 +299,7 @@ export interface AgentProvider {
   readonly turnStartEvent?: 'turn-start';
 
   // Optional: a one-time global plugin to install alongside stop.sh.
-  // Provider declares the file name and content; the hooks adapter writes it
-  // to hooksDir and merges its absolute path into the provider's config file.
-  // Pure — no I/O here; the adapter owns installation.
+  // The hooks adapter writes it where the provider's CLI loads plugins from.
   readonly globalPlugin?: {
     readonly fileName: string;
     readonly content: string;

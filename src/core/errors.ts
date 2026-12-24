@@ -172,24 +172,6 @@ export class SessionNotCreatedError extends Error {
   }
 }
 
-// The user's opencode.jsonc is theirs: when it does not parse, the spawn is
-// refused and the file left untouched rather than replaced (umbel#53).
-export class OpencodeConfigUnparsableError extends Error {
-  override name = 'OpencodeConfigUnparsableError';
-
-  constructor(
-    public file: string,
-    public line: number,
-    public column: number,
-    public reason: string,
-  ) {
-    super(
-      `${file}:${line}:${column}: not valid JSONC (${reason}). ` +
-        'umbel left the file untouched; fix it, or move it aside, and spawn again.',
-    );
-  }
-}
-
 // A provider that lists its models is checked before a worker exists: opencode
 // falls back to another model when -m names one it does not know (umbel#53).
 const LISTED_MODELS_SHOWN = 10;
@@ -296,7 +278,6 @@ const WIRE_ERRORS: Record<string, abstract new (...args: never[]) => Error> = {
   UnattendedUnsupportedError,
   ProviderNotSignedInError,
   SessionNotCreatedError,
-  OpencodeConfigUnparsableError,
   ModelUnknownError,
   ModelListUnavailableError,
   SendNotSubmittedError,

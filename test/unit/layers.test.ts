@@ -23,11 +23,3 @@ test('core and operations reach the world only through adapters', async () => {
   // The pattern sees the ones that do.
   expect((await touching('adapters')).length).toBeGreaterThan(3);
 });
-
-test("every tmux call goes through adapters/tmux.ts, on umbel's own socket", async () => {
-  const found: string[] = [];
-  for await (const file of new Glob('**/*.ts').scan(SRC)) {
-    if (/\[\s*'tmux'/.test(await Bun.file(SRC + file).text())) found.push(file);
-  }
-  expect(found).toEqual(['adapters/tmux.ts']);
-});

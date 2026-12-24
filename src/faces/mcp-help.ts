@@ -184,8 +184,7 @@ Gemini (\`provider: gemini\`)
 
 OpenCode (\`provider: opencode\`)
 - Hook delivered via a bundled JS plugin installed ONCE into opencode's global plugin directory ($XDG_CONFIG_HOME/opencode/plugin/opencode-stop.ts, default ~/.config/opencode/plugin/). opencode 1.18.18 loads every plugin file there at launch, so one copy serves every umbel state root. NOT per-cwd, NOT per-session — no worktree mutation. Inert unless UMBEL_SESSION_ID is set.
-- Entries an older umbel registered in opencode.jsonc (…/hooks/opencode-stop.ts) are removed on the next spawn. The file is read as JSONC and edited in place: comments and trailing commas are fine, every other byte is preserved, and a file with nothing to remove is not written.
-- An unparsable opencode.jsonc refuses the spawn (exit 1) naming file, line and column, and the file is left untouched.
+- umbel never reads or writes the user's opencode.jsonc.
 - No JSONL transcript (SQLite only). Output read via \`opencode export <sessionID>\`.
 - stopEventName: "session.status" idle (plugin-based). The plugin also touches events/turn-start on session.status busy, so send proves the prompt started a turn.
 - Launched with OPENCODE_DISABLE_AUTOUPDATE=1: the autoupdate modal holds the keyboard and used to swallow the first prompt sent after spawn (umbel#116). send still exits non-zero if no turn starts within 10s, so a lost prompt is never reported as sent.

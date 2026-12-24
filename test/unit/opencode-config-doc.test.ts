@@ -6,12 +6,6 @@ import { helpForTopic } from '../../src/faces/mcp-help.ts';
 const root = join(import.meta.dir, '..', '..');
 const read = (rel: string): string => readFileSync(join(root, rel), 'utf8');
 
-const paragraphsMentioning = (text: string, needle: string): string =>
-  text
-    .split(/\n\s*\n/)
-    .filter((p) => p.includes(needle))
-    .join('\n\n');
-
 const opencodeHelpBlock = (): string => {
   const text = helpForTopic('providers');
   const start = text.indexOf('OpenCode (`provider: opencode`)');
@@ -21,13 +15,10 @@ const opencodeHelpBlock = (): string => {
 };
 
 describe('opencode config contract is documented', () => {
-  test('docs/cli-reference.md states the opencode.jsonc read, in-place edit and refusal', () => {
-    const notes = paragraphsMentioning(read('docs/cli-reference.md'), 'opencode.jsonc');
-    expect(notes).toContain('JSONC');
-    expect(notes).toMatch(/preserv/i);
-    expect(notes).toMatch(/comments/i);
-    expect(notes).toMatch(/unparsable|does not parse|cannot be parsed/i);
-    expect(notes).toContain('exit 1');
+  test('the reference and the help say umbel leaves opencode.jsonc alone', () => {
+    const says = /never reads or writes [^.]*`?opencode\.jsonc/;
+    expect(read('docs/cli-reference.md')).toMatch(says);
+    expect(opencodeHelpBlock()).toMatch(says);
   });
 
   test('docs/cli-reference.md spawn --model row states the opencode models check and exit 2', () => {
@@ -41,22 +32,8 @@ describe('opencode config contract is documented', () => {
     expect(modelRow).toContain('exit 2');
   });
 
-  test('the providers help topic states the contract instead of "crash-safe, reversible"', () => {
-    const block = opencodeHelpBlock();
-    expect(block).not.toContain('crash-safe, reversible');
-    expect(block).toContain('opencode.jsonc');
-    expect(block).toContain('JSONC');
-    expect(block).toMatch(/preserv/i);
-    expect(block).toMatch(/comments/i);
-    expect(block).toContain('exit 1');
-    expect(block).toContain('opencode models');
-    expect(block).toContain('exit 2');
-  });
-
-  test("CLAUDE.md's Stack line lists jsonc-parser", () => {
-    const deps = read('CLAUDE.md')
-      .split('\n')
-      .find((line) => line.startsWith('- Dependencies:'));
-    expect(deps).toContain('`jsonc-parser`');
+  test('the providers help topic states the model check', () => {
+    expect(opencodeHelpBlock()).toContain('opencode models');
+    expect(opencodeHelpBlock()).toContain('exit 2');
   });
 });

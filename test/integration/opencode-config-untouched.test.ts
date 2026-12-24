@@ -1,12 +1,8 @@
 /**
- * One umbel plugin, whatever the state root (umbel#124).
- *
- * Older umbels wrote <UMBEL_STATE>/hooks/opencode-stop.ts and registered its
- * path in the user's opencode.jsonc, so every state root left an entry behind.
- * opencode 1.18.18 loads plugin files from $XDG_CONFIG_HOME/opencode/plugin/,
- * so the plugin now lives there under one fixed name, and spawn removes the
- * entries an older umbel added. Drives the real spawn operation against
- * fake-opencode.sh; XDG_CONFIG_HOME and UMBEL_STATE live under a tmp dir.
+ * umbel's opencode plugin has one home, opencode's own plugin directory
+ * (umbel#124), and the user's opencode.jsonc is never read or written, whatever
+ * is in it (umbel#53). Drives the real spawn against fake-opencode.sh, with
+ * XDG_CONFIG_HOME and UMBEL_STATE under a tmp dir.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
@@ -21,22 +17,14 @@ const RUN_ID = randomBytes(4).toString('hex');
 const FAKE_OPENCODE = join(import.meta.dir, '../fixtures/fake-opencode.sh');
 const PLUGIN_FILE = 'opencode-stop.ts';
 const USER_PLUGIN = '/home/user/.config/opencode/my-plugin.ts';
-const LEGACY_A = '/tmp/umbel-review116.abc/hooks/opencode-stop.ts';
-const LEGACY_B = '/tmp/umbel-control116.def/hooks/opencode-stop.ts';
-
-const TWO_LEGACY = `{
-  "$schema": "https://opencode.ai/config.json",
-  // two throwaway state roots left these behind (umbel#124)
-  "plugin": [
-    "${LEGACY_A}",
-    "${USER_PLUGIN}",
-    "${LEGACY_B}",
-  ],
-  "provider": {
-    "ollama": { "options": { "baseURL": "http://localhost:11434/v1" } },
-  },
+const COMMENTED = `/* hand-edited */
+{
+  "plugin": ["${USER_PLUGIN}",],
+  "model": "ollama/some-model", // pinned
 }
 `;
+// A missing comma between members: not JSONC at all.
+const BROKEN = `{ "model": "ollama/some-model" "provider": {} }`;
 
 let tmpDir = '';
 const CREATED: { name: string; state: string }[] = [];
@@ -106,56 +94,24 @@ afterEach(async () => {
   }
 });
 
-describe('the umbel opencode plugin across state roots', () => {
-  test('a config with two legacy entries loses only those, and the plugin lands once', async () => {
-    const { xdg, stateA, cfgPath, pluginPath, cwd } = await setup(TWO_LEGACY);
+describe('the umbel opencode plugin', () => {
+  test.each([
+    ['commented', COMMENTED],
+    ['unparsable', BROKEN],
+  ])('two state roots share one plugin file and leave a %s config alone', async (_, config) => {
+    const { xdg, stateA, stateB, cfgPath, pluginPath, cwd } = await setup(config);
+    const mtimeBefore = await backdate(cfgPath);
 
     await spawnOpencode({ UMBEL_STATE: stateA, XDG_CONFIG_HOME: xdg }, cwd, sessionName('a'));
+    await spawnOpencode({ UMBEL_STATE: stateB, XDG_CONFIG_HOME: xdg }, cwd, sessionName('b'));
 
-    const after = await readFile(cfgPath, 'utf8');
-    expect(after).not.toContain(LEGACY_A);
-    expect(after).not.toContain(LEGACY_B);
-    expect(after).toContain('// two throwaway state roots left these behind (umbel#124)');
-    expect(after).toContain(USER_PLUGIN);
-    expect((Bun.JSONC.parse(after) as { plugin: string[] }).plugin).toEqual([USER_PLUGIN]);
-
-    expect(await readdir(join(xdg, 'opencode', 'plugin'))).toEqual([PLUGIN_FILE]);
-    expect(await readFile(pluginPath, 'utf8')).toBe(PLUGIN_SOURCE);
-    expect(await exists(join(stateA, 'hooks', PLUGIN_FILE))).toBe(false);
-  });
-
-  test('a second spawn under another state root adds no file and does not write the config', async () => {
-    const { xdg, stateA, stateB, cfgPath, cwd } = await setup(TWO_LEGACY);
-    await spawnOpencode({ UMBEL_STATE: stateA, XDG_CONFIG_HOME: xdg }, cwd, sessionName('b1'));
-    const before = await readFile(cfgPath);
-    const mtimeBefore = await backdate(cfgPath);
-
-    await spawnOpencode({ UMBEL_STATE: stateB, XDG_CONFIG_HOME: xdg }, cwd, sessionName('b2'));
-
-    expect((await readFile(cfgPath)).equals(before)).toBe(true);
+    expect(await readFile(cfgPath, 'utf8')).toBe(config);
     expect((await stat(cfgPath)).mtimeMs).toBe(mtimeBefore);
     expect(await readdir(join(xdg, 'opencode', 'plugin'))).toEqual([PLUGIN_FILE]);
-  });
-
-  test('a config with nothing to remove is never written', async () => {
-    const existing = `{
-  // mine
-  "plugin": [
-    "${USER_PLUGIN}",
-  ],
-}
-`;
-    const { xdg, stateA, cfgPath, pluginPath, cwd } = await setup(existing);
-    const mtimeBefore = await backdate(cfgPath);
-
-    await spawnOpencode({ UMBEL_STATE: stateA, XDG_CONFIG_HOME: xdg }, cwd, sessionName('c'));
-
-    expect(await readFile(cfgPath, 'utf8')).toBe(existing);
-    expect((await stat(cfgPath)).mtimeMs).toBe(mtimeBefore);
     expect(await readFile(pluginPath, 'utf8')).toBe(PLUGIN_SOURCE);
   });
 
-  test('a plugin written by an older umbel is replaced', async () => {
+  test('another version of the plugin is replaced', async () => {
     const { xdg, stateA, pluginPath, cwd } = await setup(null);
     await mkdir(join(xdg, 'opencode', 'plugin'), { recursive: true });
     await writeFile(pluginPath, '// an older umbel, without the session guard\n', 'utf8');
