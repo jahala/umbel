@@ -3,8 +3,9 @@ import type { AgentProvider } from '../core/providers/types.ts';
 import type { Deps } from './deps.ts';
 import { runProviderCommand } from './provider-command.ts';
 
-// Bounded, so a list that never comes cannot hang a spawn.
-const LIST_TIMEOUT_MS = 10_000;
+// Bounded, so a list that never comes cannot hang a spawn. opencode asks the
+// network first, and has taken 16 seconds.
+const LIST_TIMEOUT_MS = 60_000;
 
 // Refuses a model the provider's own CLI does not list. opencode and agy fall
 // back to another model when they do not know the one asked for (umbel#53). The
