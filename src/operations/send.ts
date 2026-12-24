@@ -38,11 +38,10 @@ export async function send(opts: SendOpts): Promise<SendResult> {
     wantsAnswer(classifyNotification(await d.fs.readEvent(name, 'notification', env)).reason);
   const dialogKey = answering ? await optionKey(d, name, prompt, provider, env) : undefined;
 
-  const typedAt = Date.now();
   // A slash command (/clear, /compact, /model) is an instruction to the CLI, not
   // a prompt: it opens no turn.
   const isCliCommand = prompt.trimStart().startsWith('/');
-  if (!isCliCommand) await d.fs.logSent(name, typedAt, env);
+  const typedAt = isCliCommand ? undefined : await d.fs.logSent(name, env);
 
   if (dialogKey !== undefined) {
     await d.tmux.sendKeys(name, [dialogKey], env);
@@ -68,7 +67,7 @@ export async function send(opts: SendOpts): Promise<SendResult> {
       env,
     );
   }
-  if (!isCliCommand) await d.fs.markSent(name, typedAt, env);
+  if (typedAt !== undefined) await d.fs.markSent(name, typedAt, env);
 
   return { sinceMtime: marks.stop };
 }
