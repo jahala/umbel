@@ -64,6 +64,24 @@ function makeOpts(
 // ---------------------------------------------------------------------------
 
 describe('p-mode', () => {
+  // The option is a promise about the worker that answers, and one started
+  // without it was never held to it (umbel#92).
+  test('--read-only starts a read-only worker, and refuses to continue one that is not', async () => {
+    const env = await setup();
+    const cwd = import.meta.dir;
+    const writer = sessionName('writer');
+    const reader = sessionName('reader');
+    CREATED.push(writer, reader);
+    await runP(makeOpts(env, cwd, { name: writer }));
+    await expect(runP(makeOpts(env, cwd, { name: writer, readOnly: true }))).rejects.toThrow(
+      /not read-only/,
+    );
+    for (const prompt of ['first', 'second']) {
+      const { text } = await runP(makeOpts(env, cwd, { name: reader, readOnly: true, prompt }));
+      expect(text).toContain(`Response to: ${prompt}`);
+    }
+  });
+
   test('one-shot anonymous: returns response and kills session', async () => {
     const env = await setup();
     const opts = makeOpts(env, tmpDir, { prompt: 'hi' });

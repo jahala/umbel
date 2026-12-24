@@ -24,14 +24,16 @@ Only the latest minor release receives security updates. Older versions don't.
 
 **What umbel protects.** A worker inherits a short, named list of your environment variables. The values reach it through a tmux buffer, never on a command line, and are never written to disk.
 
-**What it does not protect.** A worker is not sandboxed. It can do what your user can do. `--unattended` turns off the CLI's own permission prompts, so give such a worker a disposable worktree and check its work before you use it. A host added with `umbel host add` is a command umbel runs, so add only ones you trust.
+A worker spawned with `--read-only` cannot change your repository or your other projects: the operating system refuses the write. That stops an agent that oversteps. It is no jail for hostile code, which could ask another program of yours to write for it.
+
+**What it does not protect.** Any other worker is not sandboxed. It can do what your user can do. `--unattended` turns off the CLI's own permission prompts, so give such a worker a disposable worktree and check its work before you use it. A host added with `umbel host add` is a command umbel runs, so add only ones you trust.
 
 ## Automated security testing
 
 - **Unit, integration and end-to-end tests** on every pull request (`bun run test`).
 - **Type checking + lint** on every pull request (`bun run typecheck`, `bun run lint`).
-- **Dependency Review** on PRs that touch `package.json` / `bun.lock` — gated on `moderate` severity (public repo only).
-- **OpenSSF Scorecard** weekly, results uploaded to the Code scanning view.
+- **Dependency Review** on every pull request, gated on `moderate` severity.
+- **OpenSSF Scorecard** on every push to `master`, results uploaded to the Code scanning view.
 - **Dependabot** weekly version updates for `npm` and `github-actions`.
 
 ## Reporting non-security bugs

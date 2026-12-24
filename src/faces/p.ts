@@ -1,5 +1,5 @@
 import type { Env } from '../core/env.ts';
-import { SessionNotFoundError } from '../core/errors.ts';
+import { SessionNotFoundError, UmbelUsageError } from '../core/errors.ts';
 import { LOCAL_HOST, resolveHost } from '../core/host.ts';
 import { generateSessionName } from '../core/id.ts';
 import type { EnvValue } from '../core/types.ts';
@@ -20,6 +20,7 @@ export interface PModeOpts {
   allowedTools?: string;
   permissionMode?: string;
   unattended?: boolean;
+  readOnly?: boolean;
   workerEnv?: Record<string, EnvValue>;
   host?: string;
   timeoutMs?: number;
@@ -45,7 +46,9 @@ export async function runP(opts: PModeOpts): Promise<PModeResult> {
   const name = wanted ?? generateSessionName('anon');
   const anonymous = wanted === undefined;
 
-  if (opts.resume === undefined && (anonymous || !(await exists(name, env, deps)))) {
+  if (opts.resume !== undefined || (!anonymous && (await exists(name, env, deps)))) {
+    if (opts.readOnly === true) await assertReadOnly(name, env, deps);
+  } else {
     const host = resolveHost(opts.host, await d.hostState.readHosts(env));
     await spawnOn(host, {
       name,
@@ -57,6 +60,7 @@ export async function runP(opts: PModeOpts): Promise<PModeResult> {
       allowedTools: opts.allowedTools,
       permissionMode: opts.permissionMode,
       unattended: opts.unattended,
+      readOnly: opts.readOnly,
       workerEnv: opts.workerEnv,
       bin: opts.bin,
       deps,
@@ -76,6 +80,17 @@ export async function runP(opts: PModeOpts): Promise<PModeResult> {
       await killEverywhere({ names: [name], purge: answered, env, deps }).catch(() => undefined);
     }
   }
+}
+
+// --read-only is a promise about the worker that answers, and one started without
+// it was never held to it.
+async function assertReadOnly(name: string, env: Env, deps?: Partial<Deps>): Promise<void> {
+  const verbs = await verbsFor(name, env, deps);
+  const [entry] = await verbs.status({ name, env, deps });
+  if (typeof entry?.scratch === 'string') return;
+  throw new UmbelUsageError(
+    `Session ${name} is not read-only: it was started without --read-only. Use another name.`,
+  );
 }
 
 async function exists(name: string, env: Env, deps?: Partial<Deps>): Promise<boolean> {

@@ -16,7 +16,9 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
+import { OpenCodeProvider } from '../../src/core/providers/opencode.ts';
 import { runCli } from '../../src/faces/cli.ts';
+import { checkModel } from '../../src/operations/check-model.ts';
 import { spawn } from '../../src/operations/spawn.ts';
 import { hasSession } from '../support/tmux.ts';
 
@@ -224,6 +226,23 @@ describe('spawn --provider opencode --model', () => {
     expect((await readFile(callFile, 'utf8')).trim().split('\n')).toHaveLength(5);
     await expectNothingCreated(name, env, cfgPath);
   }, 30_000);
+
+  // opencode 1.18 took 12 to 16 seconds to print its list on an idle machine, so
+  // a limit of ten refused every spawn that named a model.
+  test('a list that takes as long as opencode takes is waited for', async () => {
+    const seconds = 16;
+    const run = async (_: readonly string[], opts?: { timeoutMs?: number }): Promise<string> => {
+      if ((opts?.timeoutMs ?? 0) < seconds * 1000) throw new Error('did not answer in time');
+      return LISTED.join('\n');
+    };
+    const checked = checkModel({ exec: { run } }, OpenCodeProvider, {
+      bin: 'opencode',
+      model: 'opencode/big-pickle',
+      cwd: '/',
+      env: {},
+    });
+    await expect(checked).resolves.toBeUndefined();
+  });
 
   test('umbel spawn exits 2 naming the model and the listed ids, with no session', async () => {
     const { env, cfgPath, cwd } = await setup();

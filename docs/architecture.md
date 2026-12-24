@@ -190,10 +190,18 @@ worker is. Nothing below `operations/` knows about hosts.
 
 ## Safety
 
-umbel opens no port and runs as the user. It gives a worker no sandbox:
+umbel opens no port and runs as the user. A worker can do what the user can:
 `--unattended` turns the CLI's own prompts off, and what keeps that safe is the
-caller's disposable worktree and the gate its work leaves through. What the project
-does and does not defend against is in [SECURITY.md](../SECURITY.md).
+caller's disposable worktree and the gate its work leaves through.
+
+`--read-only` is the exception. The worker's CLI runs under a script in its session
+directory that hands it to the system's own tool, `sandbox-exec` on a Mac and `bwrap`
+on Linux, with an ordered list of what may be written. The last rule that covers a
+path decides. `core/confine.ts` holds the rules and both ways to write them down.
+The launch wrapper stays outside, so it can record how the worker ended. Spawn runs
+the script once on a command that does nothing, and refuses when that fails.
+
+What the project does and does not defend against is in [SECURITY.md](../SECURITY.md).
 
 ## Out of scope
 

@@ -24,7 +24,8 @@ fake under `test/fixtures/`, and record a real transcript to test against.
 | `--unattended` | `bypassPermissions` | `--dangerously-bypass-approvals-and-sandbox` | `--approval-mode yolo --skip-trust` | `--auto` | `--dangerously-skip-permissions` |
 | `--permission-mode` | any mode | `bypassPermissions` | refused | refused | refused |
 | `--allowed-tools` | yes | refused | refused | refused | refused |
-| Last checked | 2.1.358 | 0.154.0 | 0.46.0, screens only | 1.18.18 | 1.2.10 |
+| `--read-only` | yes | yes | refused: its settings go in the cwd | yes | yes |
+| Last checked | 2.1.358 | 0.154.0 | 0.46.0, screens only | 1.18.18 | 1.6.4 |
 
 ## Rules for every screen pattern
 

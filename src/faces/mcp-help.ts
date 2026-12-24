@@ -113,6 +113,7 @@ One prompt each for several workers, run in the order they depend on: \`umbel ru
       allowedTools: string          # comma-separated
       permissionMode: string
       unattended: boolean           # ask nobody for permission; a step fails when its worker asks
+      readOnly: boolean             # it can write only to $UMBEL_SCRATCH
       env: { KEY: value }           # a literal, or { fromEnv: NAME } for a secret
       host: string                  # added with \`umbel host add\`; outputs are then
                                     #   assistant_last_message only

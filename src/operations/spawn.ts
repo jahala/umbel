@@ -16,6 +16,7 @@ import type { EnvValue, Session } from '../core/types.ts';
 import { SessionSchema } from '../core/types.ts';
 import { composeWorkerEnv, envExports } from '../core/worker-env.ts';
 import { checkModel } from './check-model.ts';
+import { readOnlyScript } from './confine.ts';
 import { readDeathCause } from './death-record.ts';
 import type { Deps } from './deps.ts';
 import { defaultDeps } from './deps.ts';
@@ -30,6 +31,8 @@ export interface SpawnOpts {
   allowedTools?: string;
   permissionMode?: string;
   unattended?: boolean;
+  // Refuse the worker's writes, but for its scratch directory (umbel#92).
+  readOnly?: boolean;
   anonymous?: boolean;
   // The binary to run in place of the provider's own; tests pass a fake CLI.
   bin?: string;
@@ -98,16 +101,30 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
     unattended: opts.unattended,
   });
   const bin = opts.bin ?? launch.bin;
+  const sessionDir = d.fs.sessionDir(name, env);
+  const scratch = opts.readOnly === true ? d.confine.scratchDir(sessionDir) : null;
   const composed = composeWorkerEnv({
     caller: process.env,
     inherit: provider.inheritEnv ?? [],
     umbel: env,
     explicit,
-    launch: launch.env,
+    launch: { ...launch.env, ...(scratch !== null ? { UMBEL_SCRATCH: scratch } : {}) },
     stateRoot,
     session: name,
   });
   const workerEnv = provider.reconcileEnv?.(composed) ?? composed;
+  const confined =
+    scratch === null
+      ? undefined
+      : await readOnlyScript(d, {
+          provider: provider.name,
+          cwd,
+          realCwd,
+          files: launch.files,
+          env: workerEnv,
+          home: homedir(),
+          stateDir: stateRoot,
+        });
   if (opts.model !== undefined) {
     await checkModel(d, provider, { bin, model: opts.model, cwd, env: workerEnv });
   }
@@ -126,13 +143,14 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
   // records how the worker ends. A worker that speaks a line protocol runs in
   // the stream wrapper too, which keeps its output as the transcript.
   const envBuffer = `umbel-env-${name}`;
-  const transcript = provider.stream && join(d.fs.sessionDir(name, env), 'transcript.jsonl');
+  const transcript = provider.stream && join(sessionDir, 'transcript.jsonl');
   const cmd = [
     hooks.launchScriptPath,
     envBuffer,
     ...(provider.stream !== undefined && transcript !== undefined
       ? [hooks.streamScriptPath, transcript, provider.stream.turnEndPrefix, hooks.stopScriptPath]
       : []),
+    ...(confined !== undefined ? [d.confine.scriptPath(sessionDir)] : []),
     bin,
     ...launch.args,
   ];
@@ -150,6 +168,7 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
   await freeName(d, name, env);
   try {
     if (transcript !== undefined) await d.fs.recordTranscriptPath(name, transcript, env);
+    if (confined !== undefined) await d.confine.install(sessionDir, confined);
     providerFiles = await d.launchFiles.write(launch.files);
     await d.tmux.newSession(
       {
@@ -178,6 +197,7 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
       repo,
       baseHead,
       baseUrl: workerEnv.ANTHROPIC_BASE_URL ?? null,
+      scratch,
       turnStartEvent: provider.turnStartEvent,
     });
     await d.fs.writeMeta(name, session, env);

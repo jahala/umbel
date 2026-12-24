@@ -46,6 +46,9 @@ export const SessionSchema = z.object({
   // worker was launched with, or null. Non-secret routing info surfaced by
   // status so callers can confirm routing without a printenv round-trip.
   baseUrl: z.string().nullable().default(null),
+  // The one directory a read-only worker is given to write in (umbel#92), or null
+  // for a worker that may write anywhere.
+  scratch: z.string().nullable().default(null),
   // The events file the worker's hooks touch when a submitted prompt starts a
   // turn, as launched (umbel#116, #121). send checks the signal the worker was
   // spawned with: one spawned by an older umbel has no such hook, and checking
@@ -114,6 +117,8 @@ export const WorkerSpecSchema = z
     // No human present: each provider suppresses its own prompts. Safety is the
     // surrounding architecture (disposable worktree, gated publish), not the prompt.
     unattended: z.boolean().optional(),
+    // The operating system refuses the worker's writes to the repository.
+    readOnly: z.boolean().optional(),
     // Per-worker environment overrides, merged over the inherited environment.
     // Values may be literals or {fromEnv} references (resolved at spawn time).
     env: z.record(z.string(), EnvValueSchema).optional(),

@@ -43,6 +43,7 @@ function makeSession(name: string): Session {
     repo: null,
     baseHead: null,
     baseUrl: null,
+    scratch: null,
   };
 }
 

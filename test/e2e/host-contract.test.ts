@@ -316,6 +316,20 @@ describe('a worker on an exec host answers as a local worker does', () => {
     expect(local.waited).toEqual({ code: 124, json: { reason: 'timeout' } });
   }, 90_000);
 
+  // The host's own system holds the worker to it, so the option has to arrive.
+  test('a read-only spawn is read-only on the host too', async () => {
+    const reader = hostTarget(join(root, 'cwd-r-ro'));
+    const name = `r${RUN_ID}ro`;
+    const { spawned } = await spawnWorker(
+      { ...reader, spawnFlags: [...reader.spawnFlags, '--read-only'] },
+      name,
+    );
+    expect(spawned.code).toBe(0);
+    expect(spawned.json).toMatchObject({
+      session: { scratch: join(hostState, 'sessions', name, 'scratch') },
+    });
+  });
+
   test('ls lists both hosts with a host field and a HOST column', async () => {
     const localName = `l${RUN_ID}ls`;
     const hostName = `r${RUN_ID}ls`;
