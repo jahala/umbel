@@ -56,7 +56,7 @@ ${verbListLines()}
 Exit codes:
   0    Success
   1    Generic error (session dead, tmux failure, session not created,
-       provider has no unattended mode)
+       worker cannot be run unattended or read-only)
   2    Usage error (bad flags, missing required argument, unknown verb, unsupported option)
   69   Host unreachable — a host's command could not run or did not answer
   122  wait provider-error — a provider error on the pane, then stillness

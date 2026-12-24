@@ -116,6 +116,16 @@ export class UnattendedUnsupportedError extends Error {
   }
 }
 
+// A read-only worker is one the operating system holds to it. Where that cannot
+// be done, no worker starts: its caller would take it for one (umbel#92).
+export class ReadOnlyUnavailableError extends Error {
+  override name = 'ReadOnlyUnavailableError';
+
+  constructor(reason: string) {
+    super(`No read-only worker started: ${reason}`);
+  }
+}
+
 // A CLI with no credentials opens on its sign-in screen and waits for a person
 // there, so every wait on it would run to its deadline (umbel#105). The screen
 // can also carry the reason authentication failed (umbel#166).
@@ -276,6 +286,7 @@ const WIRE_ERRORS: Record<string, abstract new (...args: never[]) => Error> = {
   TurnFailedError,
   AllowedToolsUnsupportedError,
   UnattendedUnsupportedError,
+  ReadOnlyUnavailableError,
   ProviderNotSignedInError,
   SessionNotCreatedError,
   ModelUnknownError,

@@ -46,7 +46,7 @@ Lifecycle: spawn, send, wait, read, then repeat or kill. umbel_send does NOT wai
 
 export const TOOL_DESCRIPTIONS = {
   umbel_spawn:
-    'Start a worker in `cwd`. `unattended` turns off its permission prompts. Pass a secret in `env` as {fromEnv: NAME}. `host`: see umbel_help.',
+    'Start a worker in `cwd`. `unattended`: no permission prompts. `readOnly`: writes only to scratch. Pass a secret in `env` as {fromEnv: NAME}. `host`: see umbel_help.',
   umbel_send:
     'Send a prompt. Returns sinceMtime, to pass to umbel_wait. An error means no turn started.',
   umbel_wait:

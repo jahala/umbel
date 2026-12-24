@@ -235,12 +235,13 @@ describe('spawn --provider opencode --model', () => {
       if ((opts?.timeoutMs ?? 0) < seconds * 1000) throw new Error('did not answer in time');
       return LISTED.join('\n');
     };
-    await checkModel({ exec: { run } }, OpenCodeProvider, {
+    const checked = checkModel({ exec: { run } }, OpenCodeProvider, {
       bin: 'opencode',
       model: 'opencode/big-pickle',
       cwd: '/',
       env: {},
     });
+    await expect(checked).resolves.toBeUndefined();
   });
 
   test('umbel spawn exits 2 naming the model and the listed ids, with no session', async () => {

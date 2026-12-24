@@ -75,3 +75,15 @@ logs on the machine umbel is built on hold 1,524 calls to them: `prune` and `dif
 none, `logs` one, `actions` three, and `ls` was `status` without a name. The ways to look
 at a worker became one tool with a `view`, `ls` went into `status`, and `prune` stays a
 command. The shown schemas leave out limits, which the server still enforces in words.
+
+## D-14 · The operating system holds a read-only worker to it (24 December 2026)
+
+An auditor told in its prompt to change nothing switched a branch in the conductor's
+own checkout (#92). Each CLI has permission settings of its own, all different, and a
+shell command gets round most of them. So the refusal comes from the system, for every
+provider alike. It was tried with claude 2.1.358, codex 0.154.0, opencode 1.18.18 and
+agy 1.6.4: each finished its turn, with every write to the repository refused.
+
+Reads and the network stay open, which #92 had asked to limit as well. A CLI cannot
+work without the network, and a reader that has to ask before it opens a file outside
+the worktree stops an unattended audit.

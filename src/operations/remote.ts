@@ -211,6 +211,7 @@ export async function spawnOn(host: Host, opts: SpawnOpts): Promise<SpawnResult>
     ...(opts.allowedTools !== undefined ? [`--allowed-tools=${opts.allowedTools}`] : []),
     ...(opts.permissionMode !== undefined ? [`--permission-mode=${opts.permissionMode}`] : []),
     ...(opts.unattended === true ? ['--unattended'] : []),
+    ...(opts.readOnly === true ? ['--read-only'] : []),
     ...envFlags(opts.workerEnv, host),
   ];
   const result = await call(d, host, ['spawn', ...flags], SpawnAnswer, SPAWN_CALL_TIMEOUT_MS);

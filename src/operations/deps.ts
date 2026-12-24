@@ -1,3 +1,4 @@
+import * as confine from '../adapters/confine.ts';
 import * as exec from '../adapters/exec.ts';
 import * as fsState from '../adapters/fs-state.ts';
 import * as git from '../adapters/git.ts';
@@ -22,6 +23,7 @@ export const defaultDeps = {
   launchFiles,
   procs,
   git,
+  confine,
   hostState,
   hostExec,
 };

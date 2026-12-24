@@ -90,6 +90,19 @@ function makeWorkflowOpts(
 // ---------------------------------------------------------------------------
 
 describe('workflow', () => {
+  // A directory that holds the home directory cannot be closed to a worker, so
+  // the refusal says the option reached the spawn (umbel#92).
+  test('readOnly asks for a read-only worker', async () => {
+    const env = await setup();
+    const file = join(tmpDir, 'read-only.yaml');
+    await writeFile(
+      file,
+      'workers:\n  a: { cwd: "/", readOnly: true }\nsteps:\n  - { run: a, prompt: hi }\n',
+    );
+    const { failedStep } = await runWorkflow(makeWorkflowOpts(env, file));
+    expect(failedStep?.reason).toMatch(/read-only/);
+  });
+
   test('two-step sequential workflow (needs) runs step1 then step2', async () => {
     const env = await setup();
     const step1 = sessionTag('s1');

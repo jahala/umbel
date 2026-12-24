@@ -19,7 +19,7 @@ umbel --version                  Show version (0.0.1)
 | Code | Meaning |
 |------|---------|
 | 0 | Success |
-| 1 | It failed: the session is dead or unknown, tmux did not start the worker, no turn began, the provider has no unattended mode |
+| 1 | It failed: the session is dead or unknown, tmux did not start the worker, no turn began, the worker cannot be run unattended or read-only |
 | 2 | It was refused as asked: an unknown verb, flag or extra argument, a missing value, a duration that does not parse, an option the provider would ignore, the name of a running worker |
 | 69 | Host unreachable — a host's command could not run, did not answer in time, or answered with something that is not umbel's (`HostUnreachableError`). Any verb on a session that runs on a host can return it. |
 | 122 | `wait` provider-error — a provider error on the pane, then stillness |
@@ -50,7 +50,7 @@ Every verb answers `umbel <verb> --help` with its own page. The sections below a
 Create a named tmux session running a provider CLI interactively. The session is registered in `~/.umbel/sessions/<name>/meta.json` and appears in tmux as `umbel-<name>`.
 
 ```
-umbel spawn [--name NAME] [--cwd PATH] [--provider PROVIDER] [--model MODEL] [--unattended] [flags...]
+umbel spawn [--name NAME] [--cwd PATH] [--provider PROVIDER] [--model MODEL] [--unattended] [--read-only] [flags...]
 ```
 
 **Flags**
@@ -64,6 +64,7 @@ umbel spawn [--name NAME] [--cwd PATH] [--provider PROVIDER] [--model MODEL] [--
 | `--allowed-tools TOOLS` | unset | Comma-separated tools the worker may use without a prompt. **Claude only**: any other provider refuses it (exit 2). Also accepted as `--allowedTools`. |
 | `--permission-mode MODE` | unset | A specific permission posture. Claude takes any of its modes (`default`, `acceptEdits`, `bypassPermissions`, `plan`), codex takes `bypassPermissions`, and the others refuse it (exit 2). When nobody is watching, use `--unattended`. An explicit mode wins over it. |
 | `--unattended` | off | Nobody is there to answer: the provider raises no prompt. It maps to claude `permissions.defaultMode=bypassPermissions`, codex `--dangerously-bypass-approvals-and-sandbox`, gemini `--approval-mode yolo --skip-trust`, opencode `--auto` and agy `--dangerously-skip-permissions`. What keeps such a worker safe is around it: a disposable worktree, and a check on its work before it leaves. |
+| `--read-only` | off | The operating system refuses the worker's writes, except in its scratch directory, temporary directories and the places CLIs keep their own state. See [Read-only workers](#read-only-workers). |
 | `--env KEY=VALUE`, `--env KEY` | — | Give the worker a variable (repeatable). `KEY=VALUE` sets it; a bare `KEY` passes umbel's own `$KEY` by name, which keeps a secret's value off every command line. Wins over what the worker inherits (see [Worker environment](#worker-environment)). Not persisted to `meta.json`. |
 | `--host HOST` | `local` | Run the worker on a host added with [`umbel host add`](#host). Every later verb follows the session there. A host takes `--env KEY` only; `--env KEY=VALUE` is refused (exit 2), since the value could only reach the host on a command line. |
 | `--json` | off | Print `{session}` as one JSON object: the session as `meta.json` records it, on the host it runs on. |
@@ -79,6 +80,20 @@ Before returning, `spawn` waits for the worker to be ready and dismisses the pro
 An opencode worker is launched with `OPENCODE_DISABLE_AUTOUPDATE=1`. opencode's autoupdate check runs after launch and opens a modal that holds the keyboard until it is answered; a prompt sent while it is up lands on the modal and no turn starts (umbel#116).
 
 `--provider` is only valid on `spawn` and `-p`. For `send`, `wait`, `read`, `kill`, `status`, `ls`, `attach`, `capture`, and `logs`, the provider is looked up automatically from `meta.json` — no `--provider` flag is accepted.
+
+#### Read-only workers
+
+`--read-only` is for a worker that judges or plans. It can read everything you can. A write to the repository fails with the system's own error (`Operation not permitted` on a Mac, `Read-only file system` on Linux), whether a file tool, a shell command or a program that command started makes it. The repository means every worktree of it and its git directory, so `git checkout`, `git commit` and `git branch` are refused too.
+
+| The worker may write in | Which is |
+|---|---|
+| Its scratch directory | `$UMBEL_SCRATCH` in the worker, `scratch` in `spawn --json` and `status --json`. It goes when the session's record goes. |
+| Temporary directories | `/tmp`, `/var/tmp`, `$TMPDIR` |
+| Where CLIs keep their own state | names in the home directory that begin with a dot, `~/Library`, umbel's state, and any directory `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or an `XDG_*_HOME` variable names |
+
+Everything else is closed, your other projects included. Two things are outside it. A new file directly in the home directory can still be made, because CLIs replace their settings there. And only writes to disk are refused, so the worker can still push a branch or call an API with the credentials it finds.
+
+It works alike for claude, codex, opencode and agy, and it does not turn off permission prompts, so add `--unattended` when nobody is watching. `spawn` refuses (exit 1) when it cannot keep the promise: gemini, which reads its hooks from the directory it works in; a directory that holds your home directory; and a system without the tool. A Mac has the tool. Linux needs [bubblewrap](https://github.com/containers/bubblewrap), and Ubuntu 24.04 also has to allow it user namespaces. `umbel -p --name N --read-only` refuses (exit 2) to continue a session that was started without it.
 
 **Examples**
 
@@ -102,7 +117,7 @@ umbel spawn --name helper --provider opencode --cwd ./worktrees/help --model oll
 umbel spawn --name helper --provider opencode --cwd ./worktrees/help --model openrouter/deepseek/deepseek-v4-flash --env OPENROUTER_API_KEY
 
 # An agy (Antigravity CLI) auditor, driven over its stream-json print mode
-umbel spawn --name auditor --provider agy --cwd ./worktrees/audit --model gemini-3.1-pro-high --unattended
+umbel spawn --name auditor --provider agy --cwd ./worktrees/audit --model gemini-3.1-pro-high --unattended --read-only
 
 # Pass env vars to the worker (repeatable): a value, or a name umbel reads from its own environment
 umbel spawn --name fixer --provider codex --env HTTPS_PROXY=http://proxy:8080 --env GH_TOKEN
@@ -753,7 +768,7 @@ If `PROMPT` is omitted and stdin is not a TTY, the prompt is read from stdin.
 | `--cwd PATH` | `$PWD` | Working directory. |
 | `--provider claude\|codex\|gemini\|opencode\|agy` | `claude` | Which CLI to launch. Unknown values → exit 2 with a message listing valid providers. |
 | `--model MODEL` | provider default | Free-form model string passed to the provider. Each provider validates its own model names at launch time. For `opencode`, a model `opencode models` does not list is refused (exit 2) before a worker exists. |
-| `--allowed-tools`, `--permission-mode`, `--unattended`, `--host` | — | As for [`spawn`](#spawn). |
+| `--allowed-tools`, `--permission-mode`, `--unattended`, `--read-only`, `--host` | — | As for [`spawn`](#spawn). |
 | `--env KEY=VALUE`, `--env KEY` | — | Give the worker a variable (repeatable), as for [`spawn`](#worker-environment). |
 | `--output-format text\|json` | `text` | `json` emits `{"text": "...", "sessionName": "..."}`. |
 | `--timeout DURATION` | unset (30m default from wait layer) | Maximum wait time. Exit 124 on expiry. |

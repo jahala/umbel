@@ -50,6 +50,35 @@ export async function repoRoot(path: string): Promise<string | null> {
   return first.slice('worktree '.length);
 }
 
+// A read-only worker is closed out of what this lists, so a list that came back
+// short would leave a door open. It waits longer than a status call does.
+const REPO_PATHS_TIMEOUT_MS = 30_000;
+
+// Every place a write could change the repository `path` is in: each of its
+// worktrees, and the git directory they share, which holds the HEAD and index
+// of a linked worktree too. Empty outside a git repository. Throws when git
+// cannot say.
+export async function repoPaths(path: string): Promise<string[]> {
+  // The message read below is a translated one in other locales.
+  const opts = { env: { ...process.env, LC_ALL: 'C' }, timeoutMs: REPO_PATHS_TIMEOUT_MS };
+  const git = ['git', '--no-optional-locks', '-C', path];
+  try {
+    const [trees, common] = await Promise.all([
+      run([...git, 'worktree', 'list', '--porcelain'], opts),
+      run([...git, 'rev-parse', '--path-format=absolute', '--git-common-dir'], opts),
+    ]);
+    const worktrees = trees
+      .split('\n')
+      .filter((line) => line.startsWith('worktree '))
+      .map((line) => line.slice('worktree '.length));
+    return [...worktrees, common.trim()];
+  } catch (err) {
+    // A worktree whose repository has moved says "not a git repository: <path>".
+    if (err instanceof Error && /not a git repository \(or any/.test(err.message)) return [];
+    throw err;
+  }
+}
+
 // The commit HEAD points at, or null in a repository with no commit yet.
 // Recorded at spawn as the base a later status measures the worker's commits
 // and diff against (umbel#153). Full object id, so a caller can compare it

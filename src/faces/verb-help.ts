@@ -93,6 +93,11 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
         description: 'No human present: suppress every prompt the provider would raise.',
       },
       {
+        field: 'readOnly',
+        description:
+          'The system refuses every write but to $UMBEL_SCRATCH, temp files and CLI state.',
+      },
+      {
         field: 'env',
         arg: 'KEY[=VALUE]',
         description: 'Worker variable, repeatable. A bare KEY passes yours by name.',
@@ -109,7 +114,7 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
       { code: 0, meaning: 'The worker started and is ready.' },
       {
         code: 1,
-        meaning: 'The worker was not created, or the provider has no unattended mode.',
+        meaning: 'The worker was not created, or cannot be run unattended or read-only.',
       },
       { code: 2, meaning: 'Usage error: bad flags, unknown provider, unsupported option.' },
       { code: 126, meaning: 'The CLI needs a person to sign in on this machine.' },
