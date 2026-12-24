@@ -291,16 +291,20 @@ export async function ensureGlobalHooks(env: Env = {}): Promise<HookScripts> {
 // opencode 1.18.18 loads each {plugin,plugins}/*.{ts,js} under its global config
 // directory at launch, so one file serves every state root and the user's
 // opencode.jsonc is never read or written (umbel#53, umbel#124). Written on
-// every spawn, so the plugin is always this umbel's.
+// every spawn, so the plugin is always this umbel's. Answers whether opencode has
+// had none until now.
 export async function installGlobalPlugin(
   spec: { fileName: string; content: string },
   env: Env = {},
-): Promise<void> {
+): Promise<boolean> {
   const configHome =
     env.XDG_CONFIG_HOME ??
     process.env.XDG_CONFIG_HOME ??
     join(env.HOME ?? process.env.HOME ?? homedir(), '.config');
   const pluginDir = join(configHome, 'opencode', 'plugin');
   await mkdir(pluginDir, { recursive: true });
-  await writeFile(join(pluginDir, spec.fileName), spec.content, 'utf8');
+  const path = join(pluginDir, spec.fileName);
+  const isNew = !(await Bun.file(path).exists());
+  await writeFile(path, spec.content, 'utf8');
+  return isNew;
 }

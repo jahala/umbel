@@ -19,6 +19,7 @@ import { checkModel } from './check-model.ts';
 import { readDeathCause } from './death-record.ts';
 import type { Deps } from './deps.ts';
 import { defaultDeps } from './deps.ts';
+import { runProviderCommand } from './provider-command.ts';
 import { type SignInScreen, watchStartup } from './startup.ts';
 
 export interface SpawnOpts {
@@ -45,6 +46,8 @@ export interface SpawnResult {
 
 // A fake CLI for a provider with no ready screen has nothing to say it is up.
 const FAKE_WARM_UP_MS = 800;
+// A download over a slow line.
+const SETTLE_TIMEOUT_MS = 60_000;
 
 // Starts a worker and returns once it is there to talk to. Everything that can
 // be refused is refused before anything is created, and a start that fails takes
@@ -109,8 +112,14 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
     await checkModel(d, provider, { bin, model: opts.model, cwd, env: workerEnv });
   }
 
-  if (provider.globalPlugin !== undefined) {
-    await d.hooks.installGlobalPlugin(provider.globalPlugin, env);
+  const plugin = provider.globalPlugin;
+  if (plugin !== undefined && (await d.hooks.installGlobalPlugin(plugin, env))) {
+    // Without it the worker starts all the same, only slowly.
+    await runProviderCommand(d, provider, plugin.settle(bin), {
+      cwd,
+      env: workerEnv,
+      timeoutMs: SETTLE_TIMEOUT_MS,
+    }).catch(() => undefined);
   }
 
   // The launch wrapper takes the worker's environment from this buffer and

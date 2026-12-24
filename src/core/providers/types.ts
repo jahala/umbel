@@ -314,6 +314,9 @@ export interface AgentProvider extends TranscriptReader {
   readonly globalPlugin?: {
     readonly fileName: string;
     readonly content: string;
+    // Run once when the plugin is new, before a worker is: a short command that
+    // has the CLI install what a plugin needs.
+    settle(bin: string): readonly string[];
   };
 
   // Optional: the worker speaks a line protocol on its pane instead of drawing

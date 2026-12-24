@@ -61,5 +61,8 @@ export const OpenCodeProvider: AgentProvider = {
   globalPlugin: {
     fileName: 'opencode-stop.ts',
     content: PLUGIN_SOURCE,
+    // opencode 1.18.18 fetches a plugin's dependencies the first time it meets
+    // one. Its TUI takes a minute over that, blank and deaf to what is typed.
+    settle: (bin) => [bin, 'models'],
   },
 };

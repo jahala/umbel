@@ -130,4 +130,30 @@ describe('umbel spawn --provider opencode', () => {
     expect(await readFile(cfgPath, 'utf8')).toBe(CONFIG);
     expect(await readFile(pluginPath, 'utf8')).toBe(PLUGIN_SOURCE);
   });
+
+  // opencode installs a new plugin's dependencies the first time it runs. Its
+  // full-screen app takes a minute over that, on a blank screen, and drops what
+  // is typed meanwhile; `opencode models` takes seconds.
+  test('a plugin that is new is settled by a short command before the worker starts', async () => {
+    const { env, cwd } = await setup(CONFIG);
+    const calls = join(tmpDir, 'calls');
+    const record = ['--env', `FAKE_OPENCODE_MODELS_CALLS=${calls}`];
+
+    const first = await runCli([...spawnArgs(sessionName('e'), cwd), ...record], env);
+    expect(first).toMatchObject({ code: 0, stderr: '' });
+    expect(await readFile(calls, 'utf8')).toBe('called\n');
+
+    const second = await runCli([...spawnArgs(sessionName('f'), cwd), ...record], env);
+    expect(second).toMatchObject({ code: 0, stderr: '' });
+    expect(await readFile(calls, 'utf8')).toBe('called\n');
+  });
+
+  test('a plugin that cannot be settled does not stop the spawn', async () => {
+    const { env, cwd } = await setup(CONFIG);
+    const name = sessionName('g');
+    const failing = ['--env', 'FAKE_OPENCODE_MODELS_EXIT=1'];
+
+    expect(await runCli([...spawnArgs(name, cwd), ...failing], env)).toMatchObject({ code: 0 });
+    expect(await hasSession(name, env)).toBe(true);
+  });
 });
