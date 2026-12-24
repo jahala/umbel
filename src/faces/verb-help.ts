@@ -303,7 +303,9 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
       { field: 'name', arg: 'NAME', description: 'Session name; also the first positional.' },
     ],
     mcpOnlyFields: ['head', 'tail', 'section', 'full'],
-    note: 'The MCP tool umbel_read also takes head, tail, section and full to window a long answer.',
+    note:
+      'The MCP tool umbel_read also takes head, tail, section and full to window a long answer, ' +
+      'and a view: actions, diff, screen (capture) or log (logs).',
   },
   actions: {
     summary: 'Digest of what a worker did (tools, files, errors)',

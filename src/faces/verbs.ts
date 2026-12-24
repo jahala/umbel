@@ -103,9 +103,6 @@ export const VerbSchemas = {
     section: z.string().optional(),
     full: z.boolean().optional(),
   }),
-  // actions and diff were MCP tools with schemas written in mcp.ts while the
-  // CLI took the same fields. One schema per concept, so both faces share
-  // these (umbel#66).
   actions: verb({
     name: SessionNameSchema,
   }),
@@ -134,6 +131,17 @@ export const VerbSchemas = {
     command: z.array(z.string().min(1)).optional(),
   }),
 } as const;
+
+// What the MCP tool umbel_read takes: one of five views of a worker, with the
+// fields of the verb behind that view. One tool, since every tool costs every
+// connected agent context before anyone speaks (umbel#85).
+export const ReadToolSchema = VerbSchemas.read
+  .extend({
+    ...VerbSchemas.diff.shape,
+    lines: VerbSchemas.capture.shape.lines.unwrap().optional(),
+    view: z.enum(['answer', 'actions', 'diff', 'screen', 'log']).default('answer'),
+  })
+  .strict();
 
 // What `umbel -p` takes: a spawn's options, the prompt, and how to answer.
 export const PModeSchema = VerbSchemas.spawn

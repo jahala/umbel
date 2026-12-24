@@ -157,19 +157,10 @@ describe('umbel_status', () => {
 });
 
 // ---------------------------------------------------------------------------
-// umbel_ls
+// umbel_status, with no name
 // ---------------------------------------------------------------------------
 
-describe('umbel_ls', () => {
-  test('ls returns array of sessions', async () => {
-    const env = await setup();
-    const tools = await mcpTools(makeToolOpts(env, tmpDir));
-
-    const result = await tools.umbel_ls();
-    const entries = JSON.parse(result.content[0]?.text ?? 'null');
-    expect(Array.isArray(entries)).toBe(true);
-  });
-
+describe('umbel_status with no name', () => {
   // The MCP face is where the fleet listing broke: 278 tombstones in one
   // 130,325-character result, over the client's limit (umbel#70).
   test('live sessions only by default, every session with all', async () => {
@@ -199,7 +190,7 @@ describe('umbel_ls', () => {
 
     const tools = await mcpTools(makeToolOpts(env, tmpDir));
 
-    const listed = JSON.parse((await tools.umbel_ls()).content[0]?.text ?? '[]') as Array<{
+    const listed = JSON.parse((await tools.umbel_status()).content[0]?.text ?? '[]') as Array<{
       name: string;
     }>;
     const listedNames = listed.map((e) => e.name);
@@ -207,17 +198,12 @@ describe('umbel_ls', () => {
     expect(listedNames).not.toContain(gone);
 
     const every = JSON.parse(
-      (await tools.umbel_ls({ all: true })).content[0]?.text ?? '[]',
+      (await tools.umbel_status({ all: true })).content[0]?.text ?? '[]',
     ) as Array<{ name: string; alive: boolean }>;
     expect(every.map((e) => e.name)).toContain(gone);
     expect(every.find((e) => e.name === gone)?.alive).toBe(false);
 
-    // status with no name lists the same set; a named status still answers.
-    const statusAll = JSON.parse((await tools.umbel_status()).content[0]?.text ?? '[]') as Array<{
-      name: string;
-    }>;
-    expect(statusAll.map((e) => e.name)).not.toContain(gone);
-
+    // A named status answers for a dead session too.
     const named = JSON.parse(
       (await tools.umbel_status({ name: gone })).content[0]?.text ?? '[]',
     ) as Array<{ name: string; alive: boolean }>;
@@ -273,7 +259,7 @@ describe('umbel_ls', () => {
 
     const tools = await mcpTools(makeToolOpts(env, tmpDir));
     const listed = JSON.parse(
-      (await tools.umbel_ls({ repo: worktree })).content[0]?.text ?? '[]',
+      (await tools.umbel_status({ repo: worktree })).content[0]?.text ?? '[]',
     ) as Array<{ name: string; repo: string | null }>;
     expect(listed.map((e) => e.name)).toEqual([inRepo]);
     // The filter compares the main worktree, not the worktree the worker runs in.
@@ -329,11 +315,11 @@ describe('umbel_read', () => {
 });
 
 // ---------------------------------------------------------------------------
-// umbel_capture
+// umbel_read: the other views
 // ---------------------------------------------------------------------------
 
-describe('umbel_capture', () => {
-  test('capture returns pane content string', async () => {
+describe('umbel_read views', () => {
+  test('screen is the pane', async () => {
     const env = await setup();
     const name = sessionName('captest');
 
@@ -341,24 +327,66 @@ describe('umbel_capture', () => {
     CREATED.push(name);
 
     const tools = await mcpTools(makeToolOpts(env, tmpDir));
-    const result = await tools.umbel_capture({ name, lines: 10 });
-    // Content is a string (pane text)
+    const result = await tools.umbel_read({ name, view: 'screen', lines: 10 });
     expect(typeof result.content[0]?.text).toBe('string');
   });
-});
 
-// ---------------------------------------------------------------------------
-// umbel_logs
-// ---------------------------------------------------------------------------
+  test('actions is the digest, and diff is what changed between two turns', async () => {
+    const env = await setup();
+    const name = sessionName('views');
+    await recordedSession(name, env);
+    const turn = (prompt: string, id: string, answer: string): string =>
+      [
+        { type: 'user', message: { role: 'user', content: [{ type: 'text', text: prompt }] } },
+        {
+          type: 'assistant',
+          message: {
+            id,
+            role: 'assistant',
+            content: [{ type: 'text', text: answer }],
+            stop_reason: 'end_turn',
+          },
+        },
+      ]
+        .map((entry) => `${JSON.stringify(entry)}\n`)
+        .join('');
+    await hookedTranscript(
+      name,
+      env,
+      turn('one', 'm1', 'same\nold') + turn('two', 'm2', 'same\nnew'),
+    );
+    const tools = await mcpTools(makeToolOpts(env, tmpDir));
+    const view = async (args: Record<string, unknown>): Promise<string> =>
+      (await tools.umbel_read({ name, ...args })).content[0]?.text ?? '';
 
-describe('umbel_logs', () => {
-  test('a session whose hooks have not fired reads empty; one that does not exist is an error', async () => {
+    expect(await view({ view: 'actions' })).toContain('Final message');
+    const diff = await view({ view: 'diff' });
+    expect(diff).toContain('-old');
+    expect(diff).toContain('+new');
+    expect(await view({ view: 'diff', from: -1, to: -1 })).not.toContain('+new');
+  });
+
+  // Ignoring it would answer something other than what was asked.
+  test('a field of another view is refused', async () => {
+    const env = await setup();
+    const name = sessionName('mixed');
+    await recordedSession(name, env);
+    const tools = await mcpTools(makeToolOpts(env, tmpDir));
+    await expect(tools.umbel_read({ name, lines: 5 })).rejects.toThrow('view=answer');
+    const guessed = tools.umbel_read({ name, view: 'screen', tail: 5 });
+    await expect(guessed).rejects.toThrow('view=screen takes name, lines');
+    await expect(tools.umbel_read({ name, view: 'log', full: true })).rejects.toThrow('"full"');
+  });
+
+  test('log is empty before a hook fires, and an unknown session is an error', async () => {
     const env = await setup();
     const name = sessionName('logstest');
     await recordedSession(name, env);
     const tools = await mcpTools(makeToolOpts(env, tmpDir));
-    expect((await tools.umbel_logs({ name })).content[0]?.text).toBe('');
-    await expect(tools.umbel_logs({ name: `${name}x` })).rejects.toThrow('Session not found');
+    expect((await tools.umbel_read({ name, view: 'log' })).content[0]?.text).toBe('');
+    await expect(tools.umbel_read({ name: `${name}x`, view: 'log' })).rejects.toThrow(
+      'Session not found',
+    );
   });
 });
 

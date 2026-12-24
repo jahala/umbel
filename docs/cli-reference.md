@@ -671,7 +671,16 @@ PR=42 umbel run pr-pipeline.yaml
 
 ### mcp
 
-Start an MCP server on stdio. Exposes all supervisor verbs as MCP tools. Tool input schemas are generated from the same zod definitions in `src/faces/verbs.ts` (single source of truth).
+Start an MCP server on stdio. Tool input schemas come from the same zod definitions as the flags, in `src/faces/verbs.ts`. Every tool costs every connected agent context before anyone speaks, so there are seven, and a test holds them to 900 tokens in all:
+
+| Tool | Verbs behind it |
+|---|---|
+| `umbel_spawn`, `umbel_send`, `umbel_wait`, `umbel_kill` | the verb of the same name |
+| `umbel_status` | `status`, and `ls` when no name is given |
+| `umbel_read` | `view`: `answer` (`read`), `actions`, `diff`, `screen` (`capture`), `log` (`logs`) |
+| `umbel_help` | reference by topic |
+
+`prune`, `attach`, `run` and `host` are commands only.
 
 ```
 umbel mcp

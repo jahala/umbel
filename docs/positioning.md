@@ -74,7 +74,8 @@ it valid:
 
 - **Invest in the noun (the worker), not the verb (the orchestration).** A new capability
   must be a per-worker primitive on CLI **and** MCP, composable by the caller — not new
-  workflow syntax. If it can't be that, it probably doesn't belong in umbel.
+  workflow syntax. Over MCP that is a field or a view of a tool there is, before it is a
+  new tool. If it can't be that, it probably doesn't belong in umbel.
 - **Guardrails must be enforced + external + looped** (generate → objective check →
   reject + feedback + retry → halt + escalate), never advisory. umbel's externality is
   what makes its checks credible — the verifier is outside the agent; cross-model
@@ -84,7 +85,7 @@ it valid:
 ## Today (shipped)
 
 `spawn`/`send`/`wait`/`read`/`kill` + `status`/`ls`/`actions`/`diff`/`capture`/`logs`/
-`attach`/`run`/`-p`, on CLI **and** MCP; providers claude/codex/gemini/opencode;
+`attach`/`run`/`-p` on the CLI, and the per-worker ones over MCP in seven tools; providers claude/codex/gemini/opencode;
 hook-based completion + dead-session liveness; structured reads (`actions`/`diff`/
 truncation); custom Anthropic-compatible endpoints (DeepSeek/OpenRouter/local) via env.
 
