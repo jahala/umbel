@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ensureSessionDir, writeMeta } from '../../src/adapters/fs-state.ts';
+import { createSession, writeMeta } from '../../src/adapters/fs-state.ts';
 import { SessionSchema } from '../../src/core/types.ts';
 import { waitFor } from '../../src/operations/wait.ts';
 
@@ -24,7 +24,7 @@ async function workerAtLimit() {
   const tmpDir = await mkdtemp(join(tmpdir(), 'umbel-wait-limit-'));
   const env = { UMBEL_STATE: tmpDir };
   const name = 'limited';
-  await ensureSessionDir(name, env);
+  await createSession(name, env);
   await writeMeta(
     name,
     SessionSchema.parse({
@@ -32,7 +32,6 @@ async function workerAtLimit() {
       cwd: '/tmp',
       anonymous: false,
       createdAt: Date.now(),
-      jsonlPath: null,
       provider: 'claude',
     }),
     env,
@@ -75,7 +74,7 @@ describe('waitFor: a worker on its usage-limit dialog', () => {
       const result = await waitFor({
         name,
         env,
-        defaultTimeoutMs: 5_000,
+        timeoutMs: 5_000,
         deps: { tmux: aliveTmux(limitPane) },
       });
 
@@ -96,7 +95,7 @@ describe('waitFor: a worker on its usage-limit dialog', () => {
       const result = await waitFor({
         name,
         env,
-        defaultTimeoutMs: 5_000,
+        timeoutMs: 5_000,
         deps: { tmux: aliveTmux('❯ Working on it') },
       });
 
@@ -116,7 +115,7 @@ describe('waitFor: a worker on its usage-limit dialog', () => {
       const result = await waitFor({
         name,
         env,
-        defaultTimeoutMs: 5_000,
+        timeoutMs: 5_000,
         deps: { tmux: aliveTmux(warned) },
       });
 
@@ -135,7 +134,7 @@ describe('waitFor: a worker on its usage-limit dialog', () => {
       const result = await waitFor({
         name,
         env,
-        defaultTimeoutMs: 5_000,
+        timeoutMs: 5_000,
         deps: { tmux: scrolledTmux('❯ Allow this command?', limitPane) },
       });
 

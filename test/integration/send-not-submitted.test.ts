@@ -2,10 +2,11 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hasSession, killSession } from '../../src/adapters/tmux.ts';
+import { killSession } from '../../src/adapters/tmux.ts';
 import { runCli } from '../../src/faces/cli.ts';
 import { send } from '../../src/operations/send.ts';
 import { spawn } from '../../src/operations/spawn.ts';
+import { hasSession } from '../support/tmux.ts';
 
 // A codex that never takes the paste leaves `[Pasted Content N chars]` in its
 // input box however often Enter is pressed (jahala/umbel#77). Once the bounded
@@ -46,11 +47,10 @@ async function codexThatNeverTakesThePaste() {
   const { session } = await spawn({
     cwd,
     provider: 'codex',
-    claudeBin: join(import.meta.dir, '../fixtures/fake-codex.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-codex.sh'),
     env: {
       ...env,
       FAKE_CODEX_JSONL_DIR: cwd,
-      FAKE_CODEX_HOOK: join(state, 'hooks', 'stop.sh'),
       FAKE_CODEX_SWALLOW_ENTERS: '99',
       FAKE_CODEX_STDIN_LOG: stdinLog,
     },

@@ -3,8 +3,9 @@ import { realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SessionSchema } from '../../src/core/types.ts';
+import { eventPath } from '../../src/adapters/fs-state.ts';
 import { actions, formatManifest } from '../../src/operations/actions.ts';
+import { hookedTranscript, recordedSession } from '../support/session.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
@@ -23,33 +24,12 @@ async function setupSession(opts: {
   name: string;
   provider: 'claude' | 'codex' | 'gemini';
   jsonlContent?: string;
-  jsonlPath?: string | null;
-}): Promise<{
-  env: Record<string, string | undefined>;
-  jsonlPath: string;
-}> {
+}): Promise<{ env: Record<string, string | undefined> }> {
   tmpDir = await mkdtemp(join(tmpdir(), 'umbel-actions-test-'));
   const env = { UMBEL_STATE: tmpDir };
-
-  const sessionDir = join(tmpDir, 'sessions', opts.name);
-  await mkdir(join(sessionDir, 'events'), { recursive: true });
-
-  const jsonlPath = opts.jsonlPath ?? join(tmpDir, `${opts.name}.jsonl`);
-  if (opts.jsonlContent !== undefined) {
-    await writeFile(jsonlPath, opts.jsonlContent, 'utf8');
-  }
-
-  const meta = SessionSchema.parse({
-    name: opts.name,
-    cwd: '/tmp',
-    provider: opts.provider,
-    anonymous: false,
-    createdAt: Date.now(),
-    jsonlPath: opts.jsonlPath === null ? null : jsonlPath,
-  });
-  await writeFile(join(sessionDir, 'meta.json'), JSON.stringify(meta), 'utf8');
-
-  return { env, jsonlPath };
+  await recordedSession(opts.name, env, { provider: opts.provider });
+  if (opts.jsonlContent !== undefined) await hookedTranscript(opts.name, env, opts.jsonlContent);
+  return { env };
 }
 
 // ---------------------------------------------------------------------------
@@ -57,11 +37,10 @@ async function setupSession(opts: {
 // ---------------------------------------------------------------------------
 
 describe('actions operation', () => {
-  test('returns "(no transcript yet)" when jsonlPath is null', async () => {
+  test('returns "(no transcript yet)" when no hook has named one', async () => {
     const { env } = await setupSession({
       name: 'sess1',
       provider: 'claude',
-      jsonlPath: null,
     });
     const out = await actions({ name: 'sess1', env });
     expect(out).toBe('(no transcript yet)');
@@ -241,100 +220,17 @@ describe('actions operation', () => {
     expect(out).not.toContain('Bash:');
     expect(out).toContain('Hello!');
   });
-
-  // ---------------------------------------------------------------------------
-  // Regression: meta.jsonlPath=null + events/transcript-path written
-  // ---------------------------------------------------------------------------
-  //
-  // After Stop fires for the first time, stop.sh writes events/transcript-path
-  // with the real JSONL location captured from the hook payload. meta.json's
-  // jsonlPath remains null because nobody writes it until something explicitly
-  // resolves+persists. Operations that read session.jsonlPath directly will
-  // see null and return "(no transcript yet)" even though the data IS
-  // available via the fallback chain (resolveJsonlPath handles this).
-  //
-  // Discovered by live test of umbel_actions against a fresh claude session.
-
-  test('meta.jsonlPath=null + events/transcript-path → reads JSONL via fallback (not "(no transcript yet)")', async () => {
-    // Build the JSONL on disk first so we can reference its path.
-    const jsonl = [
-      JSON.stringify({
-        type: 'user',
-        message: { role: 'user', content: [{ type: 'text', text: 'q' }] },
-      }),
-      JSON.stringify({
-        type: 'assistant',
-        message: {
-          role: 'assistant',
-          content: [{ type: 'text', text: 'Hello from fallback path.' }],
-          stop_reason: 'end_turn',
-        },
-      }),
-    ].join('\n');
-
-    // Manual setup — bypass setupSession because we need jsonlPath=null
-    // in meta AND a separate transcript file at a known location.
-    tmpDir = await mkdtemp(join(tmpdir(), 'umbel-actions-fallback-'));
-    const env = { UMBEL_STATE: tmpDir };
-    const name = 'sess6';
-    const sessionDir = join(tmpDir, 'sessions', name);
-    await mkdir(join(sessionDir, 'events'), { recursive: true });
-
-    const transcriptPath = join(tmpDir, `${name}.jsonl`);
-    await writeFile(transcriptPath, jsonl, 'utf8');
-
-    // events/transcript-path mirrors what stop.sh writes (just the path string).
-    await writeFile(join(sessionDir, 'events', 'transcript-path'), transcriptPath, 'utf8');
-
-    // meta.json has jsonlPath: null — the bug case.
-    const meta = SessionSchema.parse({
-      name,
-      cwd: '/tmp',
-      provider: 'claude',
-      anonymous: false,
-      createdAt: Date.now(),
-      jsonlPath: null,
-    });
-    await writeFile(join(sessionDir, 'meta.json'), JSON.stringify(meta), 'utf8');
-
-    const out = await actions({ name, env });
-
-    // Pre-fix this returned "(no transcript yet)". Post-fix it resolves the
-    // path via events/transcript-path and returns the actual manifest.
-    expect(out).not.toContain('(no transcript yet)');
-    expect(out).toContain('## Worker actions (1 turn)');
-    expect(out).toContain('Hello from fallback path.');
-  });
 });
 
-// ---------------------------------------------------------------------------
-// Regression (umbel#68): a codex worker has no transcript-path before its
-// first Stop hook fires. Its rollout is created when the first turn starts,
-// under $CODEX_HOME/sessions/<yyyy>/<mm>/<dd>/, and discovery must find it.
-// ---------------------------------------------------------------------------
-
-describe('actions operation — codex rollout discovery', () => {
-  test('finds the rollout of a codex session with no stop yet', async () => {
+// umbel#68: a codex worker in its first turn has fired no stop. Its start event
+// has named its rollout, in a home that every codex worker writes to.
+describe('actions operation: a codex worker with no stop yet', () => {
+  test('reads its own rollout while another worker in the same cwd has a newer one', async () => {
     tmpDir = await mkdtemp(join(tmpdir(), 'umbel-actions-codex-'));
     const env = { UMBEL_STATE: tmpDir };
     const name = 'mid-turn';
-    const cwd = join(tmpDir, 'work');
-    await mkdir(cwd, { recursive: true });
-
-    const sessionDir = join(tmpDir, 'sessions', name);
-    await mkdir(join(sessionDir, 'events'), { recursive: true });
-    const meta = SessionSchema.parse({
-      name,
-      cwd,
-      provider: 'codex',
-      anonymous: false,
-      createdAt: Date.now() - 60_000,
-      jsonlPath: null,
-    });
-    await writeFile(join(sessionDir, 'meta.json'), JSON.stringify(meta), 'utf8');
-
-    // codex keys the rollout to the resolved cwd, not the path umbel was given.
-    const realCwd = realpathSync(cwd);
+    const realCwd = realpathSync(tmpDir);
+    await recordedSession(name, env, { provider: 'codex', cwd: tmpDir });
     const rolloutDir = join(tmpDir, 'codex-home', 'sessions', '2026', '10', '22');
     await mkdir(rolloutDir, { recursive: true });
     const rollout = [
@@ -370,7 +266,23 @@ describe('actions operation — codex rollout discovery', () => {
         payload: { type: 'task_complete', turn_id: 't1', last_agent_message: 'tests pass' },
       }),
     ].join('\n');
-    await writeFile(join(rolloutDir, 'rollout-2026-10-22T10-00-00-r1.jsonl'), rollout, 'utf8');
+    const mine = join(rolloutDir, 'rollout-2026-10-22T10-00-00-r1.jsonl');
+    await writeFile(mine, rollout, 'utf8');
+    await writeFile(eventPath(name, 'transcript-path', env), mine, 'utf8');
+    await Bun.sleep(20);
+    const otherWorker = [
+      JSON.stringify({
+        timestamp: '2026-10-22T10:00:04.000Z',
+        type: 'session_meta',
+        payload: { id: 'r2', cwd: realCwd, originator: 'codex-tui', cli_version: '0.154.0' },
+      }),
+      JSON.stringify({
+        timestamp: '2026-10-22T10:00:05.000Z',
+        type: 'event_msg',
+        payload: { type: 'task_complete', turn_id: 't9', last_agent_message: 'other worker' },
+      }),
+    ].join('\n');
+    await writeFile(join(rolloutDir, 'rollout-2026-10-22T10-00-04-r2.jsonl'), otherWorker, 'utf8');
 
     const out = await actions({ name, env });
 
@@ -378,6 +290,7 @@ describe('actions operation — codex rollout discovery', () => {
     expect(out).toContain('exec_command×1');
     expect(out).toContain('bun test');
     expect(out).toContain('tests pass');
+    expect(out).not.toContain('other worker');
   });
 });
 

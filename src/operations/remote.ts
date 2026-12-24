@@ -1,22 +1,20 @@
+import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { cloudWorkerEnv } from '../core/cloud-secrets.ts';
+import type { Env } from '../core/env.ts';
 import { HostUnreachableError, SessionNotFoundError, UmbelUsageError } from '../core/errors.ts';
 import { type CloudHost, type Host, LOCAL_HOST, type RemoteHost } from '../core/host.ts';
 import { generateSessionName } from '../core/id.ts';
 import type { ActionManifest } from '../core/providers/types.ts';
-import {
-  type EnvValue,
-  SessionNameSchema,
-  SessionSchema,
-  type WaitCondition,
-} from '../core/types.ts';
-import { WAIT_REASONS } from '../core/wait-reasons.ts';
+import { type EnvValue, SessionNameSchema, SessionSchema } from '../core/types.ts';
+import type { WaitCondition } from '../core/wait.ts';
+import { isMet, WAIT_REASONS } from '../core/wait-reasons.ts';
 import { type ActionsOpts, actions, actionsManifest, describeActions } from './actions.ts';
 import { type CaptureOpts, type CaptureResult, capture } from './capture.ts';
 import type { Deps } from './deps.ts';
 import { defaultDeps } from './deps.ts';
 import { type DiffOpts, diff } from './diff.ts';
-import { type KillManyOpts, type KillResult, killMany } from './kill.ts';
+import { KILL_OUTCOMES, type KillManyOpts, type KillResult, killMany } from './kill.ts';
 import { type LogsOpts, logs } from './logs.ts';
 import { type PruneOpts, type PruneResult, prune } from './prune.ts';
 import { type ReadOpts, type ReadResult, read } from './read.ts';
@@ -24,7 +22,8 @@ import { checkSelection } from './select.ts';
 import { type SendOpts, type SendResult, send } from './send.ts';
 import { type SpawnOpts, type SpawnResult, spawn } from './spawn.ts';
 import { type StatusEntry, type StatusOpts, status } from './status.ts';
-import { DEFAULT_WAIT_TIMEOUT_MS, type WaitOpts, type WaitResult, waitFor } from './wait.ts';
+import { DEFAULT_WAIT_TIMEOUT_MS, type WaitOpts, waitFor } from './wait.ts';
+import type { WaitResult } from './wait-result.ts';
 
 // ---------------------------------------------------------------------------
 // remote — umbel's verbs on another host
@@ -37,8 +36,6 @@ import { DEFAULT_WAIT_TIMEOUT_MS, type WaitOpts, type WaitResult, waitFor } from
 // its own box, named after it, so a call reaches one session's box; an exec
 // host is one umbel for all its sessions.
 
-type Env = Record<string, string | undefined>;
-
 export interface RemoteTarget {
   host: RemoteHost;
   // The session's name on the host.
@@ -50,7 +47,7 @@ export interface RemoteTarget {
 const SPAWN_CALL_TIMEOUT_MS = 180_000;
 // The longest one wait round runs on the host before the caller's loop asks
 // again. A dropped round then costs at most this much.
-export const WAIT_ROUND_MS = 50_000;
+const WAIT_ROUND_MS = 50_000;
 // Room past a round's own deadline for the host's wait to settle and answer:
 // its deadline grace, the handback settle window and the command's start-up.
 const WAIT_ROUND_SLACK_MS = 15_000;
@@ -58,7 +55,7 @@ const WAIT_ROUND_SLACK_MS = 15_000;
 // idle timeout or it can never settle idle.
 const IDLE_ROUND_MARGIN_MS = 10_000;
 // Rounds the host may drop in a row before the wait reports it unreachable.
-export const MAX_DROPPED_ROUNDS = 2;
+const MAX_DROPPED_ROUNDS = 2;
 const DROPPED_ROUND_PAUSE_MS = 1000;
 // A deadline closer than this is not worth another round.
 const MIN_ROUND_MS = 1000;
@@ -68,7 +65,7 @@ const MIN_ROUND_MS = 1000;
 // the local operation's, since both ends run the same umbel.
 // ---------------------------------------------------------------------------
 
-const SpawnAnswer = z.object({ session: SessionSchema, jsonlPath: z.string() });
+const SpawnAnswer = z.object({ session: SessionSchema });
 const SendAnswer = z.object({ sinceMtime: z.number() });
 const WaitAnswer = z.object({
   reason: z.enum(WAIT_REASONS),
@@ -78,7 +75,6 @@ const WaitAnswer = z.object({
   paneSnapshot: z.string().optional(),
   runningCommands: z.array(z.object({ pid: z.number(), command: z.string() })).optional(),
   usage: z.object({}).passthrough().optional(),
-  notificationSince: z.number().optional(),
 });
 const ReadAnswer = z.object({ text: z.string(), usage: z.object({}).passthrough().optional() });
 const TextAnswer = z.object({ text: z.string() });
@@ -107,7 +103,7 @@ const StatusAnswer = z.array(
 const KillAnswer = z.array(
   z.object({
     name: z.string(),
-    outcome: z.enum(['killed', 'already-dead', 'not-found', 'failed']),
+    outcome: z.enum(KILL_OUTCOMES),
     error: z.string().optional(),
   }),
 );
@@ -269,7 +265,7 @@ export async function spawnOn(host: Host, opts: SpawnOpts): Promise<SpawnResult>
 // The verbs on one session
 // ---------------------------------------------------------------------------
 
-export async function remoteSend(t: RemoteTarget, opts: SendOpts): Promise<SendResult> {
+async function remoteSend(t: RemoteTarget, opts: SendOpts): Promise<SendResult> {
   return await call(
     depsOf(opts.deps),
     t,
@@ -279,19 +275,22 @@ export async function remoteSend(t: RemoteTarget, opts: SendOpts): Promise<SendR
 }
 
 // The flags a host's wait takes for a condition. A host waits on stop, a file
-// or a pattern; a composed condition stays local.
-function untilFlags(condition: WaitCondition | undefined, t: RemoteTarget): string[] {
-  if (condition === undefined) return [];
-  if (condition.kind === 'stop' && condition.session === t.session) {
-    return [`--since=${condition.sinceMtime}`];
+// or a pattern; a composed condition stays local. The caller's --since goes
+// along whatever it waits on.
+function untilFlags(condition: WaitCondition, t: RemoteTarget): string[] {
+  if (condition === 'stop') return [];
+  if ('file' in condition) {
+    if (!isAbsolute(condition.file)) {
+      throw new UmbelUsageError(
+        `A wait on host '${t.host.name}' needs the file's full path there; got '${condition.file}'.`,
+      );
+    }
+    return ['--until=file', `--file=${condition.file}`];
   }
-  if (condition.kind === 'file') return ['--until=file', `--file=${condition.path}`];
-  if (condition.kind === 'pattern' && condition.session === t.session) {
-    return ['--until=pattern', `--pattern=${condition.regex}`];
-  }
+  if ('pattern' in condition) return ['--until=pattern', `--pattern=${condition.pattern}`];
   throw new UmbelUsageError(
-    `A wait on host '${t.host.name}' takes until stop, file or pattern on its own session; ` +
-      `this ${condition.kind} condition runs only locally.`,
+    `A wait on host '${t.host.name}' takes stop, a file or a pattern; ` +
+      `${Object.keys(condition)[0]} runs only locally.`,
   );
 }
 
@@ -299,22 +298,18 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 
 // A loop of bounded rounds until the caller's own deadline. Each round is one
 // wait on the host carrying the caller's --since, so a stop that lands between
-// rounds is still newer than the baseline. A dropped round costs one round:
+// rounds is still newer than the baseline; a prompt that lands between them is
+// still unreported there, and the next round settles on it. A dropped round
+// costs one round:
 // the wait ends unreachable only when the host drops more than
 // MAX_DROPPED_ROUNDS in a row, or the deadline passes while it is down.
 export async function remoteWait(t: RemoteTarget, opts: WaitOpts): Promise<WaitResult> {
   const d = depsOf(opts.deps);
-  const deadline = Date.now() + (opts.defaultTimeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS);
-  const since =
-    opts.condition === undefined && opts.sinceMtime !== undefined
-      ? [`--since=${opts.sinceMtime}`]
-      : [];
-  const until = untilFlags(opts.condition, t);
+  const deadline = Date.now() + (opts.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS);
+  const since = opts.sinceMtime !== undefined ? [`--since=${opts.sinceMtime}`] : [];
+  const until = untilFlags(opts.condition ?? 'stop', t);
   const idle = opts.idleTimeoutMs !== undefined ? [`--idle-timeout=${opts.idleTimeoutMs}ms`] : [];
   const roundMs = Math.max(WAIT_ROUND_MS, (opts.idleTimeoutMs ?? 0) + IDLE_ROUND_MARGIN_MS);
-  // The prompt baseline the last round ended with. Each round after the first
-  // passes it on, so a prompt that lands between two rounds still settles input.
-  let notified = opts.notificationSince;
   let dropped = 0;
   for (;;) {
     if (opts.signal?.aborted === true) return { stopped: false, reason: 'aborted' };
@@ -323,20 +318,11 @@ export async function remoteWait(t: RemoteTarget, opts: WaitOpts): Promise<WaitR
       const answer = await call(
         d,
         t,
-        [
-          'wait',
-          t.session,
-          `--timeout=${round}ms`,
-          ...since,
-          ...until,
-          ...idle,
-          ...(notified !== undefined ? [`--notified-since=${notified}`] : []),
-        ],
+        ['wait', t.session, `--timeout=${round}ms`, ...since, ...until, ...idle],
         WaitAnswer,
         round + WAIT_ROUND_SLACK_MS,
       );
       dropped = 0;
-      notified = answer.notificationSince ?? notified;
       if (answer.reason !== 'timeout' || deadline - Date.now() < MIN_ROUND_MS) {
         return waitResultOf(answer);
       }
@@ -352,25 +338,22 @@ export async function remoteWait(t: RemoteTarget, opts: WaitOpts): Promise<WaitR
 function waitResultOf(answer: z.infer<typeof WaitAnswer>): WaitResult {
   const { reason, ...rest } = answer;
   return {
-    stopped: reason === 'stop' || reason === 'file' || reason === 'pattern',
+    stopped: isMet(reason),
     reason,
     ...(rest as Omit<WaitResult, 'stopped' | 'reason'>),
   };
 }
 
-export async function remoteRead(t: RemoteTarget, opts: ReadOpts): Promise<ReadResult> {
+async function remoteRead(t: RemoteTarget, opts: ReadOpts): Promise<ReadResult> {
   const answer = await call(depsOf(opts.deps), t, ['read', t.session], ReadAnswer);
   return answer as ReadResult;
 }
 
-export async function remoteActionsManifest(
-  t: RemoteTarget,
-  opts: ActionsOpts,
-): Promise<ActionManifest> {
+async function remoteActionsManifest(t: RemoteTarget, opts: ActionsOpts): Promise<ActionManifest> {
   return await call(depsOf(opts.deps), t, ['actions', t.session], ManifestAnswer);
 }
 
-export async function remoteDiff(t: RemoteTarget, opts: DiffOpts): Promise<string> {
+async function remoteDiff(t: RemoteTarget, opts: DiffOpts): Promise<string> {
   const range = [
     ...(opts.from !== undefined ? [`--from=${opts.from}`] : []),
     ...(opts.to !== undefined ? [`--to=${opts.to}`] : []),
@@ -378,16 +361,16 @@ export async function remoteDiff(t: RemoteTarget, opts: DiffOpts): Promise<strin
   return (await call(depsOf(opts.deps), t, ['diff', t.session, ...range], TextAnswer)).text;
 }
 
-export async function remoteCapture(t: RemoteTarget, opts: CaptureOpts): Promise<CaptureResult> {
+async function remoteCapture(t: RemoteTarget, opts: CaptureOpts): Promise<CaptureResult> {
   const lines = opts.lines !== undefined ? [`--lines=${opts.lines}`] : [];
   return await call(depsOf(opts.deps), t, ['capture', t.session, ...lines], CaptureAnswer);
 }
 
-export async function remoteLogs(t: RemoteTarget, opts: LogsOpts): Promise<string> {
+async function remoteLogs(t: RemoteTarget, opts: LogsOpts): Promise<string> {
   return (await call(depsOf(opts.deps), t, ['logs', t.session], TextAnswer)).text;
 }
 
-export async function remoteStatus(t: RemoteTarget, opts: StatusOpts): Promise<StatusEntry[]> {
+async function remoteStatus(t: RemoteTarget, opts: StatusOpts): Promise<StatusEntry[]> {
   const entries = await call(depsOf(opts.deps), t, ['status', t.session], StatusAnswer);
   return entries as unknown as StatusEntry[];
 }

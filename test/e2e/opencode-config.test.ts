@@ -1,66 +1,25 @@
 /**
- * jahala/umbel#53 and #124 end to end: the user's opencode config survives
- * `umbel spawn --provider opencode`, and the umbel plugin has one home.
- *
- * Runs the real CLI entry in a subprocess against fake-opencode.sh (injected
- * via UMBEL_CLAUDE_BIN, whose `models` verb lists opencode/big-pickle and
- * ollama/some-model), with UMBEL_STATE and XDG_CONFIG_HOME under a tmp dir so
- * the user's real ~/.config/opencode is never touched.
+ * `umbel spawn --provider opencode` through the CLI, against fake-opencode.sh
+ * (its `models` verb lists opencode/big-pickle and ollama/some-model): the
+ * user's config survives (umbel#53), and so does their choice of model.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parse } from 'jsonc-parser';
-import { hasSession, killSession } from '../../src/adapters/tmux.ts';
-import { PLUGIN_SOURCE } from '../../src/core/providers/opencode.ts';
+import { killSession } from '../../src/adapters/tmux.ts';
+import { PLUGIN_SOURCE } from '../../src/core/providers/opencode-plugin.ts';
+import { hasSession } from '../support/tmux.ts';
 
 const RUN_ID = randomBytes(4).toString('hex');
 const MAIN = join(import.meta.dir, '../../src/main.ts');
 const FAKE_OPENCODE = join(import.meta.dir, '../fixtures/fake-opencode.sh');
 
-// A stale entry an older umbel wrote for one state root, plus a plugin of the
-// user's own and a provider block.
-const STALE = `{
-  "$schema": "https://opencode.ai/config.json",
-  // registered by an older umbel (umbel#124)
-  "plugin": [
-    "~/.umbel/hooks/opencode-stop.ts",
-    "npm-plugin",
-  ],
-  "provider": {
-    "ollama": {
-      "npm": "@ai-sdk/openai-compatible",
-      "name": "Ollama (local)",
-      "options": { "baseURL": "http://localhost:11434/v1" },
-      // this comment is legal JSONC and accepted by opencode
-      "models": { "some-model": { "name": "Some Model" } }
-    }
-  }
-}
-`;
-
-// The other JSONC forms the issue's regression list names: `/* */` comments
-// and trailing commas, in the plugin array and in an object. No umbel entry.
-const COMMENTED = `/* user config, hand-edited */
-{
-  "$schema": "https://opencode.ai/config.json",
+const CONFIG = `{
+  // this comment is legal JSONC and accepted by opencode
   "plugin": ["npm-plugin",],
-  "model": "ollama/some-model", // pinned
-  "provider": {
-    /* local first */
-    "ollama": { "options": { "baseURL": "http://localhost:11434/v1", }, },
-  },
-}
-`;
-
-// A missing comma between members. The parser stops at the second key, which
-// starts at line 4, column 3 (1-based, counted by hand).
-const BROKEN = `{
-  // local models
-  "model": "ollama/some-model"
-  "provider": {}
+  "provider": { "ollama": { "options": { "baseURL": "http://localhost:11434/v1" } } }
 }
 `;
 
@@ -137,53 +96,9 @@ afterEach(async () => {
   }
 });
 
-describe('umbel spawn --provider opencode and the user opencode.jsonc (umbel#53, #124)', () => {
-  test('a stale umbel entry is removed, every other line survives, and the plugin lands in the config dir', async () => {
-    const { env, cfgPath, pluginPath, cwd } = await setup(STALE);
-    const name = sessionName('a');
-
-    const r = await runCli(spawnArgs(name, cwd, 'ollama/some-model'), env);
-
-    expect(r.stderr).toBe('');
-    expect(r.code).toBe(0);
-    expect(await hasSession(name, env)).toBe(true);
-
-    const after = await readFile(cfgPath, 'utf8');
-    expect(after).not.toContain('~/.umbel/hooks/opencode-stop.ts');
-    expect(after).toContain('// registered by an older umbel (umbel#124)');
-    expect(after).toContain('// this comment is legal JSONC and accepted by opencode');
-
-    const cfg = parse(after) as {
-      $schema: string;
-      plugin: string[];
-      provider: { ollama: { models: Record<string, unknown>; options: { baseURL: string } } };
-    };
-    expect(cfg.$schema).toBe('https://opencode.ai/config.json');
-    expect(cfg.plugin).toEqual(['npm-plugin']);
-    expect(Object.keys(cfg.provider.ollama.models)).toEqual(['some-model']);
-    expect(cfg.provider.ollama.options.baseURL).toBe('http://localhost:11434/v1');
-
-    expect(await readFile(pluginPath, 'utf8')).toBe(PLUGIN_SOURCE);
-    expect(await exists(join(tmpDir, 'hooks', 'opencode-stop.ts'))).toBe(false);
-  });
-
-  test('a config that does not parse exits 1 naming file:line:column and stays byte-identical', async () => {
-    const { env, cfgPath, pluginPath, cwd } = await setup(BROKEN);
-    const before = await readFile(cfgPath);
-    const name = sessionName('b');
-
-    const r = await runCli(spawnArgs(name, cwd), env);
-
-    expect(r.code).toBe(1);
-    expect(r.stderr).toContain(`${cfgPath}:4:3`);
-    expect((await readFile(cfgPath)).equals(before)).toBe(true);
-    expect(await hasSession(name, env)).toBe(false);
-    expect(await exists(join(tmpDir, 'sessions', name))).toBe(false);
-    expect(await exists(pluginPath)).toBe(false);
-  });
-
+describe('umbel spawn --provider opencode', () => {
   test('a model opencode does not list exits 2 naming the model, with no session', async () => {
-    const { env, cfgPath, pluginPath, cwd } = await setup(STALE);
+    const { env, cfgPath, pluginPath, cwd } = await setup(CONFIG);
     const before = await readFile(cfgPath);
     const name = sessionName('c');
 
@@ -201,31 +116,8 @@ describe('umbel spawn --provider opencode and the user opencode.jsonc (umbel#53,
     expect(await exists(pluginPath)).toBe(false);
   });
 
-  test('block comments and trailing commas survive, and a second spawn does not write the file', async () => {
-    const { env, cfgPath, pluginPath, cwd } = await setup(COMMENTED);
-
-    const first = await runCli(spawnArgs(sessionName('e'), cwd), env);
-    expect(first.stderr).toBe('');
-    expect(first.code).toBe(0);
-
-    // Nothing to migrate: the first spawn must not write the config at all.
-    expect(await readFile(cfgPath, 'utf8')).toBe(COMMENTED);
-    expect(await readFile(pluginPath, 'utf8')).toBe(PLUGIN_SOURCE);
-
-    // Pushed into the past so any write, however quick, moves it.
-    const past = new Date(Date.now() - 60_000);
-    await utimes(cfgPath, past, past);
-    const mtimeBefore = (await stat(cfgPath)).mtimeMs;
-
-    const second = await runCli(spawnArgs(sessionName('f'), cwd), env);
-    expect(second.stderr).toBe('');
-    expect(second.code).toBe(0);
-    expect(await readFile(cfgPath, 'utf8')).toBe(COMMENTED);
-    expect((await stat(cfgPath)).mtimeMs).toBe(mtimeBefore);
-  });
-
   test('a model opencode lists spawns the worker', async () => {
-    const { env, cwd } = await setup(STALE);
+    const { env, cfgPath, pluginPath, cwd } = await setup(CONFIG);
     const name = sessionName('d');
 
     const r = await runCli(spawnArgs(name, cwd, 'opencode/big-pickle'), env);
@@ -235,5 +127,33 @@ describe('umbel spawn --provider opencode and the user opencode.jsonc (umbel#53,
     expect(await hasSession(name, env)).toBe(true);
     const ls = await runCli(['ls'], env);
     expect(ls.stdout).toContain(name);
+    expect(await readFile(cfgPath, 'utf8')).toBe(CONFIG);
+    expect(await readFile(pluginPath, 'utf8')).toBe(PLUGIN_SOURCE);
+  });
+
+  // opencode installs a new plugin's dependencies the first time it runs. Its
+  // full-screen app takes a minute over that, on a blank screen, and drops what
+  // is typed meanwhile; `opencode models` takes seconds.
+  test('a plugin that is new is settled by a short command before the worker starts', async () => {
+    const { env, cwd } = await setup(CONFIG);
+    const calls = join(tmpDir, 'calls');
+    const record = ['--env', `FAKE_OPENCODE_MODELS_CALLS=${calls}`];
+
+    const first = await runCli([...spawnArgs(sessionName('e'), cwd), ...record], env);
+    expect(first).toMatchObject({ code: 0, stderr: '' });
+    expect(await readFile(calls, 'utf8')).toBe('called\n');
+
+    const second = await runCli([...spawnArgs(sessionName('f'), cwd), ...record], env);
+    expect(second).toMatchObject({ code: 0, stderr: '' });
+    expect(await readFile(calls, 'utf8')).toBe('called\n');
+  });
+
+  test('a plugin that cannot be settled does not stop the spawn', async () => {
+    const { env, cwd } = await setup(CONFIG);
+    const name = sessionName('g');
+    const failing = ['--env', 'FAKE_OPENCODE_MODELS_EXIT=1'];
+
+    expect(await runCli([...spawnArgs(name, cwd), ...failing], env)).toMatchObject({ code: 0 });
+    expect(await hasSession(name, env)).toBe(true);
   });
 });

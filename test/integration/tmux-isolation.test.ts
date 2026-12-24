@@ -16,13 +16,8 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  hasSession,
-  killSession,
-  listSessions,
-  newSession,
-  socketFor,
-} from '../../src/adapters/tmux.ts';
+import { killSession, newSession, socketFor } from '../../src/adapters/tmux.ts';
+import { hasSession, listSessions } from '../support/tmux.ts';
 
 const RUN_ID = randomBytes(4).toString('hex');
 const CREATED: Array<{ name: string; env: Record<string, string | undefined> }> = [];

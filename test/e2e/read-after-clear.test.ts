@@ -6,12 +6,12 @@
  * transcript file, and a Stop hook carrying the new path. A path cached in
  * meta.json by an earlier read must not outrank that newer record. The fake
  * switches transcript file mid-session exactly as the real binary did on
- * 2.1.308: the new session binds through bind.sh rebind, and every later turn
+ * 2.1.308: the new session binds through its SessionStart hook, and every later turn
  * lands in the new file.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
@@ -69,7 +69,6 @@ async function setup(): Promise<Record<string, string>> {
     UMBEL_CLAUDE_BIN: FAKE_CLAUDE,
     FAKE_CLAUDE_JSONL_DIR: join(tmpDir, 'projects'),
     FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
-    FAKE_CLAUDE_BIND_HOOK: join(tmpDir, 'hooks', 'bind.sh'),
     FAKE_CLAUDE_CLEAR_SESSION_ID: CLEARED_SESSION,
   };
 }
@@ -86,7 +85,7 @@ async function turn(name: string, prompt: string, env: Record<string, string>): 
 }
 
 describe('read after a worker /clear', () => {
-  test('the transcript the newer Stop hook named wins over the cached one', async () => {
+  test('follows the worker into the transcript its newer hook names', async () => {
     const env = await setup();
     const name = `c${RUN_ID}`;
     CREATED.push(name);
@@ -99,12 +98,6 @@ describe('read after a worker /clear', () => {
     expect(first.code).toBe(0);
     expect(first.stdout).toContain('Response to: first');
 
-    // That read cached the first turn's transcript in meta.json, which is what
-    // /clear leaves stale.
-    const metaPath = join(tmpDir, 'sessions', name, 'meta.json');
-    const cached = JSON.parse(await readFile(metaPath, 'utf8')) as { jsonlPath: string };
-    expect(cached.jsonlPath).toBe(join(tmpDir, 'projects', `${name}.jsonl`));
-
     // /clear is a command to the CLI, not a prompt: it begins no turn, so send
     // does not wait for one, and reports success.
     const cleared = await runCli(['send', name, '/clear'], env);
@@ -116,8 +109,5 @@ describe('read after a worker /clear', () => {
     expect(second.code).toBe(0);
     expect(second.stdout).toContain('Response to: second');
     expect(second.stdout).not.toContain('first');
-
-    const refreshed = JSON.parse(await readFile(metaPath, 'utf8')) as { jsonlPath: string };
-    expect(refreshed.jsonlPath).toBe(join(tmpDir, 'projects', `${CLEARED_SESSION}.jsonl`));
   }, 120_000);
 });

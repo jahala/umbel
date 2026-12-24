@@ -4,7 +4,6 @@
 #   UMBEL_SESSION_ID       (passed by umbel at spawn time)
 #   FAKE_CODEX_DELAY       optional, ms to sleep before responding (default 0)
 #   FAKE_CODEX_JSONL_DIR   optional, write JSONL here instead of $CODEX_HOME/sessions/...
-#   FAKE_CODEX_HOOK        optional, exec this (stop.sh) when done
 #   FAKE_CODEX_ERROR       optional, print this line to the pane on a prompt, then hang
 #                          forever: no turn, no hook (a provider error at its prompt)
 #   FAKE_CODEX_ERROR_THEN_CONTINUE optional, 1 = after the error line sleep 1 s and run the turn
@@ -20,6 +19,12 @@
 
 set -euo pipefail
 
+# Sleep for a whole number of milliseconds. Plain bash arithmetic: bc is not in
+# every image the suite runs in (Debian slim lacks it).
+sleep_ms() {
+  sleep "$(printf '%d.%03d' "$(($1 / 1000))" "$(($1 % 1000))")"
+}
+
 # JSON-encode one string for a transcript line. jq ships with what umbel
 # already requires; an interpreter is not, and may be missing (umbel#81).
 json_str() {
@@ -32,7 +37,14 @@ ERROR_THEN_CONTINUE="${FAKE_CODEX_ERROR_THEN_CONTINUE:-0}"
 SWALLOW_ENTERS="${FAKE_CODEX_SWALLOW_ENTERS:-}"
 STDIN_LOG="${FAKE_CODEX_STDIN_LOG:-}"
 STARTUP="${FAKE_CODEX_STARTUP:-}"
-SESSION_ID="${UMBEL_SESSION_ID:-fake-codex-session}"
+# codex mints its own id for every session, whatever umbel called the worker.
+SESSION_ID="fake-$$-${RANDOM}${RANDOM}"
+START_HOOK=''
+STOP_HOOK=''
+if [[ -f "${CODEX_HOME:-}/hooks.json" ]]; then
+  START_HOOK=$(jq -r '.hooks.SessionStart[0].hooks[0].command // empty' "${CODEX_HOME}/hooks.json")
+  STOP_HOOK=$(jq -r '.hooks.Stop[0].hooks[0].command // empty' "${CODEX_HOME}/hooks.json")
+fi
 
 if [[ -n "${FAKE_CODEX_JSONL_DIR:-}" ]]; then
   mkdir -p "${FAKE_CODEX_JSONL_DIR}"
@@ -51,7 +63,7 @@ printf '{"timestamp":"%s","type":"session_meta","payload":{"id":"%s","timestamp"
   "${NOW}" "${SESSION_ID}" "${NOW}" "$(pwd)" > "${JSONL_FILE}"
 
 fire_hook() {
-  if [[ -n "${FAKE_CODEX_HOOK:-}" && -x "${FAKE_CODEX_HOOK}" ]]; then
+  if [[ -n "$STOP_HOOK" ]]; then
     # Mirror Codex's Stop hook payload (stop.command.input.schema.json).
     # stop.sh extracts transcript_path via jq. Values are test-internal;
     # no characters needing JSON escaping appear in paths or session IDs.
@@ -62,16 +74,26 @@ fire_hook() {
     payload=$(printf \
       '{"session_id":"%s","turn_id":"%s","transcript_path":"%s","cwd":"%s","hook_event_name":"Stop","model":"o4-mini","permission_mode":"default","stop_hook_active":false,"last_assistant_message":null}' \
       "${SESSION_ID}" "${turn_id}" "${JSONL_FILE}" "${cwd_now}")
-    printf '%s' "${payload}" | bash "${FAKE_CODEX_HOOK}"
+    printf '%s' "${payload}" | sh -c "$STOP_HOOK"
   fi
+}
+
+# codex 0.154.0 fires SessionStart as the first turn starts, with the rollout
+# already on disk and named in the payload.
+fire_session_start() {
+  [[ -n "$START_HOOK" ]] || return 0
+  printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","hook_event_name":"SessionStart","source":"startup"}' \
+    "${SESSION_ID}" "${JSONL_FILE}" "$(pwd)" | sh -c "$START_HOOK"
+  START_HOOK=''
 }
 
 write_turn() {
   local prompt="$1"
   local now response
+  fire_session_start
   now="$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")"
   response="Response to: ${prompt}"
-  [[ "$DELAY" -gt 0 ]] && sleep "$(echo "scale=3; $DELAY / 1000" | bc)"
+  [[ "$DELAY" -gt 0 ]] && sleep_ms "$DELAY"
 
   # response_item: model-visible user message (OpenAI Responses API envelope).
   printf '{"timestamp":"%s","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":%s}]}}\n' \

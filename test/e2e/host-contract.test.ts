@@ -19,10 +19,9 @@ import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { encodeCwd } from '../../src/adapters/jsonl.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { CloudExecAnswerSchema, type CloudExecRequest } from '../../src/core/host.ts';
-import { createMcpTools } from '../../src/faces/mcp.ts';
+import { mcpTools } from '../support/mcp.ts';
 
 const MAIN = join(import.meta.dir, '../../src/main.ts');
 const FAKE_CLAUDE = join(import.meta.dir, '..', 'fixtures', 'fake-claude.sh');
@@ -176,7 +175,7 @@ function callerEnv(target: Target, fake: Record<string, string> = {}): Record<st
     UMBEL_STATE: localState,
     HOME: home,
     UMBEL_CLAUDE_BIN: FAKE_CLAUDE,
-    FAKE_CLAUDE_JSONL_DIR: join(target.home, '.claude', 'projects', encodeCwd(target.cwd)),
+    FAKE_CLAUDE_JSONL_DIR: join(target.home, '.claude', 'projects', 'work'),
     FAKE_CLAUDE_HOOK: join(target.state, 'hooks', 'stop.sh'),
     FAKE_CLAUDE_NOTIFY_HOOK: join(target.state, 'hooks', 'notify.sh'),
     ...fake,
@@ -453,7 +452,7 @@ describe('the MCP face and workflows follow a session to its host', () => {
     const vars = callerEnv(target);
     CREATED.push(name);
     await withEnv(vars, async () => {
-      const tools = createMcpTools({ env: { UMBEL_STATE: localState } });
+      const tools = await mcpTools({ env: { UMBEL_STATE: localState } });
       const fake = Object.fromEntries(
         Object.keys(vars)
           .filter((k) => k.startsWith('FAKE_'))
@@ -471,7 +470,7 @@ describe('the MCP face and workflows follow a session to its host', () => {
       });
       expect(JSON.parse(text(waited))).toEqual({ reason: 'stop', runningCommands: [] });
       expect(text(await tools.umbel_read({ name }))).toBe('Thinking...Response to: hello');
-      const listed = JSON.parse(text(await tools.umbel_ls({}))) as Array<{
+      const listed = JSON.parse(text(await tools.umbel_ls())) as Array<{
         name: string;
         host: string;
       }>;

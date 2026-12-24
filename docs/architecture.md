@@ -1,0 +1,207 @@
+# Architecture
+
+What umbel is and how it holds together. Why it exists is in
+[positioning.md](positioning.md). What each CLI does differently is in
+[providers.md](providers.md). How we work on it is in
+[engineering.md](engineering.md).
+
+## What it is
+
+umbel runs one unit of agent work and hands back a result the caller can branch
+on. It drives the interactive `claude`, `codex`, `gemini` and `opencode` CLIs, and
+`agy` in its streaming mode, inside tmux. One binary has three faces:
+
+| Face | Command | For |
+|---|---|---|
+| Verbs | `umbel spawn`, `send`, `wait`, `read`, `kill` …, and the same verbs over `umbel mcp` | an agent or a script that supervises workers |
+| One shot | `umbel -p PROMPT` | a drop-in for `claude -p` |
+| Workflow | `umbel run FILE` | a small pipeline written in YAML |
+
+Orchestration belongs to the caller. A new capability is something one worker can
+do, offered on the CLI and over MCP alike.
+
+## Principles
+
+- **No daemon.** tmux keeps the workers alive and the filesystem keeps the state.
+  Every umbel process is short-lived, and any number of them can look at the same
+  worker.
+- **Files are the messages.** A CLI's own hook touches a file when a turn starts,
+  ends or needs a person. umbel waits on those files.
+- **The transcript is the answer.** What a worker said is read from the CLI's own
+  record, never from the screen. The screen is read only for things no hook
+  reports: startup dialogs, sign-in, limits and errors.
+- **Everything has a bound.** Every call to tmux, git, ps, a provider command or a
+  host has a time limit, and so does every wait.
+- **Core computes, adapters touch the world.** A failure is a typed error thrown
+  below and turned into an exit code or a tool answer at the face.
+
+## Layers
+
+```
+faces/        cli  p  workflow  mcp  verbs            what a user or an agent calls
+operations/   spawn send wait read kill … remote      one file per verb
+adapters/     tmux fs-state hooks procs git exec      one file per outside thing
+              launch-files host-exec host-cloud host-state
+core/         types errors wait turn …  providers/    pure functions and data
+```
+
+An import may only point down, and core and operations never touch a file, a process
+or the network themselves. `test/unit/layers.test.ts` holds both. Operations get their
+adapters as a parameter (`operations/deps.ts`), which is what lets a test pass its
+own.
+
+Where to look:
+
+| Question | File |
+|---|---|
+| What fields does a verb take? | `faces/verbs.ts`, one zod schema per verb, used by argv and MCP |
+| What does `--help` say? | `faces/verb-help.ts` |
+| When is a wait over? | `operations/wait.ts`, with `wait-input`, `wait-idle` and `wait-death` |
+| Which exit code? | `core/wait-reasons.ts` for waits, `core/errors.ts` for the rest |
+| What does a provider have to answer? | `core/providers/types.ts` |
+| What do the hooks write? | `adapters/hooks.ts` for the scripts, `adapters/fs-state.ts` for the files |
+
+## State on disk
+
+Everything is under `$UMBEL_STATE`, by default `~/.umbel`.
+
+```
+sessions/<name>/
+  meta.json              the session: provider, cwd, model, repository, start commit
+  transcript.jsonl       agy only: the worker's output
+  events/
+    worker-session       the CLI's own session id, bound at its start
+    transcript-path      where its hook says the transcript is
+    session-id           opencode only: the session to export
+    turn-start  stop     a turn began, a turn ended
+    sent                 umbel typed a prompt
+    notification         one JSON line each time the worker needs a person
+    input-reported       the newest notification a wait has told its caller about
+    exit                 the exit code or signal, from the launch wrapper
+    dead                 what umbel saw when it found or made the worker dead
+    quota                claude's status line payload
+    log                  one line per event, which `umbel logs` prints
+spawning/<name>          the pid of a spawn in progress
+hooks/                   the scripts every worker's CLI calls
+codex-home/              the CODEX_HOME all codex workers share
+hosts.json               hosts added with `umbel host add`
+remote/<name>.json       a session that runs on a host
+workflows/<run>/         a workflow run's file, status and outputs
+```
+
+**What removes it.** `kill` keeps a dead session's record so that it can be read,
+and `kill --purge` or `prune` removes it. A spawn that reuses a dead session's name
+clears the old record first. `workflows/` and `codex-home/` are never cleaned
+([roadmap.md](roadmap.md)).
+
+## A worker's life
+
+**Spawn** refuses whatever it can before it creates anything: a bad name, an option
+the provider would ignore, a missing directory, a model the CLI does not list. It
+claims the name in `spawning/` so that two spawns cannot take each other's worker
+down, and refuses a name whose worker is running. The worker starts inside
+`hooks/launch.sh`. Spawn then watches the screen and answers the CLI's startup
+dialogs until the main screen is up. A CLI that opens on its sign-in screen is
+refused. A start that fails takes back everything it made.
+
+**Send** types the prompt and returns once the worker has taken it. For a CLI whose
+hook reports a turn starting, that report is the proof. Otherwise send checks that
+the input box let go of the text, and presses Enter again a few times when it did
+not. When the worker is showing a dialog of numbered options, the answer must be
+one option's number, and send presses that key alone: an Enter after it would
+answer the next dialog.
+
+**Wait** looks at the worker until one of these holds:
+
+| Reason | Exit | Meaning |
+|---|---|---|
+| `stop`, `file`, `pattern` | 0 | what the caller waited for |
+| `provider-error` | 122 | the CLI printed its error line and went still |
+| `idle` | 123 | nothing moved for `--idle-timeout` |
+| `timeout` | 124 | the deadline passed |
+| `dead` | 125 | the worker's process ended |
+| `input` | 126 | it needs a person: a permission, a question, a sign-in, a usage limit |
+| `aborted` | 130 | the caller stopped waiting |
+
+The same table is pinned as a contract with jahala/plotplot in
+`test/fixtures/contracts/pins.json`.
+
+**Read** returns the turn's final message, `actions` what the worker did, and `diff`
+what changed between turns. **Kill** ends the worker and removes the files its
+launch wrote into the project.
+
+## The mechanisms that make it reliable
+
+Each of these exists because its absence cost real runs. The issue numbers hold
+the evidence.
+
+**A private tmux server.** The user's own tmux and every other agent share the
+default socket, and one stray `kill-server` there takes a whole fleet with it.
+`adapters/tmux.ts` derives a socket from the state root and passes `-L` on every
+call, and every call has a time limit. `test/unit/no-bare-tmux.test.ts` refuses a
+tmux call anywhere else.
+
+**A worker's environment never travels on a command line** (#93,
+[worker-env-93.md](worker-env-93.md)). `ps` shows arguments to every process of the
+user. Spawn loads the environment into a tmux buffer from stdin, and `launch.sh`
+reads the buffer, deletes it and clears what the pane inherited. A worker inherits
+only the allowlist in `core/worker-env.ts` and the variables its provider names one
+by one. A whole prefix such as `CLAUDE_*` would also carry the markers that make a
+claude believe it is another claude's child.
+
+**A hook acts only for the worker's own session** (#118, #160). A worker's
+environment names its umbel session, so a CLI the worker starts inherits it, and its
+end of turn would look like the worker's. The CLI's start event binds its session id
+in `events/worker-session`, and later events must carry that id. claude rebinds on
+each of its own starts, so `/clear` is followed. codex and opencode keep the first
+binding, so a worker that starts a new session of its own stops reporting. gemini
+has no binding.
+
+**A stop is not yet an answer** (#86). claude fires its Stop hook 200 to 400 ms
+before it writes the turn's last message. Each provider's `turnEnded` says whether
+the transcript holds the end of the turn, and a read near a stop polls until it
+does, for up to five seconds. `turnEnded` must answer true for a shape it cannot
+judge, or every read would wait out the window.
+
+**A stop is not yet a quiet worktree** (#106). A command the turn left running still
+writes files. `wait` and `status` list the commands the CLI started through a shell
+in `runningCommands`.
+
+**A worker that needs a person says so.** The notification hook adds a line to
+`events/notification`, and wait settles `input`. umbel remembers which notification
+it has reported, so a prompt raised before the wait began is still reported, once.
+
+**Silence is judged from every source** (#117). `--idle-timeout` settles only when
+the pane, the events and the transcript, with claude's subagents, have all been
+still, and not while a model request is unanswered.
+
+**A deadline survives a tmux that hangs** (#98). The deadline runs on its own timer
+and settles two seconds late at most, with the last screen seen alive.
+
+## Hosts
+
+A worker can run on another machine. An exec host is a name and a command prefix that
+runs another umbel, such as
+`docker exec box umbel`. `operations/remote.ts` holds every verb
+with the local verb's signature and result, and runs each as one bounded
+`<prefix> <verb> … --json`. An error on the host comes back as the same error class.
+A face asks `verbsFor(name)` or `spawnOn(host)` and never branches on where the
+worker is. Nothing below `operations/` knows about hosts.
+
+A cloud host is the second kind, still a trial. It is the user's own Cloudflare Worker
+(`cloud/`), reached over https with a pairing token kept in the Keychain. Each worker
+gets its own box, named after its session, so a listing asks each box in turn. A
+secret travels as a placeholder, and the Worker swaps in the real value only for the
+sites its table allows (`core/cloud-secrets.ts`).
+
+## Safety
+
+umbel opens no port and runs as the user. It gives a worker no sandbox:
+`--unattended` turns the CLI's own prompts off, and what keeps that safe is the
+caller's disposable worktree and the gate its work leaves through. What the project
+does and does not defend against is in [SECURITY.md](../SECURITY.md).
+
+## Out of scope
+
+Retries, fan-out, budgets and merge policy belong to the caller. So does judging
+the work. The YAML face stays small on purpose.

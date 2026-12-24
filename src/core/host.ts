@@ -52,7 +52,7 @@ export const CloudHostSchema = z.object({
 
 export const RemoteHostSchema = z.discriminatedUnion('kind', [ExecHostSchema, CloudHostSchema]);
 
-export const HostSchema = z.discriminatedUnion('kind', [
+const HostSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('local') }),
   ExecHostSchema,
   CloudHostSchema,

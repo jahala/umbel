@@ -48,11 +48,10 @@ async function codexWorker(fakeEnv: Record<string, string>) {
   const { session } = await spawn({
     cwd,
     provider: 'codex',
-    claudeBin: join(import.meta.dir, '../fixtures/fake-codex.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-codex.sh'),
     env: {
       ...env,
       FAKE_CODEX_JSONL_DIR: cwd,
-      FAKE_CODEX_HOOK: join(state, 'hooks', 'stop.sh'),
       ...fakeEnv,
     },
   });
@@ -66,7 +65,7 @@ async function claudeWorker(fakeEnv: Record<string, string>) {
   const env = { UMBEL_STATE: state };
   const { session } = await spawn({
     cwd: state,
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: {
       ...env,
       FAKE_CLAUDE_JSONL_DIR: join(state, 'projects'),
@@ -96,7 +95,7 @@ async function timedWait(w: { name: string; env: Record<string, string>; sinceMt
     sinceMtime: w.sinceMtime,
     idleTimeoutMs: IDLE_MS,
     env: w.env,
-    defaultTimeoutMs: 20_000,
+    timeoutMs: 20_000,
   });
   return { result, elapsedMs: Date.now() - startedAt };
 }

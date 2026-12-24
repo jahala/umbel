@@ -25,9 +25,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../../src/adapters/exec.ts';
-import { hasSession, killSession } from '../../src/adapters/tmux.ts';
+import { killSession } from '../../src/adapters/tmux.ts';
 import { runCli } from '../../src/faces/cli.ts';
 import { spawn } from '../../src/operations/spawn.ts';
+import { hasSession } from '../support/tmux.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
@@ -66,7 +67,7 @@ async function spawnIn(cwd: string, name: string): Promise<string> {
   const { session } = await spawn({
     name,
     cwd,
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: env(),
   });
   CREATED.push(session.name);

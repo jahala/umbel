@@ -1,9 +1,8 @@
-import { afterEach, expect, test } from 'bun:test';
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { capturePane, hasSession } from '../../../src/adapters/tmux.ts';
-import { makeCleanupGuard, runCli, smokeDescribe, smokeName } from '../helpers.ts';
+import { capturePane } from '../../../src/adapters/tmux.ts';
+import { hasSession } from '../../support/tmux.ts';
+import { bench, smokeDescribe } from '../helpers.ts';
 
 // ---------------------------------------------------------------------------
 // Startup-dialog dismissal against the installed Claude Code.
@@ -21,8 +20,7 @@ import { makeCleanupGuard, runCli, smokeDescribe, smokeName } from '../helpers.t
 // the real dialog.
 // ---------------------------------------------------------------------------
 
-async function untrustedClone(): Promise<string> {
-  const dir = join(await mkdtemp(join(tmpdir(), 'umbel-smoke-trust-')), 'repo');
+async function untrustedClone(dir: string): Promise<void> {
   const repoRoot = new URL('../../../', import.meta.url).pathname;
   const proc = Bun.spawn(['git', 'clone', '--quiet', '--no-hardlinks', repoRoot, dir], {
     stdout: 'pipe',
@@ -31,29 +29,25 @@ async function untrustedClone(): Promise<string> {
   if ((await proc.exited) !== 0) {
     throw new Error(`clone failed: ${await new Response(proc.stderr).text()}`);
   }
-  return dir;
 }
 
-smokeDescribe('claude startup dialogs', () => {
-  const guard = makeCleanupGuard();
-  afterEach(() => guard.cleanup());
+smokeDescribe('claude', 'claude startup dialogs', () => {
+  const b = bench();
 
   test('a worker spawned into an untrusted repo survives and reaches the main UI', async () => {
-    const cwd = await untrustedClone();
-    const name = smokeName('trust');
-    guard.register(name);
-
-    const r = await runCli(['spawn', '--name', name, '--cwd', cwd, '--unattended']);
-    expect(r.code).toBe(0);
+    const cwd = join(b.cwd, 'repo');
+    await untrustedClone(cwd);
+    const r = await b.umbel(['spawn', '--name', 'trust', '--cwd', cwd, '--unattended']);
+    expect(r).toMatchObject({ code: 0 });
 
     // Alive is the first thing the old matcher broke: Enter on "No, exit" quit
     // Claude outright, and spawn's own session check then reported it gone.
-    expect(await hasSession(name)).toBe(true);
+    expect(await hasSession('trust', b.env)).toBe(true);
 
     // Alive is not enough — a swallowed keystroke leaves the worker parked on
     // the dialog, which looks healthy until the wait deadline. Assert the
     // dialog is actually gone and the main UI rendered.
-    const pane = await capturePane(name, 40);
+    const pane = await capturePane('trust', 40, b.env);
     expect(pane).not.toMatch(/No, exit|Yes, I trust this folder/);
     expect(pane).toMatch(/Try |for shortcuts/);
   }, 90_000);

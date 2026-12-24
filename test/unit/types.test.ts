@@ -1,10 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  SessionNameSchema,
-  SessionSchema,
-  WaitConditionSchema,
-  WorkflowSpecSchema,
-} from '../../src/core/types.ts';
+import { SessionNameSchema, SessionSchema, WorkflowSpecSchema } from '../../src/core/types.ts';
 
 describe('SessionNameSchema', () => {
   test('parses valid session name', () => {
@@ -39,7 +34,6 @@ describe('SessionSchema', () => {
     cwd: '/home/user/project',
     anonymous: false,
     createdAt: 1700000000,
-    jsonlPath: null,
   };
 
   test('parses valid session', () => {
@@ -76,133 +70,8 @@ describe('SessionSchema', () => {
     expect(result.success).toBe(false);
   });
 
-  test('accepts null jsonlPath', () => {
-    const result = SessionSchema.safeParse({ ...validSession, jsonlPath: null });
-    expect(result.success).toBe(true);
-  });
-
-  test('accepts string jsonlPath', () => {
-    const result = SessionSchema.safeParse({
-      ...validSession,
-      jsonlPath: '/home/user/.claude/projects/-home-user-project/abc123.jsonl',
-    });
-    expect(result.success).toBe(true);
-  });
-
   test('rejects negative createdAt', () => {
     const result = SessionSchema.safeParse({ ...validSession, createdAt: -1 });
-    expect(result.success).toBe(false);
-  });
-});
-
-describe('WaitConditionSchema — stop', () => {
-  test('parses stop condition', () => {
-    const result = WaitConditionSchema.safeParse({
-      kind: 'stop',
-      session: 'my-session',
-      sinceMtime: 0,
-    });
-    expect(result.success).toBe(true);
-  });
-
-  test('rejects stop without sinceMtime', () => {
-    const result = WaitConditionSchema.safeParse({ kind: 'stop', session: 'my-session' });
-    expect(result.success).toBe(false);
-  });
-});
-
-describe('WaitConditionSchema — file', () => {
-  test('parses file condition', () => {
-    const result = WaitConditionSchema.safeParse({ kind: 'file', path: '/tmp/done' });
-    expect(result.success).toBe(true);
-  });
-
-  test('rejects file without path', () => {
-    const result = WaitConditionSchema.safeParse({ kind: 'file' });
-    expect(result.success).toBe(false);
-  });
-});
-
-describe('WaitConditionSchema — pattern', () => {
-  test('parses pattern condition', () => {
-    const result = WaitConditionSchema.safeParse({
-      kind: 'pattern',
-      session: 'my-session',
-      regex: 'DONE',
-    });
-    expect(result.success).toBe(true);
-  });
-});
-
-describe('WaitConditionSchema — timeout', () => {
-  test('parses timeout condition', () => {
-    const result = WaitConditionSchema.safeParse({ kind: 'timeout', ms: 30000 });
-    expect(result.success).toBe(true);
-  });
-
-  test('rejects timeout with ms <= 0', () => {
-    const result = WaitConditionSchema.safeParse({ kind: 'timeout', ms: 0 });
-    expect(result.success).toBe(false);
-  });
-
-  test('rejects negative ms', () => {
-    const result = WaitConditionSchema.safeParse({ kind: 'timeout', ms: -1 });
-    expect(result.success).toBe(false);
-  });
-});
-
-describe('WaitConditionSchema — all/any (recursive)', () => {
-  test('parses all condition', () => {
-    const result = WaitConditionSchema.safeParse({
-      kind: 'all',
-      conditions: [
-        { kind: 'stop', session: 'foo', sinceMtime: 0 },
-        { kind: 'file', path: '/tmp/out.md' },
-      ],
-    });
-    expect(result.success).toBe(true);
-  });
-
-  test('parses any condition', () => {
-    const result = WaitConditionSchema.safeParse({
-      kind: 'any',
-      conditions: [
-        { kind: 'timeout', ms: 60000 },
-        { kind: 'stop', session: 'bar', sinceMtime: 100 },
-      ],
-    });
-    expect(result.success).toBe(true);
-  });
-
-  test('rejects empty conditions array in all', () => {
-    const result = WaitConditionSchema.safeParse({ kind: 'all', conditions: [] });
-    expect(result.success).toBe(false);
-  });
-
-  test('rejects empty conditions array in any', () => {
-    const result = WaitConditionSchema.safeParse({ kind: 'any', conditions: [] });
-    expect(result.success).toBe(false);
-  });
-
-  test('accepts nested all/any', () => {
-    const result = WaitConditionSchema.safeParse({
-      kind: 'all',
-      conditions: [
-        {
-          kind: 'any',
-          conditions: [
-            { kind: 'stop', session: 'a', sinceMtime: 0 },
-            { kind: 'timeout', ms: 5000 },
-          ],
-        },
-        { kind: 'file', path: '/tmp/ready' },
-      ],
-    });
-    expect(result.success).toBe(true);
-  });
-
-  test('rejects unknown kind', () => {
-    const result = WaitConditionSchema.safeParse({ kind: 'never', conditions: [] });
     expect(result.success).toBe(false);
   });
 });
@@ -291,7 +160,7 @@ describe('WorkflowSpecSchema', () => {
       steps: [
         {
           ...validStep,
-          wait: { kind: 'stop', session: 'reviewer', sinceMtime: 0 },
+          wait: 'stop',
         },
       ],
     });

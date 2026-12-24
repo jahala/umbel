@@ -2,11 +2,11 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import * as jsonlAdapter from '../../src/adapters/jsonl.ts';
-import { killSession, listSessions } from '../../src/adapters/tmux.ts';
+import { join, resolve } from 'node:path';
+import { killSession } from '../../src/adapters/tmux.ts';
 import { SessionNotCreatedError, UmbelUsageError } from '../../src/core/errors.ts';
 import { spawn } from '../../src/operations/spawn.ts';
+import { listSessions } from '../support/tmux.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
@@ -55,18 +55,11 @@ function makeOpts(
 
   return {
     cwd,
-    claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
     env: {
       ...env,
       FAKE_CLAUDE_JSONL_DIR: jsonlDir,
       FAKE_CLAUDE_HOOK: hookPath,
-    },
-    deps: {
-      jsonl: {
-        ...jsonlAdapter,
-        discoverSessionJsonl: (opts) =>
-          jsonlAdapter.discoverSessionJsonl({ ...opts, projectsRoot: projectsDir }),
-      },
     },
     ...extra,
   };
@@ -102,14 +95,13 @@ describe('spawn — anonymous', () => {
     expect(s.isFile()).toBe(true);
   });
 
-  // Real claude doesn't write the transcript until the first message arrives,
-  // so jsonlPath is deferred — meta.json carries null at spawn-time, and the
-  // stop.sh hook captures the path on first Stop.
-  test('meta.json records jsonlPath as null at spawn-time', async () => {
+  // Every verb reads the worker's directory from here, whatever directory the
+  // caller of that verb is in.
+  test('meta.json records the working directory in full', async () => {
     const env = await setup();
-    const { session } = await spawn(makeOpts(env, '/tmp'));
+    const { session } = await spawn(makeOpts(env, 'test/fixtures'));
     CREATED.push(session.name);
-    expect(session.jsonlPath).toBeNull();
+    expect(session.cwd).toBe(resolve('test/fixtures'));
   });
 });
 

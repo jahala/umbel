@@ -70,7 +70,6 @@ async function spawnCodex(fakeEnv: Record<string, string>): Promise<Worker> {
   };
   const workerEnv: Record<string, string> = {
     FAKE_CODEX_JSONL_DIR: cwd,
-    FAKE_CODEX_HOOK: join(state, 'hooks', 'stop.sh'),
     FAKE_CODEX_STDIN_LOG: stdinLog,
     ...fakeEnv,
   };

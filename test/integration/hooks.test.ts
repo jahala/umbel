@@ -8,7 +8,8 @@ import {
   NOTIFY_HOOK_SCRIPT,
   STOP_HOOK_SCRIPT,
 } from '../../src/adapters/hooks.ts';
-import { buildSettingsJson } from '../../src/core/providers/claude-settings.ts';
+import { claudeSettings } from '../../src/core/providers/claude-settings.ts';
+import { HOOKS, launchOptions } from '../support/launch.ts';
 
 let tmpDir: string;
 
@@ -23,15 +24,15 @@ afterEach(async () => {
   }
 });
 
-describe('buildSettingsJson', () => {
+describe('claudeSettings', () => {
   test('produces parseable JSON', () => {
-    const json = buildSettingsJson({ hookScriptPath: '/tmp/stop.sh' });
+    const json = claudeSettings(launchOptions());
     expect(() => JSON.parse(json)).not.toThrow();
   });
 
   test('contains Stop hook with command path', () => {
     const scriptPath = '/home/user/.umbel/hooks/stop.sh';
-    const json = buildSettingsJson({ hookScriptPath: scriptPath });
+    const json = claudeSettings(launchOptions({ hooks: { ...HOOKS, stopScriptPath: scriptPath } }));
     const obj = JSON.parse(json) as Record<string, unknown>;
     const jsonStr = JSON.stringify(obj);
     expect(jsonStr).toContain(scriptPath);
@@ -39,7 +40,7 @@ describe('buildSettingsJson', () => {
   });
 
   test('hooks block has expected shape for Claude Code', () => {
-    const json = buildSettingsJson({ hookScriptPath: '/stop.sh' });
+    const json = claudeSettings(launchOptions());
     const obj = JSON.parse(json) as { hooks?: { Stop?: unknown[] } };
     expect(obj.hooks).toBeDefined();
     expect(Array.isArray(obj.hooks?.Stop)).toBe(true);
@@ -48,10 +49,7 @@ describe('buildSettingsJson', () => {
   });
 
   test('with allowedTools includes permissions block', () => {
-    const json = buildSettingsJson({
-      hookScriptPath: '/stop.sh',
-      allowedTools: 'Read,Write,Bash',
-    });
+    const json = claudeSettings(launchOptions({ allowedTools: 'Read,Write,Bash' }));
     const obj = JSON.parse(json) as Record<string, unknown>;
     const jsonStr = JSON.stringify(obj);
     expect(jsonStr).toContain('Read');
@@ -60,27 +58,19 @@ describe('buildSettingsJson', () => {
   });
 
   test('without allowedTools does not include permissions block', () => {
-    const json = buildSettingsJson({ hookScriptPath: '/stop.sh' });
-    const obj = JSON.parse(json) as Record<string, unknown>;
-    // Should not have allowedTools / permissions key if not specified
-    expect(JSON.stringify(obj)).not.toContain('allowedTools');
+    const json = claudeSettings(launchOptions());
+    expect(JSON.parse(json).permissions).toBeUndefined();
   });
 
   test('with notifyScriptPath includes a Notification block for permission + idle prompts', () => {
     const notify = '/home/user/.umbel/hooks/notify.sh';
-    const json = buildSettingsJson({ hookScriptPath: '/stop.sh', notifyScriptPath: notify });
+    const json = claudeSettings(launchOptions({ hooks: { ...HOOKS, notifyScriptPath: notify } }));
     const obj = JSON.parse(json) as { hooks?: { Notification?: Array<{ matcher?: string }> } };
     expect(Array.isArray(obj.hooks?.Notification)).toBe(true);
     const matchers = (obj.hooks?.Notification ?? []).map((n) => n.matcher);
     expect(matchers).toContain('permission_prompt');
     expect(matchers).toContain('idle_prompt');
     expect(json).toContain(notify);
-  });
-
-  test('without notifyScriptPath has no Notification block', () => {
-    const json = buildSettingsJson({ hookScriptPath: '/stop.sh' });
-    const obj = JSON.parse(json) as { hooks?: { Notification?: unknown } };
-    expect(obj.hooks?.Notification).toBeUndefined();
   });
 });
 
@@ -303,9 +293,9 @@ describe('BIND_HOOK_SCRIPT and identity', () => {
     expect(BIND_HOOK_SCRIPT).toContain('events/worker-session');
   });
 
-  test('buildSettingsJson registers SessionStart with the bind script', () => {
+  test('claudeSettings registers SessionStart with the bind script', () => {
     const bind = '/home/user/.umbel/hooks/bind.sh';
-    const json = buildSettingsJson({ hookScriptPath: '/stop.sh', bindScriptPath: bind });
+    const json = claudeSettings(launchOptions({ hooks: { ...HOOKS, bindScriptPath: bind } }));
     const obj = JSON.parse(json) as {
       hooks?: { SessionStart?: Array<{ hooks?: Array<{ command?: string }> }> };
     };
@@ -316,13 +306,6 @@ describe('BIND_HOOK_SCRIPT and identity', () => {
     // Only the worker's own claude runs umbel's settings, so its SessionStart
     // may rebind: /clear starts a new session id in the same worker.
     expect(commands).toContain(`${bind} rebind`);
-  });
-
-  test('buildSettingsJson without a bind script has no SessionStart block', () => {
-    const obj = JSON.parse(buildSettingsJson({ hookScriptPath: '/stop.sh' })) as {
-      hooks?: { SessionStart?: unknown };
-    };
-    expect(obj.hooks?.SessionStart).toBeUndefined();
   });
 
   test('ensureGlobalHooks creates an executable bind.sh', async () => {

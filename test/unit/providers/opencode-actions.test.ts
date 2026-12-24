@@ -1,10 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  extractOpencodeActionsFromContent,
-  extractOpencodeTurnsFromContent,
-} from '../../../src/core/providers/opencode.ts';
+import { OpenCodeProvider } from '../../../src/core/providers/opencode.ts';
 
 // ---------------------------------------------------------------------------
 // Helpers — synthetic opencode export JSON (as produced by `opencode export`)
@@ -65,30 +62,30 @@ function toolPart(tool: string, input: Record<string, unknown>): Record<string, 
 }
 
 // ---------------------------------------------------------------------------
-// extractOpencodeTurnsFromContent
+// OpenCodeProvider.extractTurns
 // ---------------------------------------------------------------------------
 
-describe('extractOpencodeTurnsFromContent', () => {
+describe('OpenCodeProvider.extractTurns', () => {
   test('empty string → empty array (no throw)', () => {
-    expect(extractOpencodeTurnsFromContent('')).toEqual([]);
+    expect(OpenCodeProvider.extractTurns('')).toEqual([]);
   });
 
   test('whitespace-only → empty array', () => {
-    expect(extractOpencodeTurnsFromContent('   \n  ')).toEqual([]);
+    expect(OpenCodeProvider.extractTurns('   \n  ')).toEqual([]);
   });
 
   test('malformed JSON → empty array', () => {
-    expect(extractOpencodeTurnsFromContent('not valid json')).toEqual([]);
+    expect(OpenCodeProvider.extractTurns('not valid json')).toEqual([]);
   });
 
   test('empty messages array → empty array', () => {
     const content = makeExportJson([]);
-    expect(extractOpencodeTurnsFromContent(content)).toEqual([]);
+    expect(OpenCodeProvider.extractTurns(content)).toEqual([]);
   });
 
   test('no assistant messages → empty array', () => {
     const content = makeExportJson([{ role: 'user', parts: [textPart('hi')] }]);
-    expect(extractOpencodeTurnsFromContent(content)).toEqual([]);
+    expect(OpenCodeProvider.extractTurns(content)).toEqual([]);
   });
 
   test('single assistant message → one turn at index 0', () => {
@@ -96,7 +93,7 @@ describe('extractOpencodeTurnsFromContent', () => {
       { role: 'user', parts: [textPart('say hello')] },
       { role: 'assistant', parts: [stepStartPart(), textPart('hello'), stepFinishPart()] },
     ]);
-    expect(extractOpencodeTurnsFromContent(content)).toEqual([{ index: 0, text: 'hello' }]);
+    expect(OpenCodeProvider.extractTurns(content)).toEqual([{ index: 0, text: 'hello' }]);
   });
 
   test('multiple text parts in one assistant message are concatenated', () => {
@@ -104,7 +101,7 @@ describe('extractOpencodeTurnsFromContent', () => {
       { role: 'user', parts: [textPart('hi')] },
       { role: 'assistant', parts: [textPart('part one '), textPart('part two')] },
     ]);
-    expect(extractOpencodeTurnsFromContent(content)).toEqual([
+    expect(OpenCodeProvider.extractTurns(content)).toEqual([
       { index: 0, text: 'part one part two' },
     ]);
   });
@@ -118,7 +115,7 @@ describe('extractOpencodeTurnsFromContent', () => {
       { role: 'user', parts: [textPart('q3')] },
       { role: 'assistant', parts: [textPart('a3')] },
     ]);
-    expect(extractOpencodeTurnsFromContent(content)).toEqual([
+    expect(OpenCodeProvider.extractTurns(content)).toEqual([
       { index: 0, text: 'a1' },
       { index: 1, text: 'a2' },
       { index: 2, text: 'a3' },
@@ -131,7 +128,7 @@ describe('extractOpencodeTurnsFromContent', () => {
       { role: 'system', parts: [textPart('system instruction')] },
       { role: 'assistant', parts: [textPart('answer')] },
     ]);
-    const turns = extractOpencodeTurnsFromContent(content);
+    const turns = OpenCodeProvider.extractTurns(content);
     expect(turns).toHaveLength(1);
     expect(turns[0]).toEqual({ index: 0, text: 'answer' });
   });
@@ -149,7 +146,7 @@ describe('extractOpencodeTurnsFromContent', () => {
         ],
       },
     ]);
-    expect(extractOpencodeTurnsFromContent(content)).toEqual([{ index: 0, text: 'OPENCODE_OK' }]);
+    expect(OpenCodeProvider.extractTurns(content)).toEqual([{ index: 0, text: 'OPENCODE_OK' }]);
   });
 
   test('assistant message with no text parts is not a turn', () => {
@@ -157,7 +154,7 @@ describe('extractOpencodeTurnsFromContent', () => {
       { role: 'user', parts: [textPart('q')] },
       { role: 'assistant', parts: [stepStartPart(), stepFinishPart()] },
     ]);
-    expect(extractOpencodeTurnsFromContent(content)).toEqual([]);
+    expect(OpenCodeProvider.extractTurns(content)).toEqual([]);
   });
 
   test('trailing non-assistant message does not affect turn extraction', () => {
@@ -166,19 +163,19 @@ describe('extractOpencodeTurnsFromContent', () => {
       { role: 'assistant', parts: [textPart('OPENCODE_OK')] },
       { role: 'system', parts: [textPart('metadata')] },
     ]);
-    const turns = extractOpencodeTurnsFromContent(content);
+    const turns = OpenCodeProvider.extractTurns(content);
     expect(turns).toHaveLength(1);
     expect(turns[0]).toEqual({ index: 0, text: 'OPENCODE_OK' });
   });
 });
 
 // ---------------------------------------------------------------------------
-// extractOpencodeActionsFromContent — reliable fields (high confidence)
+// OpenCodeProvider.extractActions — reliable fields (high confidence)
 // ---------------------------------------------------------------------------
 
-describe('extractOpencodeActionsFromContent — reliable fields', () => {
+describe('OpenCodeProvider.extractActions — reliable fields', () => {
   test('empty string → empty manifest (no throw)', () => {
-    const m = extractOpencodeActionsFromContent('');
+    const m = OpenCodeProvider.extractActions('');
     expect(m.toolsUsed).toEqual({});
     expect(m.finalMessage).toBe('');
     expect(m.turnCount).toBe(0);
@@ -190,7 +187,7 @@ describe('extractOpencodeActionsFromContent — reliable fields', () => {
   });
 
   test('malformed JSON → empty manifest (no throw)', () => {
-    const m = extractOpencodeActionsFromContent('not valid json');
+    const m = OpenCodeProvider.extractActions('not valid json');
     expect(m.finalMessage).toBe('');
     expect(m.turnCount).toBe(0);
   });
@@ -200,7 +197,7 @@ describe('extractOpencodeActionsFromContent — reliable fields', () => {
       { role: 'user', parts: [textPart('say hello')] },
       { role: 'assistant', parts: [textPart('OPENCODE_OK')] },
     ]);
-    const m = extractOpencodeActionsFromContent(content);
+    const m = OpenCodeProvider.extractActions(content);
     expect(m.finalMessage).toBe('OPENCODE_OK');
     expect(m.turnCount).toBe(1);
   });
@@ -214,7 +211,7 @@ describe('extractOpencodeActionsFromContent — reliable fields', () => {
       { role: 'user', parts: [textPart('q3')] },
       { role: 'assistant', parts: [textPart('a3')] },
     ]);
-    const m = extractOpencodeActionsFromContent(content);
+    const m = OpenCodeProvider.extractActions(content);
     expect(m.turnCount).toBe(3);
     expect(m.finalMessage).toBe('a3');
   });
@@ -225,14 +222,14 @@ describe('extractOpencodeActionsFromContent — reliable fields', () => {
       { role: 'assistant', parts: [textPart('answer')] },
       { role: 'system', parts: [textPart('system note')] },
     ]);
-    const m = extractOpencodeActionsFromContent(content);
+    const m = OpenCodeProvider.extractActions(content);
     expect(m.finalMessage).toBe('answer');
     expect(m.turnCount).toBe(1);
   });
 
   test('empty messages array → empty manifest', () => {
     const content = makeExportJson([]);
-    const m = extractOpencodeActionsFromContent(content);
+    const m = OpenCodeProvider.extractActions(content);
     expect(m.finalMessage).toBe('');
     expect(m.turnCount).toBe(0);
     expect(m.toolsUsed).toEqual({});
@@ -246,7 +243,7 @@ describe('extractOpencodeActionsFromContent — reliable fields', () => {
         parts: [stepStartPart(), textPart('just chat'), stepFinishPart()],
       },
     ]);
-    const m = extractOpencodeActionsFromContent(content);
+    const m = OpenCodeProvider.extractActions(content);
     expect(m.toolsUsed).toEqual({});
     expect(m.filesRead).toEqual([]);
     expect(m.bashCommands).toEqual([]);
@@ -256,13 +253,13 @@ describe('extractOpencodeActionsFromContent — reliable fields', () => {
 });
 
 // ---------------------------------------------------------------------------
-// extractOpencodeActionsFromContent — defensive tool extraction (medium confidence)
+// OpenCodeProvider.extractActions — defensive tool extraction (medium confidence)
 //
 // Tool-call part shape is INFERRED (not verified against real transcript).
 // The assumed shape is documented at the top of this file.
 // ---------------------------------------------------------------------------
 
-describe('extractOpencodeActionsFromContent — defensive tool extraction', () => {
+describe('OpenCodeProvider.extractActions — defensive tool extraction', () => {
   test('read tool with filePath → filesRead populated', () => {
     const content = makeExportJson([
       { role: 'user', parts: [textPart('q')] },
@@ -271,7 +268,7 @@ describe('extractOpencodeActionsFromContent — defensive tool extraction', () =
         parts: [toolPart('read', { filePath: '/repo/foo.ts' }), textPart('done')],
       },
     ]);
-    const m = extractOpencodeActionsFromContent(content);
+    const m = OpenCodeProvider.extractActions(content);
     expect(m.toolsUsed).toEqual({ read: 1 });
     expect(m.filesRead).toEqual(['/repo/foo.ts']);
   });
@@ -284,7 +281,7 @@ describe('extractOpencodeActionsFromContent — defensive tool extraction', () =
         parts: [toolPart('edit', { filePath: '/repo/a.ts' }), textPart('done')],
       },
     ]);
-    const m = extractOpencodeActionsFromContent(content);
+    const m = OpenCodeProvider.extractActions(content);
     expect(m.toolsUsed).toEqual({ edit: 1 });
     expect(m.filesEdited).toEqual(['/repo/a.ts']);
   });
@@ -297,7 +294,7 @@ describe('extractOpencodeActionsFromContent — defensive tool extraction', () =
         parts: [toolPart('write', { filePath: '/repo/new.ts' }), textPart('done')],
       },
     ]);
-    const m = extractOpencodeActionsFromContent(content);
+    const m = OpenCodeProvider.extractActions(content);
     expect(m.toolsUsed).toEqual({ write: 1 });
     expect(m.filesWritten).toEqual(['/repo/new.ts']);
   });
@@ -310,7 +307,7 @@ describe('extractOpencodeActionsFromContent — defensive tool extraction', () =
         parts: [toolPart('bash', { command: 'bun test' }), textPart('done')],
       },
     ]);
-    const m = extractOpencodeActionsFromContent(content);
+    const m = OpenCodeProvider.extractActions(content);
     expect(m.toolsUsed).toEqual({ bash: 1 });
     expect(m.bashCommands).toEqual(['bun test']);
   });
@@ -332,7 +329,7 @@ describe('extractOpencodeActionsFromContent — defensive tool extraction', () =
         parts: [toolPart('bash', { command: 'ls' }), textPart('a2')],
       },
     ]);
-    const m = extractOpencodeActionsFromContent(content);
+    const m = OpenCodeProvider.extractActions(content);
     expect(m.toolsUsed).toEqual({ read: 1, edit: 1, bash: 1 });
     expect(m.filesRead).toEqual(['/repo/a.ts']);
     expect(m.filesEdited).toEqual(['/repo/b.ts']);
@@ -355,7 +352,7 @@ describe('extractOpencodeActionsFromContent — defensive tool extraction', () =
         ],
       },
     ]);
-    const m = extractOpencodeActionsFromContent(content);
+    const m = OpenCodeProvider.extractActions(content);
     expect(m.toolsUsed).toEqual({ read: 1 });
     expect(m.filesRead).toEqual(['/repo/alt.ts']);
   });
@@ -368,7 +365,7 @@ describe('extractOpencodeActionsFromContent — defensive tool extraction', () =
         parts: [toolPart('SomeFuture', { random_arg: 'value' }), textPart('done')],
       },
     ]);
-    const m = extractOpencodeActionsFromContent(content);
+    const m = OpenCodeProvider.extractActions(content);
     expect(m.toolsUsed).toEqual({ SomeFuture: 1 });
     expect(m.filesRead).toEqual([]);
   });
@@ -385,7 +382,7 @@ describe('extractOpencodeActionsFromContent — defensive tool extraction', () =
         ],
       },
     ]);
-    const m = extractOpencodeActionsFromContent(content);
+    const m = OpenCodeProvider.extractActions(content);
     expect(m.toolsUsed).toEqual({ read: 2 });
     expect(m.filesRead).toEqual(['/repo/foo.ts']);
   });
@@ -405,7 +402,7 @@ describe('extractOpencodeActionsFromContent — defensive tool extraction', () =
         ],
       },
     ]);
-    const m = extractOpencodeActionsFromContent(content);
+    const m = OpenCodeProvider.extractActions(content);
     expect(m.errors).toEqual(['File not found']);
   });
 
@@ -417,56 +414,9 @@ describe('extractOpencodeActionsFromContent — defensive tool extraction', () =
         parts: [{ type: 'tool', tool: 'read' }, textPart('done')],
       },
     ]);
-    const m = extractOpencodeActionsFromContent(content);
+    const m = OpenCodeProvider.extractActions(content);
     expect(m.toolsUsed).toEqual({ read: 1 });
     expect(m.filesRead).toEqual([]);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// OpenCodeProvider wiring — extractActions and extractTurns delegates
-// ---------------------------------------------------------------------------
-
-import { OpenCodeProvider } from '../../../src/core/providers/opencode.ts';
-
-describe('OpenCodeProvider.extractActions', () => {
-  test('is defined', () => {
-    expect(OpenCodeProvider.extractActions).toBeDefined();
-  });
-
-  test('delegates to extractOpencodeActionsFromContent', () => {
-    const content = makeExportJson([
-      { role: 'user', parts: [textPart('hi')] },
-      { role: 'assistant', parts: [textPart('OPENCODE_OK')] },
-    ]);
-    const m = OpenCodeProvider.extractActions?.(content);
-    expect(m?.finalMessage).toBe('OPENCODE_OK');
-    expect(m?.turnCount).toBe(1);
-  });
-
-  test('returns empty manifest on empty string (no throw)', () => {
-    const m = OpenCodeProvider.extractActions?.('');
-    expect(m?.turnCount).toBe(0);
-    expect(m?.finalMessage).toBe('');
-  });
-});
-
-describe('OpenCodeProvider.extractTurns', () => {
-  test('is defined', () => {
-    expect(OpenCodeProvider.extractTurns).toBeDefined();
-  });
-
-  test('delegates to extractOpencodeTurnsFromContent', () => {
-    const content = makeExportJson([
-      { role: 'user', parts: [textPart('q')] },
-      { role: 'assistant', parts: [textPart('A')] },
-    ]);
-    const turns = OpenCodeProvider.extractTurns?.(content);
-    expect(turns).toEqual([{ index: 0, text: 'A' }]);
-  });
-
-  test('returns empty array on empty string (no throw)', () => {
-    expect(OpenCodeProvider.extractTurns?.('')).toEqual([]);
   });
 });
 
@@ -475,9 +425,9 @@ function recorded(name: string): string {
   return readFileSync(join(import.meta.dir, '../../fixtures/opencode', name), 'utf8');
 }
 
-describe('extractOpencodeActionsFromContent — recorded opencode 1.18.18 exports', () => {
+describe('OpenCodeProvider.extractActions — recorded opencode 1.18.18 exports', () => {
   test('shell calls: counted, commands in order, a non-zero exit is an error', () => {
-    const m = extractOpencodeActionsFromContent(recorded('1.18.18-tool-export.json'));
+    const m = OpenCodeProvider.extractActions(recorded('1.18.18-tool-export.json'));
     expect(m.toolsUsed).toEqual({ bash: 2 });
     expect(m.bashCommands).toEqual(['ls -la', 'ls does-not-exist .']);
     expect(m.errors).toEqual([
@@ -487,7 +437,7 @@ describe('extractOpencodeActionsFromContent — recorded opencode 1.18.18 export
   });
 
   test('file tools: read, edit and write by filePath, a failed read is an error', () => {
-    const m = extractOpencodeActionsFromContent(recorded('1.18.18-file-tools-export.json'));
+    const m = OpenCodeProvider.extractActions(recorded('1.18.18-file-tools-export.json'));
     expect(m.toolsUsed).toEqual({ read: 2, edit: 1, write: 1 });
     expect(m.filesRead).toEqual(['/work/a.txt', '/work/missing.txt']);
     expect(m.filesEdited).toEqual(['/work/a.txt']);
@@ -498,16 +448,16 @@ describe('extractOpencodeActionsFromContent — recorded opencode 1.18.18 export
   // The mid-step export's turn ends on an assistant message that only called a
   // tool, so the newest message holds no text (umbel#168).
   test('mid-step: the newest message is a tool step, so the turn text is the one before it', () => {
-    const m = extractOpencodeActionsFromContent(recorded('1.18.18-mid-step-export.json'));
+    const m = OpenCodeProvider.extractActions(recorded('1.18.18-mid-step-export.json'));
     expect(m.finalMessage).toContain('Rivers are the arteries');
     expect(m.toolsUsed).toEqual({ bash: 2 });
     expect(m.turnCount).toBe(1);
   });
 });
 
-describe('extractOpencodeTurnsFromContent — recorded opencode 1.18.18 exports', () => {
+describe('OpenCodeProvider.extractTurns — recorded opencode 1.18.18 exports', () => {
   test('mid-step: the tool-only step is not a turn, and the turn text is the text beside it', () => {
-    const turns = extractOpencodeTurnsFromContent(recorded('1.18.18-mid-step-export.json'));
+    const turns = OpenCodeProvider.extractTurns(recorded('1.18.18-mid-step-export.json'));
     expect(turns).toHaveLength(1);
     expect(turns[0]?.text).toContain('Rivers are the arteries');
   });

@@ -2,9 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SessionNameSchema } from '../../src/core/types.ts';
-import { deadlineOf } from '../../src/core/wait.ts';
 import { DEADLINE_GRACE_MS, waitFor } from '../../src/operations/wait.ts';
+import { recordedSession } from '../support/session.ts';
 
 // ---------------------------------------------------------------------------
 // umbel#98: a wait asked for 120s blocked for 46 minutes on a worker sitting at
@@ -33,11 +32,12 @@ describe('waitFor: the deadline ends the wait', () => {
   test('while every tmux call hangs', async () => {
     const env = await setup();
     try {
+      await recordedSession('hung-tmux', env);
       const started = Date.now();
       const result = await waitFor({
         name: 'hung-tmux',
         env,
-        defaultTimeoutMs: 300,
+        timeoutMs: 300,
         deps: { tmux: { paneState: never, capturePane: never } } as never,
       });
 
@@ -52,11 +52,12 @@ describe('waitFor: the deadline ends the wait', () => {
   test('with the last pane seen alive when the capture at the deadline hangs', async () => {
     const env = await setup();
     try {
+      await recordedSession('hung-capture', env);
       let captures = 0;
       const result = await waitFor({
         name: 'hung-capture',
         env,
-        defaultTimeoutMs: 300,
+        timeoutMs: 300,
         deps: {
           tmux: {
             paneState: async () => ({ exists: true, dead: false }),
@@ -73,32 +74,4 @@ describe('waitFor: the deadline ends the wait', () => {
       await cleanup();
     }
   }, 10_000);
-});
-
-describe('deadlineOf', () => {
-  test('is the timeout at the top, or inside any', () => {
-    expect(deadlineOf({ kind: 'timeout', ms: 5 })).toBe(5);
-    expect(
-      deadlineOf({
-        kind: 'any',
-        conditions: [
-          { kind: 'stop', session: SessionNameSchema.parse('w'), sinceMtime: 0 },
-          { kind: 'timeout', ms: 9 },
-          { kind: 'any', conditions: [{ kind: 'timeout', ms: 7 }] },
-        ],
-      }),
-    ).toBe(7);
-  });
-
-  test('is absent for a timer inside all, which only asks for time to pass', () => {
-    expect(
-      deadlineOf({
-        kind: 'all',
-        conditions: [
-          { kind: 'file', path: '/tmp/x' },
-          { kind: 'timeout', ms: 5 },
-        ],
-      }),
-    ).toBeUndefined();
-  });
 });

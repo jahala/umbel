@@ -1,12 +1,13 @@
-import { mkdir, readdir, rename, unlink, writeFile } from 'node:fs/promises';
+import { readdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Env } from '../core/env.ts';
 import {
   HostsFileSchema,
   type RemoteHost,
   type RemoteRecord,
   RemoteRecordSchema,
 } from '../core/host.ts';
-import { stateDir } from './fs-state.ts';
+import { stateDir, writeJson } from './fs-state.ts';
 
 // ---------------------------------------------------------------------------
 // The hosts a caller named, and where each remote session lives
@@ -16,23 +17,12 @@ import { stateDir } from './fs-state.ts';
 // holds one record per session that runs on a host. A record lives until the
 // session is purged or pruned, as a local session directory does.
 
-type Env = Record<string, string | undefined>;
-
 function hostsPath(env: Env): string {
   return join(stateDir(env), 'hosts.json');
 }
 
 function remoteDir(env: Env): string {
   return join(stateDir(env), 'remote');
-}
-
-// Written beside the target and renamed over it, so a reader never sees half a
-// file.
-async function writeAtomic(path: string, dir: string, body: string): Promise<void> {
-  await mkdir(dir, { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  await writeFile(tmp, body, 'utf8');
-  await rename(tmp, path);
 }
 
 export async function readHosts(env: Env = {}): Promise<RemoteHost[]> {
@@ -42,8 +32,7 @@ export async function readHosts(env: Env = {}): Promise<RemoteHost[]> {
 }
 
 export async function writeHosts(hosts: readonly RemoteHost[], env: Env = {}): Promise<void> {
-  const body = `${JSON.stringify(HostsFileSchema.parse({ hosts }), null, 2)}\n`;
-  await writeAtomic(hostsPath(env), stateDir(env), body);
+  await writeJson(stateDir(env), 'hosts.json', HostsFileSchema.parse({ hosts }));
 }
 
 export async function readRemote(name: string, env: Env = {}): Promise<RemoteRecord | undefined> {
@@ -57,8 +46,7 @@ export async function writeRemote(
   record: RemoteRecord,
   env: Env = {},
 ): Promise<void> {
-  const body = `${JSON.stringify(RemoteRecordSchema.parse(record), null, 2)}\n`;
-  await writeAtomic(join(remoteDir(env), `${name}.json`), remoteDir(env), body);
+  await writeJson(remoteDir(env), `${name}.json`, RemoteRecordSchema.parse(record));
 }
 
 export async function removeRemote(name: string, env: Env = {}): Promise<void> {

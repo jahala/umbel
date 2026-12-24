@@ -1,13 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  AgyProvider,
-  agyTurnEnded,
-  extractAgyActionsFromContent,
-  extractAgyTurnsFromContent,
-  parseAgyTranscript,
-} from '../../../src/core/providers/agy.ts';
+import { AgyProvider } from '../../../src/core/providers/agy.ts';
+import type { LaunchOptions } from '../../../src/core/providers/types.ts';
+import { launchOptions } from '../../support/launch.ts';
 
 const FIXTURES = join(import.meta.dir, '../../fixtures/agy');
 const fixture = (file: string): string => readFileSync(join(FIXTURES, file), 'utf8');
@@ -28,15 +24,8 @@ type JsonRecord = Record<string, unknown>;
 // AgyProvider.buildLaunch
 // ---------------------------------------------------------------------------
 
-type AgyLaunchOpts = Parameters<typeof AgyProvider.buildLaunch>[0];
-
-function launch(extra?: Partial<AgyLaunchOpts>): ReturnType<typeof AgyProvider.buildLaunch> {
-  return AgyProvider.buildLaunch({
-    sessionId: 'test-session',
-    cwd: '/home/user/project',
-    hookScriptPath: '/umbel/hooks/stop.sh',
-    ...extra,
-  });
+function launch(extra?: Partial<LaunchOptions>): ReturnType<typeof AgyProvider.buildLaunch> {
+  return AgyProvider.buildLaunch(launchOptions({ cwd: '/home/user/project', ...extra }));
 }
 
 describe('AgyProvider.buildLaunch', () => {
@@ -184,63 +173,61 @@ describe('AgyProvider.readyMatch', () => {
 });
 
 // ---------------------------------------------------------------------------
-// parseAgyTranscript / AgyProvider.parseTranscript — real fixtures
+// AgyProvider.parseTranscript — real fixtures
 // ---------------------------------------------------------------------------
 
-describe('parseAgyTranscript', () => {
+describe('AgyProvider.parseTranscript', () => {
   test('two-turns: newest result wins, trailing newline trimmed', () => {
-    expect(parseAgyTranscript(TWO_TURNS)).toBe('two');
+    expect(AgyProvider.parseTranscript(TWO_TURNS)).toBe('two');
   });
 
   test('tools: SUCCESS response trimmed of trailing newline', () => {
-    expect(parseAgyTranscript(TOOLS)).toBe('done');
+    expect(AgyProvider.parseTranscript(TOOLS)).toBe('done');
   });
 
   test('denied: SUCCESS with empty response', () => {
-    expect(parseAgyTranscript(DENIED)).toBe('');
+    expect(AgyProvider.parseTranscript(DENIED)).toBe('');
   });
 
   test('error: ERROR status returns the error text, not the empty response', () => {
-    expect(parseAgyTranscript(ERROR)).toBe('stream input message is missing the "event" field');
+    expect(AgyProvider.parseTranscript(ERROR)).toBe(
+      'stream input message is missing the "event" field',
+    );
   });
 
   test('no result event → empty string', () => {
-    expect(parseAgyTranscript('{"event":"init","init":{}}')).toBe('');
+    expect(AgyProvider.parseTranscript('{"event":"init","init":{}}')).toBe('');
   });
 
   test('empty content → empty string', () => {
-    expect(parseAgyTranscript('')).toBe('');
+    expect(AgyProvider.parseTranscript('')).toBe('');
   });
 
   test('malformed lines are skipped, not thrown', () => {
     const content = ['not json', '{partial', TWO_TURNS].join('\n');
-    expect(parseAgyTranscript(content)).toBe('two');
-  });
-
-  test('AgyProvider.parseTranscript delegates to the same logic', () => {
-    expect(AgyProvider.parseTranscript(TWO_TURNS)).toBe(parseAgyTranscript(TWO_TURNS));
+    expect(AgyProvider.parseTranscript(content)).toBe('two');
   });
 });
 
 // ---------------------------------------------------------------------------
-// agyTurnEnded
+// AgyProvider.turnEnded
 // ---------------------------------------------------------------------------
 
-describe('agyTurnEnded', () => {
+describe('AgyProvider.turnEnded', () => {
   test('a transcript ending in a result is closed', () => {
-    expect(agyTurnEnded(TWO_TURNS)).toBe(true);
-    expect(agyTurnEnded(TOOLS)).toBe(true);
-    expect(agyTurnEnded(DENIED)).toBe(true);
-    expect(agyTurnEnded(ERROR)).toBe(true);
+    expect(AgyProvider.turnEnded?.(TWO_TURNS)).toBe(true);
+    expect(AgyProvider.turnEnded?.(TOOLS)).toBe(true);
+    expect(AgyProvider.turnEnded?.(DENIED)).toBe(true);
+    expect(AgyProvider.turnEnded?.(ERROR)).toBe(true);
   });
 
   test('a transcript with no markers cannot prove a turn open — answers true', () => {
-    expect(agyTurnEnded('{"event":"init","init":{}}')).toBe(true);
-    expect(agyTurnEnded('')).toBe(true);
+    expect(AgyProvider.turnEnded?.('{"event":"init","init":{}}')).toBe(true);
+    expect(AgyProvider.turnEnded?.('')).toBe(true);
   });
 
   test('unparseable content answers true, never stalling a read', () => {
-    expect(agyTurnEnded('not json at all')).toBe(true);
+    expect(AgyProvider.turnEnded?.('not json at all')).toBe(true);
   });
 
   test('a user_input step_update after the last result means the turn is open', () => {
@@ -256,48 +243,44 @@ describe('agyTurnEnded', () => {
         },
       }),
     ].join('\n');
-    expect(agyTurnEnded(openTurn)).toBe(false);
-  });
-
-  test('AgyProvider.turnEnded delegates to the same logic', () => {
-    expect(AgyProvider.turnEnded?.(TWO_TURNS)).toBe(agyTurnEnded(TWO_TURNS));
+    expect(AgyProvider.turnEnded?.(openTurn)).toBe(false);
   });
 });
 
 // ---------------------------------------------------------------------------
-// extractAgyTurnsFromContent
+// AgyProvider.extractTurns
 // ---------------------------------------------------------------------------
 
-describe('extractAgyTurnsFromContent', () => {
+describe('AgyProvider.extractTurns', () => {
   test('two-turns: one Turn per result, in order', () => {
-    expect(extractAgyTurnsFromContent(TWO_TURNS)).toEqual([
+    expect(AgyProvider.extractTurns(TWO_TURNS)).toEqual([
       { index: 0, text: 'one' },
       { index: 1, text: 'two' },
     ]);
   });
 
   test('error fixture: one Turn carrying the error text', () => {
-    expect(extractAgyTurnsFromContent(ERROR)).toEqual([
+    expect(AgyProvider.extractTurns(ERROR)).toEqual([
       { index: 0, text: 'stream input message is missing the "event" field' },
     ]);
   });
 
   test('no result events → empty array', () => {
-    expect(extractAgyTurnsFromContent('{"event":"init","init":{}}')).toEqual([]);
+    expect(AgyProvider.extractTurns('{"event":"init","init":{}}')).toEqual([]);
   });
 
   test('empty content → empty array', () => {
-    expect(extractAgyTurnsFromContent('')).toEqual([]);
+    expect(AgyProvider.extractTurns('')).toEqual([]);
   });
 });
 
 // ---------------------------------------------------------------------------
-// extractAgyActionsFromContent
+// AgyProvider.extractActions
 // ---------------------------------------------------------------------------
 
-describe('extractAgyActionsFromContent', () => {
+describe('AgyProvider.extractActions', () => {
   test('tools fixture: DONE tools counted and categorized, ERROR tool only in errors', () => {
-    const m = extractAgyActionsFromContent(TOOLS);
+    const m = AgyProvider.extractActions(TOOLS);
     expect(m.toolsUsed).toEqual({ view_file: 2, replace_file_content: 1 });
     expect(m.filesRead).toEqual(['/tmp/agyprobe.AUk82V/c.txt']);
     expect(m.filesEdited).toEqual(['/tmp/agyprobe.AUk82V/c.txt']);
@@ -311,7 +294,7 @@ describe('extractAgyActionsFromContent', () => {
   });
 
   test('denied fixture: ERROR tool step and denied_actions both land in errors, nothing in filesWritten', () => {
-    const m = extractAgyActionsFromContent(DENIED);
+    const m = AgyProvider.extractActions(DENIED);
     expect(m.toolsUsed).toEqual({ write_to_file: 1 });
     expect(m.filesWritten).toEqual([]);
     expect(m.errors).toEqual([
@@ -323,7 +306,7 @@ describe('extractAgyActionsFromContent', () => {
   });
 
   test('error fixture: result status ERROR contributes its text to errors', () => {
-    const m = extractAgyActionsFromContent(ERROR);
+    const m = AgyProvider.extractActions(ERROR);
     expect(m.errors).toEqual(['stream input message is missing the "event" field']);
     expect(m.toolsUsed).toEqual({});
     expect(m.finalMessage).toBe('stream input message is missing the "event" field');
@@ -331,7 +314,7 @@ describe('extractAgyActionsFromContent', () => {
   });
 
   test('two-turns fixture: no tools, turnCount matches number of results', () => {
-    const m = extractAgyActionsFromContent(TWO_TURNS);
+    const m = AgyProvider.extractActions(TWO_TURNS);
     expect(m.toolsUsed).toEqual({});
     expect(m.bashCommands).toEqual([]);
     expect(m.turnCount).toBe(2);
@@ -354,7 +337,7 @@ describe('extractAgyActionsFromContent', () => {
         tool_info: { name: 'run_command', parameters: { CommandLine: 'ls -la' }, output: 'ok' },
       }),
     ].join('\n');
-    const m = extractAgyActionsFromContent(content);
+    const m = AgyProvider.extractActions(content);
     expect(m.bashCommands).toEqual(['ls -la']);
     expect(m.toolsUsed).toEqual({ run_command: 1 });
   });
@@ -371,7 +354,7 @@ describe('extractAgyActionsFromContent', () => {
         tool_info: { name: 'run_command', parameters: { CommandLine: 'ls' } },
       },
     });
-    const m = extractAgyActionsFromContent(content);
+    const m = AgyProvider.extractActions(content);
     expect(m.toolsUsed).toEqual({});
     expect(m.bashCommands).toEqual([]);
   });
@@ -392,7 +375,7 @@ describe('extractAgyActionsFromContent', () => {
     const content = [line('multi_replace_file_content', '/a.ts'), line('sed_file', '/b.ts')].join(
       '\n',
     );
-    const m = extractAgyActionsFromContent(content);
+    const m = AgyProvider.extractActions(content);
     expect(m.toolsUsed).toEqual({ multi_replace_file_content: 1, sed_file: 1 });
     expect(m.filesEdited).toEqual(['/a.ts', '/b.ts']);
   });
@@ -409,7 +392,7 @@ describe('extractAgyActionsFromContent', () => {
         tool_info: { name: 'search_web', parameters: { query: 'agy cli' } },
       },
     });
-    const m = extractAgyActionsFromContent(content);
+    const m = AgyProvider.extractActions(content);
     expect(m.toolsUsed).toEqual({ search_web: 1 });
     expect(m.filesRead).toEqual([]);
     expect(m.filesWritten).toEqual([]);
@@ -419,13 +402,13 @@ describe('extractAgyActionsFromContent', () => {
 
   test('malformed lines are skipped, not thrown', () => {
     const content = ['not json', '{partial', TWO_TURNS].join('\n');
-    const m = extractAgyActionsFromContent(content);
+    const m = AgyProvider.extractActions(content);
     expect(m.turnCount).toBe(2);
     expect(m.finalMessage).toBe('two');
   });
 
   test('empty content → empty manifest', () => {
-    const m = extractAgyActionsFromContent('');
+    const m = AgyProvider.extractActions('');
     expect(m.toolsUsed).toEqual({});
     expect(m.filesRead).toEqual([]);
     expect(m.filesEdited).toEqual([]);
@@ -434,10 +417,6 @@ describe('extractAgyActionsFromContent', () => {
     expect(m.errors).toEqual([]);
     expect(m.finalMessage).toBe('');
     expect(m.turnCount).toBe(0);
-  });
-
-  test('AgyProvider.extractActions delegates to the same logic', () => {
-    expect(AgyProvider.extractActions?.(TOOLS)).toEqual(extractAgyActionsFromContent(TOOLS));
   });
 });
 

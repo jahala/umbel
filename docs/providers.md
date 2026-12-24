@@ -1,0 +1,124 @@
+# Providers
+
+What each agent CLI does, as observed on its installed binary, and what umbel does
+about it. Read the section of a CLI before you change its code, and re-check it
+when the CLI's version moves.
+
+A provider is two files in `src/core/providers/`:
+
+- `<name>.ts` holds how it is launched and what its screens look like.
+- `<name>-transcript.ts` reads its transcript.
+
+Both answer the contract in `types.ts`, which documents every member. To add a CLI,
+write the two files, add them to `registry.ts` and to `ProviderNameSchema`, write a
+fake under `test/fixtures/`, and record a real transcript to test against.
+
+| | claude | codex | gemini | opencode | agy |
+|---|---|---|---|---|---|
+| Hooks arrive by | `--settings` JSON | `hooks.json` in a shared `CODEX_HOME` | `<cwd>/.gemini/settings.json` | a plugin file | none: its output is streamed |
+| End of turn | `Stop` | `Stop` | `AfterAgent` | `session.status` idle | a `result` line |
+| Start of turn reported | yes | no | no | yes | no |
+| Needs a person | `Notification` | `PermissionRequest` | `Notification` | `permission.updated` | never asks |
+| Session bound by | `SessionStart` | `SessionStart` | nothing | its first event | nothing to bind |
+| Transcript | JSONL file | JSONL rollout | JSONL file | `opencode export` | its own output |
+| `--unattended` | `bypassPermissions` | `--dangerously-bypass-approvals-and-sandbox` | `--approval-mode yolo --skip-trust` | `--auto` | `--dangerously-skip-permissions` |
+| `--permission-mode` | any mode | `bypassPermissions` | refused | refused | refused |
+| `--allowed-tools` | yes | refused | refused | refused | refused |
+| Last checked | 2.1.358 | 0.154.0 | 0.46.0, screens only | 1.18.18 | 1.2.10 |
+
+## Rules for every screen pattern
+
+- Match a startup dialog on its **highlighted option**, never on its title. The
+  right keys depend on where the cursor is, and codex keeps an answered dialog on
+  the screen while it works.
+- Match on the visible screen, never on scrollback. An answered dialog stays there.
+- A sign-in or limit pattern covers the **whole line**. A worker's own output can
+  quote the same words in a diff.
+- Never press a key on a sign-in screen. Every option starts a sign-in.
+- Take the text from the installed binary and keep it as a fixture.
+
+## claude
+
+- **Flags umbel does not use.** `--bare` skips hooks. `--tmux` and `--worktree` hand
+  tmux to claude. `--session-id` is not needed, because the hook names the transcript.
+- **Trust dialog.** No permission flag covers it, and it defaults to "No, exit",
+  which ends the worker. Answering the dialog is the only defence.
+- **Swallowed Enter.** At 700 characters, 3 of 10 sends lost the submitting Enter
+  right after launch, and none did with a 750 ms pause (#121).
+- **`stop_reason` proves little.** claude copies the whole message's `stop_reason`
+  and usage onto the entry of every block. A turn has ended when its last assistant
+  entry is text, from a message that did not stop for a tool, with no user entry
+  after it.
+- **Copies in the transcript.** `api-request-blob` entries repeat messages with their
+  roles. They are never read as messages (#78).
+- **Usage limit.** The dialog fires the same notification as a question. `wait` puts
+  the CLI's own line, with its reset time, in `message` (#75).
+- **A refused turn** (`API Error: 402 …`) fires no stop, only a notification. The
+  error line goes in `message` the same way (#129).
+- **Other endpoints** (DeepSeek, OpenRouter, a local proxy) are an environment
+  setting, not a provider: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and
+  `ANTHROPIC_MODEL`. An inherited `ANTHROPIC_API_KEY` is dropped when a token is
+  set, because claude would stop to ask which one to use.
+
+## codex
+
+- **Hooks in a project folder are ignored** inside a linked git worktree
+  ([codex-worktree-hooks.md](codex-worktree-hooks.md)). umbel keeps one `CODEX_HOME`
+  for all its workers: `auth.json` is a link to the user's, `config.toml` is copied
+  once, `hooks.json` is umbel's.
+- **"Hooks need review"** appears whenever umbel's `hooks.json` changed. Its options
+  are numbered when every hook is new and not when only some changed. A relative key
+  sent twice there once confirmed "Continue without trusting", and no codex worker
+  reported a stop.
+- **Directory trust** is given at launch as
+  `-c 'projects={"<resolved path>"={trust_level="trusted"}}'`. The dotted form is
+  ignored (#112). The dialog's second option is "No, quit", which looks like a
+  worker that died at startup.
+- **"Update now"** runs `npm install -g`. It must never be confirmed.
+- **`SessionStart` fires with the first turn**, not at launch. It still comes before
+  any tool call.
+- **The rollout format changes.** 0.154.0 stopped writing `agent_message` (#97).
+  Tool calls are recorded twice, so the normalized `item_completed` entries win over
+  `response_item`. A patch that fails to verify writes no item at all.
+
+## gemini
+
+- The account used to build umbel is refused by the CLI, so nothing past the sign-in
+  screen has been checked on a real one (#149). The tool-call shapes are a guess.
+- **`.gemini/settings.json` is written into the worker's directory** and removed by
+  `kill`. A project's own file there is overwritten.
+- **No session binding**, so a gemini that a gemini worker starts can end its turn.
+- The sign-in menu also opens when a credential refresh fails. The failure is a row
+  of that menu, and umbel reports it (#166).
+- Timeouts in its hook config are in milliseconds. codex counts seconds.
+
+## opencode
+
+- **One plugin file** in `$XDG_CONFIG_HOME/opencode/plugin/` serves every umbel, and
+  does nothing when umbel did not start the CLI. umbel never reads or writes
+  `opencode.jsonc`.
+- **A new plugin is slow once.** opencode downloads what a plugin needs on its next
+  start. The full-screen app takes a minute over that and loses what is typed, so umbel
+  runs `opencode models` first, which takes seconds.
+- **The autoupdate check** opens a window over the input box seconds after launch and
+  swallows the first prompt, so umbel turns it off (#116).
+- **An unknown `--model` falls back silently** to another provider, which could cost
+  money. Spawn checks it against `opencode models` first (#53).
+- **Idle can mean an empty answer.** `turnEnded` checks the export for text (#167).
+- Its database can be locked by another opencode. Only that failure is tried again
+  (#169, #172).
+- `opencode run` hangs without a terminal, so umbel uses the TUI.
+
+## agy
+
+- **It runs in print mode**, one JSON object per line both ways, inside
+  `hooks/stream.sh`. The wrapper keeps its output as the transcript and runs
+  `stop.sh` at each `result` line, so a stop always finds the answer on disk.
+- The wrapper takes the terminal out of line mode, because macOS cuts a line at
+  1,024 bytes.
+- **`--add-dir <cwd>` is required.** Without it, tools run in agy's own scratch
+  folder.
+- **It never asks.** A tool it may not use is denied, and `actions` lists the denial
+  as an error. Its reply to such a turn is often empty, so run it `--unattended` or
+  check `actions`.
+- It inherits none of the caller's variables. They include markers of a host session.

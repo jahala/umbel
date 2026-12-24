@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SPAWN_EXIT_CODES, SPAWN_REFUSALS } from '../../src/core/spawn-refusals.ts';
 import { WAIT_EXIT_CODES, WAIT_REASONS, type WaitReason } from '../../src/core/wait-reasons.ts';
-import type { WaitResult } from '../../src/operations/wait.ts';
+import type { WaitResult } from '../../src/operations/wait-result.ts';
 
 // umbel's side of the runner contract: jahala/plotplot contracts/runner.md. A
 // conductor classifies a finished wait by its reason, so the reasons and exit

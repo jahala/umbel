@@ -6,9 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession, sendText } from '../../src/adapters/tmux.ts';
 import { GeminiProvider } from '../../src/core/providers/gemini.ts';
+import { defaultDeps } from '../../src/operations/deps.ts';
 import { kill } from '../../src/operations/kill.ts';
-import { resolveJsonlPath } from '../../src/operations/resolve-jsonl.ts';
 import { spawn } from '../../src/operations/spawn.ts';
+import { transcriptPath } from '../../src/operations/transcript.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
@@ -58,7 +59,7 @@ function makeOpts(
   return {
     cwd,
     provider: 'gemini',
-    claudeBin: FAKE_GEMINI,
+    bin: FAKE_GEMINI,
     env: {
       ...env,
       FAKE_GEMINI_TRANSCRIPT_DIR: transcriptDir,
@@ -111,7 +112,7 @@ describe('gemini provider — settings.json written at spawn', () => {
     expect(parsed.hooks).toBeDefined();
     expect(parsed.hooks.AfterAgent).toBeDefined();
     // Verify the hook command references umbel's stop.sh
-    const hookCmd = parsed.hooks.AfterAgent[0]!.hooks[0]!.command;
+    const hookCmd = parsed.hooks.AfterAgent[0]?.hooks[0]?.command;
     expect(hookCmd).toContain('stop.sh');
   });
 });
@@ -159,24 +160,23 @@ describe('gemini provider — end-of-turn detection', () => {
 });
 
 // ---------------------------------------------------------------------------
-// resolveJsonlPath + GeminiProvider.parseTranscript
+// transcriptPath + GeminiProvider.parseTranscript
 // ---------------------------------------------------------------------------
 
 describe('gemini provider — transcript resolution and parsing', () => {
-  test('resolveJsonlPath returns a valid .jsonl path after turn completes', async () => {
+  test('the hook names a transcript that is there', async () => {
     const env = await setup();
     const cwd = tmpDir;
     const name = sessionName('rj');
     CREATED.push(name);
 
-    const sinceMs = Date.now();
     await spawn(makeOpts(env, cwd, { name }));
     await sendText(name, 'hello');
 
     const stopPath = join(tmpDir, 'sessions', name, 'events', 'stop');
     await waitForFile(stopPath);
 
-    const jsonlPath = await resolveJsonlPath({ name, cwd, sinceMs, provider: GeminiProvider, env });
+    const jsonlPath = await transcriptPath(name, defaultDeps, env);
     expect(jsonlPath).toBeTruthy();
     expect(jsonlPath).toMatch(/\.jsonl$/);
     expect(existsSync(jsonlPath)).toBe(true);
@@ -188,14 +188,13 @@ describe('gemini provider — transcript resolution and parsing', () => {
     const name = sessionName('pt');
     CREATED.push(name);
 
-    const sinceMs = Date.now();
     await spawn(makeOpts(env, cwd, { name }));
     await sendText(name, 'what is 2+2');
 
     const stopPath = join(tmpDir, 'sessions', name, 'events', 'stop');
     await waitForFile(stopPath);
 
-    const jsonlPath = await resolveJsonlPath({ name, cwd, sinceMs, provider: GeminiProvider, env });
+    const jsonlPath = await transcriptPath(name, defaultDeps, env);
     const content = await readFile(jsonlPath, 'utf8');
 
     const result = GeminiProvider.parseTranscript(content);

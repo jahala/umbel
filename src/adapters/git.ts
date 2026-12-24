@@ -7,6 +7,7 @@ import {
   type WorkspaceDiffStat,
 } from '../core/workspace.ts';
 import { run } from './exec.ts';
+import { realPath } from './fs-state.ts';
 
 // The whole git call set behind one status entry is bounded: a status call
 // must answer now, whatever a repository in the worker's cwd is busy with
@@ -67,6 +68,9 @@ export async function headCommit(path: string): Promise<string | null> {
 // session spawned before the base was recorded, or a repository whose first
 // commit came later has nothing to measure the work against.
 export async function workspace(cwd: string, baseHead: string | null): Promise<Workspace | null> {
+  // Most dead workers' worktrees are gone, and a listing of all of them would
+  // start a git for each just to hear so.
+  if ((await realPath(cwd)) === undefined) return null;
   const deadline = Date.now() + GIT_CALL_TIMEOUT_MS;
   const remaining = (): number => Math.max(1, deadline - Date.now());
 

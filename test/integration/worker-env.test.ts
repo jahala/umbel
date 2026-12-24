@@ -4,7 +4,6 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as jsonlAdapter from '../../src/adapters/jsonl.ts';
 import { killSession, socketFor } from '../../src/adapters/tmux.ts';
 import { envExports } from '../../src/core/worker-env.ts';
 import { spawn } from '../../src/operations/spawn.ts';
@@ -94,7 +93,7 @@ describe('worker environment (umbel#93)', () => {
       await spawn({
         name,
         cwd: '/tmp',
-        claudeBin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+        bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
         env: {
           ...env,
           FAKE_CLAUDE_JSONL_DIR: join(tmpDir, 'projects', '-tmp'),
@@ -103,13 +102,6 @@ describe('worker environment (umbel#93)', () => {
           FAKE_CLAUDE_ENV_PROBE_NAMES: 'UMBEL_CANARY_PASSED UMBEL_CANARY_WITHHELD',
         },
         workerEnv: { UMBEL_CANARY_PASSED: passed },
-        deps: {
-          jsonl: {
-            ...jsonlAdapter,
-            discoverSessionJsonl: (o) =>
-              jsonlAdapter.discoverSessionJsonl({ ...o, projectsRoot: join(tmpDir, 'projects') }),
-          },
-        },
       });
       CREATED.push(name);
       await Bun.sleep(1_000);

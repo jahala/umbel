@@ -1,8 +1,8 @@
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { OpencodeConfigUnparsableError } from '../core/errors.ts';
-import { removeUmbelPluginEntries } from '../core/providers/opencode.ts';
+import type { Env } from '../core/env.ts';
+import type { HookScripts } from '../core/providers/types.ts';
 import { stateDir } from './fs-state.ts';
 
 // ---------------------------------------------------------------------------
@@ -38,6 +38,17 @@ if [ -n "$bound_session" ] && [ "$hook_has_jq" -eq 1 ]; then
 fi
 `;
 
+// Every payload names the transcript the session writes. Renamed into place, so
+// a reader never sees half a path; a payload without one leaves the last.
+const RECORD_TRANSCRIPT: string = `if command -v jq >/dev/null 2>&1; then
+  transcript=$(printf '%s' "$payload" | jq -r '.transcript_path // empty' 2>/dev/null || true)
+  if [ -n "$transcript" ]; then
+    printf '%s\\n' "$transcript" > "$state/events/.transcript-path.tmp.$$"
+    mv -f "$state/events/.transcript-path.tmp.$$" "$state/events/transcript-path"
+  fi
+fi
+`;
+
 // Stop hook script. Receives the lifecycle JSON payload on stdin (per Claude
 // Code, Codex, and Gemini conventions — all three include transcript_path).
 // Capture transcript_path FIRST, then touch the stop sentinel — waiters that
@@ -46,10 +57,7 @@ fi
 export const STOP_HOOK_SCRIPT: string = `#!/usr/bin/env bash
 set -euo pipefail
 state="\${UMBEL_STATE:?}/sessions/\${UMBEL_SESSION_ID:?}"
-${WORKER_IDENTITY_GUARD}if command -v jq >/dev/null 2>&1; then
-  printf '%s' "$payload" | jq -r '.transcript_path // empty' > "$state/events/transcript-path" 2>/dev/null || true
-fi
-touch "$state/events/stop"
+${WORKER_IDENTITY_GUARD}${RECORD_TRANSCRIPT}touch "$state/events/stop"
 printf '%s stop\\n' "$(date +%s%N)" >> "$state/events/log"
 `;
 
@@ -103,7 +111,8 @@ printf '%s notify\\n' "$(date +%s%N)" >> "$state/events/log"
 // whatever ran last. `bind.sh rebind` replaces it, for a CLI whose start event
 // only the worker can fire: a claude the worker starts has no umbel settings,
 // so every claude SessionStart is the worker's own, and /clear gives the
-// worker a new session id that must keep counting.
+// worker a new session id that must keep counting. The same payload names the
+// transcript, so a read mid-turn needs no stop to have found it (umbel#68).
 export const BIND_HOOK_SCRIPT: string = `#!/usr/bin/env bash
 set -euo pipefail
 state="\${UMBEL_STATE:?}/sessions/\${UMBEL_SESSION_ID:?}"
@@ -120,7 +129,7 @@ if command -v jq >/dev/null 2>&1; then
     printf '%s bind\\n' "$(date +%s%N)" >> "$state/events/log"
   fi
 fi
-`;
+${RECORD_TRANSCRIPT}`;
 
 // ---------------------------------------------------------------------------
 // STATUSLINE_SCRIPT — captures the statusLine payload as structured state
@@ -255,101 +264,47 @@ done
 // ensureGlobalHooks — install stop.sh idempotently
 // ---------------------------------------------------------------------------
 
-export async function ensureGlobalHooks(env: Record<string, string | undefined> = {}): Promise<{
-  stopScriptPath: string;
-  notifyScriptPath: string;
-  bindScriptPath: string;
-  statusLineScriptPath: string;
-  turnStartScriptPath: string;
-  launchScriptPath: string;
-  streamScriptPath: string;
-}> {
+export async function ensureGlobalHooks(env: Env = {}): Promise<HookScripts> {
   const hooksDir = join(stateDir(env), 'hooks');
   await mkdir(hooksDir, { recursive: true });
-
-  const stopScriptPath = join(hooksDir, 'stop.sh');
-  await writeFile(stopScriptPath, STOP_HOOK_SCRIPT, { encoding: 'utf8' });
-  await chmod(stopScriptPath, 0o755);
-
-  const bindScriptPath = join(hooksDir, 'bind.sh');
-  await writeFile(bindScriptPath, BIND_HOOK_SCRIPT, { encoding: 'utf8' });
-  await chmod(bindScriptPath, 0o755);
-
-  const notifyScriptPath = join(hooksDir, 'notify.sh');
-  await writeFile(notifyScriptPath, NOTIFY_HOOK_SCRIPT, { encoding: 'utf8' });
-  await chmod(notifyScriptPath, 0o755);
-
-  const statusLineScriptPath = join(hooksDir, 'statusline.sh');
-  await writeFile(statusLineScriptPath, STATUSLINE_SCRIPT, { encoding: 'utf8' });
-  await chmod(statusLineScriptPath, 0o755);
-
-  const turnStartScriptPath = join(hooksDir, 'turn-start.sh');
-  await writeFile(turnStartScriptPath, TURN_START_HOOK_SCRIPT, { encoding: 'utf8' });
-  await chmod(turnStartScriptPath, 0o755);
-
-  const launchScriptPath = join(hooksDir, 'launch.sh');
-  await writeFile(launchScriptPath, EXEC_WRAPPER_SCRIPT, { encoding: 'utf8' });
-  await chmod(launchScriptPath, 0o755);
-
-  const streamScriptPath = join(hooksDir, 'stream.sh');
-  await writeFile(streamScriptPath, STREAM_WRAPPER_SCRIPT, { encoding: 'utf8' });
-  await chmod(streamScriptPath, 0o755);
-
+  const install = async (file: string, script: string): Promise<string> => {
+    const path = join(hooksDir, file);
+    await writeFile(path, script, 'utf8');
+    await chmod(path, 0o755);
+    return path;
+  };
   return {
-    stopScriptPath,
-    notifyScriptPath,
-    bindScriptPath,
-    statusLineScriptPath,
-    turnStartScriptPath,
-    launchScriptPath,
-    streamScriptPath,
+    stopScriptPath: await install('stop.sh', STOP_HOOK_SCRIPT),
+    notifyScriptPath: await install('notify.sh', NOTIFY_HOOK_SCRIPT),
+    bindScriptPath: await install('bind.sh', BIND_HOOK_SCRIPT),
+    statusLineScriptPath: await install('statusline.sh', STATUSLINE_SCRIPT),
+    turnStartScriptPath: await install('turn-start.sh', TURN_START_HOOK_SCRIPT),
+    launchScriptPath: await install('launch.sh', EXEC_WRAPPER_SCRIPT),
+    streamScriptPath: await install('stream.sh', STREAM_WRAPPER_SCRIPT),
   };
 }
 
 // ---------------------------------------------------------------------------
-// installGlobalPlugin — write a provider's JS plugin into opencode's global
-// plugin directory, which opencode scans on every launch, and drop the
-// per-state-root entries an older umbel registered in opencode.jsonc.
-// Idempotent. Side effects at the edge.
+// installGlobalPlugin: a provider's plugin, in opencode's own plugin directory
 // ---------------------------------------------------------------------------
 
+// opencode 1.18.18 loads each {plugin,plugins}/*.{ts,js} under its global config
+// directory at launch, so one file serves every state root and the user's
+// opencode.jsonc is never read or written (umbel#53, umbel#124). Written on
+// every spawn, so the plugin is always this umbel's. Answers whether opencode has
+// had none until now.
 export async function installGlobalPlugin(
   spec: { fileName: string; content: string },
-  env: Record<string, string | undefined> = {},
-): Promise<void> {
-  // Resolve the opencode global config path, respecting XDG_CONFIG_HOME.
-  const xdgCfgHome =
+  env: Env = {},
+): Promise<boolean> {
+  const configHome =
     env.XDG_CONFIG_HOME ??
     process.env.XDG_CONFIG_HOME ??
     join(env.HOME ?? process.env.HOME ?? homedir(), '.config');
-  const opencodeDir = join(xdgCfgHome, 'opencode');
-
-  // Migrate first: a config umbel cannot read refuses the spawn and leaves the
-  // plugin directory untouched.
-  const cfgPath = join(opencodeDir, 'opencode.jsonc');
-  let existing: string | null = null;
-  try {
-    existing = await readFile(cfgPath, 'utf8');
-  } catch {
-    // no config yet: nothing to migrate
-  }
-
-  const migrated = removeUmbelPluginEntries(existing);
-  if (migrated.kind === 'unparsable') {
-    throw new OpencodeConfigUnparsableError(
-      cfgPath,
-      migrated.line,
-      migrated.column,
-      migrated.reason,
-    );
-  }
-  if (migrated.kind === 'write') await writeFile(cfgPath, migrated.content, { encoding: 'utf8' });
-
-  // One plugin file for every state root. opencode 1.18.18 loads each
-  // {plugin,plugins}/*.{ts,js} under its global config dir, so no entry is
-  // needed in opencode.jsonc (umbel#124). Rewriting it every spawn replaces an
-  // older umbel's copy.
-  const pluginDir = join(opencodeDir, 'plugin');
+  const pluginDir = join(configHome, 'opencode', 'plugin');
   await mkdir(pluginDir, { recursive: true });
-  await writeFile(join(pluginDir, spec.fileName), spec.content, { encoding: 'utf8' });
+  const path = join(pluginDir, spec.fileName);
+  const isNew = !(await Bun.file(path).exists());
+  await writeFile(path, spec.content, 'utf8');
+  return isNew;
 }

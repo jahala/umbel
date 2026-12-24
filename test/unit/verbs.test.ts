@@ -6,8 +6,9 @@
  * - VerbSchemas: each verb parses a valid input AND rejects an invalid one with a checked zod issue
  */
 import { describe, expect, test } from 'bun:test';
+import { parseDuration } from '../../src/core/duration.ts';
 import { UmbelUsageError } from '../../src/core/errors.ts';
-import { killRequest, parseDuration, VerbSchemas } from '../../src/faces/verbs.ts';
+import { killRequest, VerbSchemas } from '../../src/faces/verbs.ts';
 import { killMany } from '../../src/operations/kill.ts';
 
 // ---------------------------------------------------------------------------
@@ -80,7 +81,7 @@ describe('VerbSchemas.spawn', () => {
     });
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.data.name).toBe('my-session');
+      expect(result.data.name as string).toBe('my-session');
       expect(result.data.cwd).toBe('/tmp');
       expect(result.data.model).toBe('sonnet');
     }
@@ -106,7 +107,7 @@ describe('VerbSchemas.send', () => {
     const result = VerbSchemas.send.safeParse({ name: 'foo', prompt: 'hello' });
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.data.name).toBe('foo');
+      expect(result.data.name as string).toBe('foo');
       expect(result.data.prompt).toBe('hello');
     }
   });
@@ -176,7 +177,7 @@ describe('VerbSchemas.status', () => {
     const result = VerbSchemas.status.safeParse({ name: 'bar' });
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.data.name).toBe('bar');
+      expect(result.data.name as string).toBe('bar');
     }
   });
 
@@ -202,7 +203,7 @@ describe('VerbSchemas.kill', () => {
     const result = VerbSchemas.kill.safeParse({ names: ['a', 'b'] });
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.data.names).toEqual(['a', 'b']);
+      expect(result.data.names as string[]).toEqual(['a', 'b']);
       expect(result.data.dryRun).toBe(false);
       expect(result.data.purge).toBe(false);
     }
@@ -212,7 +213,7 @@ describe('VerbSchemas.kill', () => {
     const result = VerbSchemas.kill.safeParse({ prefix: 'pl-' });
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.data.names).toEqual([]);
+      expect(result.data.names as string[]).toEqual([]);
       expect(result.data.prefix).toBe('pl-');
     }
   });
@@ -246,7 +247,7 @@ describe('VerbSchemas.kill', () => {
   });
 
   test('killRequest passes a name list and a selector through unchanged', () => {
-    expect(killRequest({ names: ['a', 'b'], dryRun: true, purge: false })).toEqual({
+    expect(killRequest(VerbSchemas.kill.parse({ names: ['a', 'b'], dryRun: true }))).toEqual({
       names: ['a', 'b'],
       dryRun: true,
       purge: false,
@@ -265,7 +266,7 @@ describe('VerbSchemas.read', () => {
     const result = VerbSchemas.read.safeParse({ name: 'sess' });
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.data.name).toBe('sess');
+      expect(result.data.name as string).toBe('sess');
     }
   });
 
@@ -357,7 +358,7 @@ describe('VerbSchemas.attach', () => {
     const result = VerbSchemas.attach.safeParse({ name: 'foo' });
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.data.name).toBe('foo');
+      expect(result.data.name as string).toBe('foo');
     }
   });
 

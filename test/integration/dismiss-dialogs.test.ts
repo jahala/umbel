@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { ClaudeProvider } from '../../src/core/providers/claude.ts';
 import { CodexProvider } from '../../src/core/providers/codex.ts';
 import { GeminiProvider } from '../../src/core/providers/gemini.ts';
-import { dismissStartupDialogs } from '../../src/operations/spawn.ts';
+import { watchStartup } from '../../src/operations/startup.ts';
 
 // ---------------------------------------------------------------------------
-// dismissStartupDialogs — drives the poll/dismiss loop with a scripted fake
+// watchStartup drives the poll/dismiss loop with a scripted fake
 // tmux. capturePane returns a sequence of panes (dialog 1 → dialog 2 → main
 // UI); sendKeys records what was sent. Verifies the real CodexProvider specs
 // produce the correct keystroke sequence (Enter, then Down+Enter).
@@ -34,7 +34,7 @@ function makeFakeTmux(panes: string[]) {
   };
 }
 
-describe('dismissStartupDialogs (CodexProvider specs)', () => {
+describe('watchStartup (CodexProvider specs)', () => {
   // codex 0.154.0, recorded on the real binary 2026-10-22: after Down+Enter
   // reaches "Trust all and continue", codex prints "Trusting hooks..." and keeps
   // the dialog on screen while it writes the trust. A second Down+Enter there
@@ -67,12 +67,7 @@ describe('dismissStartupDialogs (CodexProvider specs)', () => {
       '>_ OpenAI Codex (v0.154.0)\n│ model:       gpt-6-astra   /model to change │\n› Ask Codex to do anything',
     ]);
 
-    await dismissStartupDialogs(
-      { tmux } as never,
-      'sess',
-      CodexProvider.startupDialogs ?? [],
-      CodexProvider.readyMatch,
-    );
+    await watchStartup({ tmux } as never, 'sess', CodexProvider);
 
     expect(sent[0]).toEqual(['Down', 'Enter']);
     expect(sent.slice(1).flat()).not.toContain('Down');
@@ -93,12 +88,7 @@ describe('dismissStartupDialogs (CodexProvider specs)', () => {
       '>_ OpenAI Codex (v0.154.0)\nImplement {feature}',
     ]);
 
-    await dismissStartupDialogs(
-      { tmux } as never,
-      'sess',
-      CodexProvider.startupDialogs ?? [],
-      CodexProvider.readyMatch,
-    );
+    await watchStartup({ tmux } as never, 'sess', CodexProvider);
 
     expect(sent).toEqual([['Down', 'Enter']]);
   });
@@ -116,12 +106,7 @@ describe('dismissStartupDialogs (CodexProvider specs)', () => {
       '>_ OpenAI Codex (v0.154.0)\n│ model:       gpt-6-astra   /model to change │\n› Ask Codex to do anything',
     ]);
 
-    await dismissStartupDialogs(
-      { tmux } as never,
-      'sess',
-      CodexProvider.startupDialogs ?? [],
-      CodexProvider.readyMatch,
-    );
+    await watchStartup({ tmux } as never, 'sess', CodexProvider);
 
     expect(sent).toEqual([['Enter']]);
   });
@@ -133,12 +118,7 @@ describe('dismissStartupDialogs (CodexProvider specs)', () => {
       '>_ OpenAI Codex (v0.133.0)\ndirectory: /tmp/x\nImplement {feature}',
     ]);
 
-    await dismissStartupDialogs(
-      { tmux } as never,
-      'sess',
-      CodexProvider.startupDialogs ?? [],
-      CodexProvider.readyMatch,
-    );
+    await watchStartup({ tmux } as never, 'sess', CodexProvider);
 
     expect(sent).toEqual([['Enter'], ['Down', 'Enter']]);
   });
@@ -151,12 +131,7 @@ describe('dismissStartupDialogs (CodexProvider specs)', () => {
       '>_ OpenAI Codex (v0.133.0)\nImplement {feature}',
     ]);
 
-    await dismissStartupDialogs(
-      { tmux } as never,
-      'sess',
-      CodexProvider.startupDialogs ?? [],
-      CodexProvider.readyMatch,
-    );
+    await watchStartup({ tmux } as never, 'sess', CodexProvider);
 
     // Update → Skip (Down,Enter); Trust → Enter; Hooks → Trust-all (Down,Enter).
     // Critically, the FIRST keystroke is NOT a bare Enter (which would hit the
@@ -169,12 +144,7 @@ describe('dismissStartupDialogs (CodexProvider specs)', () => {
       '>_ OpenAI Codex (v0.133.0)\ndirectory: /tmp/x\nImplement {feature}',
     ]);
 
-    await dismissStartupDialogs(
-      { tmux } as never,
-      'sess',
-      CodexProvider.startupDialogs ?? [],
-      CodexProvider.readyMatch,
-    );
+    await watchStartup({ tmux } as never, 'sess', CodexProvider);
 
     expect(sent).toEqual([]);
   });
@@ -186,24 +156,19 @@ describe('dismissStartupDialogs (CodexProvider specs)', () => {
       '>_ OpenAI Codex\nImplement {feature}',
     ]);
 
-    await dismissStartupDialogs(
-      { tmux } as never,
-      'sess',
-      CodexProvider.startupDialogs ?? [],
-      CodexProvider.readyMatch,
-    );
+    await watchStartup({ tmux } as never, 'sess', CodexProvider);
 
     expect(sent).toEqual([['Enter']]);
   });
 
   test('empty dialog list is a no-op', async () => {
     const { sent, tmux } = makeFakeTmux(['anything']);
-    await dismissStartupDialogs({ tmux } as never, 'sess', [], undefined);
+    await watchStartup({ tmux } as never, 'sess', {});
     expect(sent).toEqual([]);
   });
 });
 
-describe('dismissStartupDialogs (GeminiProvider specs)', () => {
+describe('watchStartup (GeminiProvider specs)', () => {
   test('dismisses the gemini folder-trust dialog with Enter', async () => {
     // Real gemini 0.44 pane text (welcome banner co-renders above the dialog).
     const { sent, tmux } = makeFakeTmux([
@@ -213,12 +178,9 @@ describe('dismissStartupDialogs (GeminiProvider specs)', () => {
       'Gemini CLI v0.44.0\n> Type your message',
     ]);
 
-    await dismissStartupDialogs(
-      { tmux } as never,
-      'sess',
-      GeminiProvider.startupDialogs ?? [],
-      GeminiProvider.readyMatch,
-    );
+    await watchStartup({ tmux } as never, 'sess', {
+      startupDialogs: GeminiProvider.startupDialogs,
+    });
 
     expect(sent).toEqual([['Enter']]);
   });
@@ -231,16 +193,7 @@ describe('dismissStartupDialogs (GeminiProvider specs)', () => {
     );
     const { tmux } = makeFakeTmux([screen]);
 
-    const result = await dismissStartupDialogs(
-      { tmux } as never,
-      'sess',
-      GeminiProvider.startupDialogs ?? [],
-      GeminiProvider.readyMatch,
-      undefined,
-      {},
-      GeminiProvider.signInMatch,
-      GeminiProvider.signInCause,
-    );
+    const result = await watchStartup({ tmux } as never, 'sess', GeminiProvider);
 
     expect(result).toEqual({
       line: 'How would you like to authenticate for this project?',
@@ -265,16 +218,7 @@ describe('dismissStartupDialogs (GeminiProvider specs)', () => {
     const loading = 'Gemini CLI v0.46.0\nTips for getting started';
     const { sent, tmux } = makeFakeTmux([trust, loading, loading, loading, loading, screen]);
 
-    const result = await dismissStartupDialogs(
-      { tmux } as never,
-      'sess',
-      GeminiProvider.startupDialogs ?? [],
-      GeminiProvider.readyMatch,
-      undefined,
-      {},
-      GeminiProvider.signInMatch,
-      GeminiProvider.signInCause,
-    );
+    const result = await watchStartup({ tmux } as never, 'sess', GeminiProvider);
 
     expect(sent).toEqual([['Enter']]);
     expect(result?.line).toBe('How would you like to authenticate for this project?');
@@ -287,16 +231,7 @@ describe('dismissStartupDialogs (GeminiProvider specs)', () => {
     );
     const { tmux } = makeFakeTmux([screen]);
 
-    const result = await dismissStartupDialogs(
-      { tmux } as never,
-      'sess',
-      GeminiProvider.startupDialogs ?? [],
-      GeminiProvider.readyMatch,
-      undefined,
-      {},
-      GeminiProvider.signInMatch,
-      GeminiProvider.signInCause,
-    );
+    const result = await watchStartup({ tmux } as never, 'sess', GeminiProvider);
 
     expect(result).toEqual({
       line: 'How would you like to authenticate for this project?',
@@ -315,18 +250,13 @@ describe('dismissStartupDialogs (GeminiProvider specs)', () => {
       'Gemini CLI v0.44.0\nTips for getting started\n> Type your message',
     ]);
 
-    await dismissStartupDialogs(
-      { tmux } as never,
-      'sess',
-      GeminiProvider.startupDialogs ?? [],
-      GeminiProvider.readyMatch,
-    );
+    await watchStartup({ tmux } as never, 'sess', GeminiProvider);
 
     expect(sent).toEqual([]);
   }, 12_000);
 });
 
-describe('dismissStartupDialogs (dialog-less warm-up via readyMatch)', () => {
+describe('watchStartup (dialog-less warm-up via readyMatch)', () => {
   // opencode has no startup dialogs but DOES have a readyMatch. The loop must
   // poll until the UI renders (warm-up) so the first send doesn't race boot —
   // returning immediately on empty dialogs (the old behaviour) dropped the
@@ -340,8 +270,9 @@ describe('dismissStartupDialogs (dialog-less warm-up via readyMatch)', () => {
       sendKeys: async () => {
         sentCount++;
       },
+      paneState: async () => ({ exists: true, dead: false }),
     };
-    await dismissStartupDialogs({ tmux } as never, 'sess', [], /Ask anything\.\.\.|Build · /);
+    await watchStartup({ tmux } as never, 'sess', { readyMatch: /Ask anything\.\.\./ });
     expect(captures).toBeGreaterThan(1); // polled — did NOT return immediately
     expect(sentCount).toBe(0); // no dialogs → no keystrokes
   });
@@ -383,15 +314,10 @@ const CLAUDE_MAIN_UI = ['❯ Try "fix lint errors"', '  ⏵⏵ auto mode on (shi
 
 function claudeDismiss(panes: string[]): Promise<string[][]> {
   const { sent, tmux } = makeFakeTmux(panes);
-  return dismissStartupDialogs(
-    { tmux } as never,
-    'sess',
-    ClaudeProvider.startupDialogs ?? [],
-    ClaudeProvider.readyMatch,
-  ).then(() => sent);
+  return watchStartup({ tmux } as never, 'sess', ClaudeProvider).then(() => sent);
 }
 
-describe('dismissStartupDialogs (ClaudeProvider specs)', () => {
+describe('watchStartup (ClaudeProvider specs)', () => {
   test('trust prompt: moves off the "No, exit" default before confirming', async () => {
     expect(await claudeDismiss([TRUST_ON_NO, CLAUDE_MAIN_UI])).toEqual([['Down', 'Enter']]);
   });
@@ -433,16 +359,11 @@ function makeSwallowingTmux(dialogPane: string, readyPane: string, swallow: numb
   };
 }
 
-describe('dismissStartupDialogs (swallowed keystrokes)', () => {
+describe('watchStartup (swallowed keystrokes)', () => {
   test('re-sends while the dialog is still on the pane', async () => {
     const { sent, tmux } = makeSwallowingTmux(TRUST_ON_NO, CLAUDE_MAIN_UI, 1);
 
-    await dismissStartupDialogs(
-      { tmux } as never,
-      'sess',
-      ClaudeProvider.startupDialogs ?? [],
-      ClaudeProvider.readyMatch,
-    );
+    await watchStartup({ tmux } as never, 'sess', ClaudeProvider);
 
     expect(sent.length).toBeGreaterThan(1);
     expect(sent.every((k) => k.join() === 'Down,Enter')).toBe(true);
@@ -453,13 +374,8 @@ describe('dismissStartupDialogs (swallowed keystrokes)', () => {
     // agent possible, so the bound is the thing that must not regress.
     const { sent, tmux } = makeSwallowingTmux(TRUST_ON_NO, CLAUDE_MAIN_UI, Number.MAX_SAFE_INTEGER);
 
-    await dismissStartupDialogs(
-      { tmux } as never,
-      'sess',
-      ClaudeProvider.startupDialogs ?? [],
-      ClaudeProvider.readyMatch,
-    );
+    await watchStartup({ tmux } as never, 'sess', ClaudeProvider, {}, 4_000);
 
     expect(sent.length).toBeLessThanOrEqual(3);
-  }, 12_000);
+  }, 10_000);
 });

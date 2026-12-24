@@ -8,7 +8,7 @@
 - `umbel spawn|send|wait|status|kill` (also via MCP) — supervisor verbs for agent-as-supervisor orchestration. `spawn --provider` picks the worker; the provider is recorded in `meta.json` so subsequent verbs auto-route.
 - `umbel run workflow.yaml` — declarative pipelines with per-worker `provider:`.
 
-**Read `docs/architecture-v3.md` before writing code.** It's the canonical multi-CLI design.
+**Read `docs/architecture.md` before writing code.** It is the canonical design.
 
 **Positioning & design filter** (full thesis: [`docs/positioning.md`](docs/positioning.md)). umbel runs *one unit of agent work* reliably and returns a result the caller can branch on; **orchestration belongs to the caller, not umbel.** Apply this filter to every change: **invest in the noun (the worker), not the verb (the orchestration)** — a new capability must be a per-worker primitive on CLI *and* MCP, composable by the caller, not new workflow syntax; if it can't be that, it probably doesn't belong here. Guardrails must be **enforced + external + looped** (check → reject + feedback + retry → halt), never advisory. Anchor identity to the neutral worker **contract**, not the substrate (tmux/subscription) — per-provider adapters absorb the churn; the contract stays stable. Keep the YAML face thin.
 
@@ -41,7 +41,7 @@ Adapters are injected into operations. Operations are called by faces. Providers
 ## Stack
 
 - TypeScript (strict mode) + Bun runtime + single-binary build via `bun build --compile`.
-- Dependencies: `@modelcontextprotocol/sdk`, `zod`, `yaml`, `chokidar`, `jsonc-parser`. No native modules.
+- Dependencies: `@modelcontextprotocol/sdk`, `zod`, `yaml`. No native modules.
 - Tmux is the substrate (runtime requirement, not dev).
 - Tests via `bun:test`.
 - Lint/format via `biome`.
@@ -56,7 +56,8 @@ Adapters are injected into operations. Operations are called by faces. Providers
 │     ├─ stop                      # touch'd by stop.sh on each end-of-turn
 │     ├─ transcript-path           # captured from hook payload (jq)
 │     ├─ worker-session            # the session id bound at startup (bind.sh)
-│     └─ log                       # "<nanosecond timestamp> <event>" lines: bind, turn-start, stop, notify
+│     ├─ sent                      # touch'd by send when its prompt opens a turn (status: busy until stop)
+│     └─ log                       # "<nanosecond timestamp> <event>" lines: bind, turn-start, stop, notify, sent
 │  └─ transcript.jsonl             # agy only: the worker's stdout, recorded by stream.sh
 ├─ hooks/stop.sh                   # global, sessions reference it
 ├─ hooks/bind.sh                   # global: records the worker's session id once
@@ -145,11 +146,11 @@ Each provider lives in `src/core/providers/<name>.ts` and contributes a `buildLa
 - `stopEventName: 'AfterAgent'` (not `Stop`). `matcher: "*"`, timeout in ms (Codex uses seconds).
 
 **OpenCode** (`opencode`)
-- Hook delivery: a global JS plugin (`PLUGIN_SOURCE`) installed once into opencode's global plugin directory, `$XDG_CONFIG_HOME/opencode/plugin/opencode-stop.ts` (default `~/.config/opencode/plugin/`), inert without `UMBEL_STATE`/`UMBEL_SESSION_ID`. opencode 1.18.18 loads every plugin file there on launch, so one copy serves every umbel state root; umbel adds no entry to `opencode.jsonc` and removes the per-state-root entries an older umbel registered (`…/hooks/opencode-stop.ts`). Its first event binds that `sessionID` to `events/worker-session`; later events act only for the bound id, so an opencode the worker started cannot fire the worker's stop (umbel#118). On `session.status` busy it touches `events/turn-start`; on idle it writes `events/session-id` and touches `events/stop`; on `permission.updated` it appends `events/notification`. The transcript is read via `opencode export <sessionID>`; there is no JSONL. `session.status idle` is the turn end, but it also fires when the turn ends with an empty answer, so `turnEnded` reads that export: a stop is held until the newest message is complete and carries text (umbel#167).
+- Hook delivery: a global JS plugin (`PLUGIN_SOURCE`) installed once into opencode's global plugin directory, `$XDG_CONFIG_HOME/opencode/plugin/opencode-stop.ts` (default `~/.config/opencode/plugin/`), inert without `UMBEL_STATE`/`UMBEL_SESSION_ID`. opencode 1.18.18 loads every plugin file there on launch, so one copy serves every umbel state root; umbel never reads or writes the user's `opencode.jsonc`. Its first event binds that `sessionID` to `events/worker-session`; later events act only for the bound id, so an opencode the worker started cannot fire the worker's stop (umbel#118). On `session.status` busy it touches `events/turn-start`; on idle it writes `events/session-id` and touches `events/stop`; on `permission.updated` it appends `events/notification`. The transcript is read via `opencode export <sessionID>`; there is no JSONL. `session.status idle` is the turn end, but it also fires when the turn ends with an empty answer, so `turnEnded` reads that export: a stop is held until the newest message is complete and carries text (umbel#167).
 - Launched with `OPENCODE_DISABLE_AUTOUPDATE=1`. The autoupdate check opens a modal seconds after launch that holds the keyboard; the first prompt typed at it reached no input box and no turn started, while `send` reported success (umbel#116). `turnStartEvent: 'turn-start'` makes `send` wait up to 10 s for the busy signal and exit 1 when no turn begins, so a lost prompt is never reported as sent.
 - `readyMatch: /Ask anything\.\.\.|Build · /`; an unlisted `--model` refuses the spawn (checked against `opencode models`).
 
-## Open questions (verify before baking — see docs/architecture-v3.md §14)
+## Open questions (verify before baking)
 
 If you encounter behavior that contradicts the design, STOP and update the architecture doc before working around it.
 

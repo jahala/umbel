@@ -1,16 +1,16 @@
-import { getProvider } from '../core/providers/registry.ts';
+import type { Env } from '../core/env.ts';
 import type { Usage } from '../core/providers/types.ts';
 import type { Deps } from './deps.ts';
 import { defaultDeps } from './deps.ts';
-import { resolveTranscriptContent } from './resolve-transcript.ts';
+import { readTranscript } from './transcript.ts';
 
 // ---------------------------------------------------------------------------
-// read — the worker's last answer, and the token usage of its turn
+// read: the worker's last answer, and the token usage of its turn
 // ---------------------------------------------------------------------------
 
 export interface ReadOpts {
   name: string;
-  env?: Record<string, string | undefined>;
+  env?: Env;
   deps?: Partial<Deps>;
 }
 
@@ -23,15 +23,6 @@ export async function read(opts: ReadOpts): Promise<ReadResult> {
   const d = { ...defaultDeps, ...opts.deps };
   const env = opts.env ?? {};
   const session = await d.fs.readMeta(opts.name, env);
-  const provider = getProvider(session.provider);
-  const content = await resolveTranscriptContent({
-    name: opts.name,
-    cwd: session.cwd,
-    sinceMs: session.createdAt,
-    provider,
-    env,
-    ...(opts.deps !== undefined ? { deps: opts.deps } : {}),
-  });
-  const usage = provider.extractUsage?.(content);
-  return { text: provider.parseTranscript(content), ...(usage !== undefined ? { usage } : {}) };
+  const { provider, content } = await readTranscript(session, d, env);
+  return { text: provider.parseTranscript(content), usage: provider.extractUsage?.(content) };
 }
