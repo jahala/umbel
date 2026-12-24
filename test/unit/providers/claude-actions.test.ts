@@ -210,6 +210,29 @@ describe('ClaudeProvider.extractActions', () => {
     expect(m.finalMessage).toBe('a3');
   });
 
+  // Claude writes a message's thinking and its text as entries of their own, each
+  // carrying the message's id and its stop_reason. Recorded from 2.1.358.
+  test('a message written as several entries is one turn, with its own text', () => {
+    const part = (id: string, block: ContentBlock): string =>
+      JSON.stringify({
+        type: 'assistant',
+        message: { id, role: 'assistant', content: [block], stop_reason: 'end_turn' },
+      });
+    const jsonl = [
+      humanPromptLine('q1'),
+      part('m1', { type: 'text', text: 'a1' }),
+      humanPromptLine('q2'),
+      part('m2', { type: 'thinking' }),
+      part('m2', { type: 'text', text: 'a2, ' }),
+      part('m2', { type: 'text', text: 'and more' }),
+    ].join('\n');
+    expect(ClaudeProvider.extractActions(jsonl).turnCount).toBe(2);
+    expect(ClaudeProvider.extractTurns(jsonl)).toEqual([
+      { index: 0, text: 'a1' },
+      { index: 1, text: 'a2, and more' },
+    ]);
+  });
+
   test('malformed JSON lines are silently skipped', () => {
     const jsonl = [
       humanPromptLine('hi'),

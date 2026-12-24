@@ -17,7 +17,7 @@ Your `claude` session can't spawn a `codex` session directly. With `umbel mcp` c
 { "mcpServers": { "umbel": { "command": "umbel", "args": ["mcp"] } } }
 ```
 
-Your Claude Code agent now has `umbel_spawn`, `umbel_send`, `umbel_wait`, `umbel_read`, `umbel_kill`, and `umbel_help` in its toolbelt. Tell it:
+Your Claude Code agent now has seven tools: `umbel_spawn`, `umbel_send`, `umbel_wait`, `umbel_status`, `umbel_read`, `umbel_kill` and `umbel_help`. Tell it:
 
 > Spawn a Codex reviewer in `./worktrees/a` and a Gemini tester in `./worktrees/b`. Have them work in parallel, then synthesize their findings.
 

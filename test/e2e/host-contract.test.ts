@@ -354,7 +354,7 @@ describe('the MCP face and workflows follow a session to its host', () => {
     }
   }
 
-  test('umbel_spawn with host, then send, wait, read, ls and kill over MCP', async () => {
+  test('umbel_spawn with host, then send, wait, read, status and kill over MCP', async () => {
     const target = hostTarget(join(root, 'cwd-r-mcp'));
     await mkdir(target.cwd, { recursive: true });
     const vars = callerEnv(target);
@@ -379,7 +379,7 @@ describe('the MCP face and workflows follow a session to its host', () => {
       });
       expect(JSON.parse(text(waited))).toEqual({ reason: 'stop', runningCommands: [] });
       expect(text(await tools.umbel_read({ name }))).toBe('Thinking...Response to: hello');
-      const listed = JSON.parse(text(await tools.umbel_ls())) as Array<{
+      const listed = JSON.parse(text(await tools.umbel_status())) as Array<{
         name: string;
         host: string;
       }>;

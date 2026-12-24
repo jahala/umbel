@@ -67,3 +67,11 @@ the old entries, and the JSONC parser it needed, had nothing left to clean.
 Searching by age or directory handed one worker's answer to another. Replaces the
 search added for #68: codex and claude both name the file when the session starts, so
 reading mid-turn still works.
+
+## D-13 · Seven MCP tools, within 900 tokens (24 December 2026)
+
+Thirteen tools cost every connected agent 2,227 tokens before it did anything. Session
+logs on the machine umbel is built on hold 1,524 calls to them: `prune` and `diff` had
+none, `logs` one, `actions` three, and `ls` was `status` without a name. The ways to look
+at a worker became one tool with a `view`, `ls` went into `status`, and `prune` stays a
+command. The shown schemas leave out limits, which the server still enforces in words.

@@ -17,8 +17,9 @@ Verbs are short-lived. Per-session state lives in $UMBEL_STATE/sessions/<name>/ 
 - wait: blocks until a condition is met. Default: Stop hook fires (end-of-turn).
 - read: returns the last assistant message from the session's transcript file. Call AFTER wait.
 - kill: tears down one or more sessions and leaves each directory as a tombstone (events/dead, logs, transcript); purge=true removes it. Pass names=[a, b, c], or select live sessions with prefix and/or repo (never both forms). dryRun=true lists the targets and kills nothing. The result reports each session as killed, already dead or not found; one failure does not stop the others. There is no "all": killing every session on a shared machine is the accident this guards against.
-- prune: sweeps tombstones (a dead session's directory and tmux remains) and never touches a live session. Same selectors as kill: names=[a, b], or prefix and/or repo. olderThan="24h" spares records younger than that; dryRun=true lists and removes nothing. A live session a selector matches is reported and left alone.
-- ls: lists live sessions; each entry's \`host\` says where it runs.
+- status: with a name, that session; with none, every live one, each with the \`host\` it runs on. all=true adds dead ones, and repo=<a path inside a repository> keeps only that repository.
+
+Sweeping dead sessions in bulk is a command, not a tool: \`umbel prune\` in a shell. To remove the records of sessions you name, use umbel_kill with purge=true; it takes dead ones too.
 
 ## Hosts
 
@@ -78,9 +79,9 @@ For poll-style control of a fleet, umbel_status carries needsInput + needsInputR
 
 ## Interrupt discipline
 
-A single expected reason:input can be answered with umbel_send, then umbel_wait again. Repeated input prompts during one turn are usually a permission storm or nested workflow asking for supervision; do not keep approving blindly. Pause, inspect umbel_status/umbel_capture, narrow the prompt or allowedTools, or kill and use a simpler worker/host tool.
+A single expected reason:input can be answered with umbel_send, then umbel_wait again. Repeated input prompts during one turn are usually a permission storm or nested workflow asking for supervision; do not keep approving blindly. Pause, inspect umbel_status and umbel_read view="screen", narrow the prompt or allowedTools, or kill and use a simpler worker/host tool.
 
-Treat reason:dead, "Connection closed", or a vanished tmux session as failure, not completion. Inspect umbel_logs and umbel_capture/status before moving on.
+Treat reason:dead, "Connection closed", or a vanished tmux session as failure, not completion. Inspect umbel_status and umbel_read with view="log" and view="screen" before moving on.
 
 ## Critical rule
 
@@ -88,11 +89,15 @@ Pair every umbel_send with a umbel_wait. Sending without waiting causes your nex
 
 ## Reading worker output efficiently
 
-- \`umbel_read\` returns the verbatim final assistant text. Long responses (>~2000 tokens) auto-truncate to head+tail with an elision marker. Override with \`full: true\` to see everything, or \`head\`/\`tail\` (approx token counts) / \`section: "## Heading"\` to control the window. The turn's token usage rides beside the text in \`structuredContent.usage\` when the provider reports it.
-- \`umbel_actions\` returns a structured digest (tools used, files touched, errors, final message). The right shape for "what HAPPENED?" — easier to scan than verbatim text and surfaces info umbel_read doesn't (file paths touched, bash commands run, error count). Default reach for orchestration.
-- \`umbel_diff\` returns a unified text diff between two turns of a session. Default: latest vs previous. Indispensable in review→fix loops — you see only what's NEW, not the prefix the reviewer keeps repeating.
+umbel_read takes a \`view\`. A field that belongs to another view is refused.
 
-When orchestrating multiple workers, prefer umbel_actions per worker and only escalate to umbel_read when you need the verbatim text. In iterative loops, use umbel_diff to track the delta between turns.`;
+- answer (default): the verbatim final assistant text. Over about 2000 tokens it is cut to head+tail with an elision marker. Pass \`full: true\` to see everything, or \`head\`/\`tail\` (approx token counts) / \`section: "## Heading"\` to choose the window. The turn's token usage rides beside the text in \`structuredContent.usage\` when the provider reports it.
+- actions: a structured digest (tools used, files touched, errors, final message). The right shape for "what HAPPENED?": easier to scan than verbatim text, with file paths, bash commands and an error count the answer does not carry. Default reach for orchestration.
+- diff: a unified text diff between two turns. Default: latest vs previous; \`from\`/\`to\` pick turns, and negative indices count from the end. In review→fix loops you see only what is NEW.
+- screen: the last \`lines\` of the tmux pane (default 100). For looking at a stuck worker, never for parsing its answer.
+- log: the session's event log, one line per hook: '<nanosecond timestamp> <event>', where the event is bind, turn-start, stop, notify or sent.
+
+When orchestrating multiple workers, prefer view="actions" per worker and escalate to the answer only when you need the verbatim text. In iterative loops, use view="diff".`;
 
 const WORKFLOW = `# umbel workflow YAML
 

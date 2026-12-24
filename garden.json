@@ -12,7 +12,7 @@
   "faces": {
     "cli": "umbel",
     "mcp": {
-      "tools": 13,
+      "tools": 7,
       "command": "umbel",
       "args": ["mcp"]
     }
@@ -20,7 +20,7 @@
   "check": null,
   "metric": "UMBEL_SMOKE=1 bun run test:smoke",
   "context": {
-    "upfront_tokens": 2227
+    "upfront_tokens": 885
   },
   "coverage": {
     "languages": [],
@@ -30,10 +30,6 @@
     {
       "what": "metric",
       "why": "It runs every provider on its real CLI and spends a real subscription, so CI never runs it. It passes or fails; it gives no number."
-    },
-    {
-      "what": "context.upfront_tokens",
-      "why": "Measured on the MCP tool list and server instructions at four characters per token. The garden asks for 900, which needs fewer tools."
     }
   ]
 }
