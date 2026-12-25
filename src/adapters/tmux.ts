@@ -374,8 +374,6 @@ export async function sendKeys(
   await tmux(['send-keys', '-t', paneTarget, ...keys], env);
 }
 
-const LAST_WORDS_LINES = 12;
-
 // ---------------------------------------------------------------------------
 // capturePane — last N lines (default 100)
 // ---------------------------------------------------------------------------
@@ -385,6 +383,8 @@ export async function capturePane(name: string, lines = 100, env: Env = {}): Pro
   const { stdout } = await tmux(['capture-pane', '-p', '-t', paneTarget, '-S', `-${lines}`], env);
   return stdout;
 }
+
+const LAST_WORDS_LINES = 12;
 
 // What a worker that ended had printed, for an error that quotes it. The lines
 // come back as the program wrote them, not cut at the width of the pane, and
