@@ -10,6 +10,8 @@ import { type Executed, execute } from './exec.ts';
 // Runs `<prefix> <verb> ... --json` and returns the JSON the host printed with
 // its exit code. Every call is bounded, so a host that stops answering fails
 // the call instead of holding the caller (the rule runTmux follows, umbel#98).
+// A prompt travels as `input`, the command's stdin: an argument is open to every
+// process on the host, and Linux takes no more than 128 KB of it.
 
 export const HOST_CALL_TIMEOUT_MS = 60_000;
 
@@ -50,11 +52,16 @@ const STDERR_SHOWN = 400;
 export async function callHost(
   host: ExecHost,
   args: readonly string[],
-  timeoutMs: number = HOST_CALL_TIMEOUT_MS,
+  opts: { timeoutMs?: number; input?: string } = {},
 ): Promise<HostAnswer> {
+  const { timeoutMs = HOST_CALL_TIMEOUT_MS, input } = opts;
   let done: Executed;
   try {
-    done = await execute([...host.command, ...args, '--json'], { timeoutMs, env: hostEnv() });
+    done = await execute([...host.command, ...args, '--json'], {
+      timeoutMs,
+      input,
+      env: hostEnv(),
+    });
   } catch (err) {
     throw new HostUnreachableError(host.name, err instanceof Error ? err.message : String(err));
   }

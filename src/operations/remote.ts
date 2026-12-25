@@ -115,9 +115,9 @@ async function call<S extends z.ZodTypeAny>(
   host: ExecHost,
   args: readonly string[],
   schema: S,
-  timeoutMs?: number,
+  opts?: { timeoutMs?: number; input?: string },
 ): Promise<z.infer<S>> {
-  const { json } = await d.hostExec.callHost(host, args, timeoutMs);
+  const { json } = await d.hostExec.callHost(host, args, opts);
   const parsed = schema.safeParse(json);
   if (!parsed.success) {
     throw new HostUnreachableError(
@@ -214,7 +214,9 @@ export async function spawnOn(host: Host, opts: SpawnOpts): Promise<SpawnResult>
     ...(opts.readOnly === true ? ['--read-only'] : []),
     ...envFlags(opts.workerEnv, host),
   ];
-  const result = await call(d, host, ['spawn', ...flags], SpawnAnswer, SPAWN_CALL_TIMEOUT_MS);
+  const result = await call(d, host, ['spawn', ...flags], SpawnAnswer, {
+    timeoutMs: SPAWN_CALL_TIMEOUT_MS,
+  });
   const name = result.session.name;
   await d.hostState.writeRemote(name, { host: host.name, session: name }, env);
   return result;
@@ -225,12 +227,9 @@ export async function spawnOn(host: Host, opts: SpawnOpts): Promise<SpawnResult>
 // ---------------------------------------------------------------------------
 
 async function remoteSend(t: RemoteTarget, opts: SendOpts): Promise<SendResult> {
-  return await call(
-    depsOf(opts.deps),
-    t.host,
-    ['send', t.session, `--prompt=${opts.prompt}`],
-    SendAnswer,
-  );
+  return await call(depsOf(opts.deps), t.host, ['send', t.session, '-'], SendAnswer, {
+    input: opts.prompt,
+  });
 }
 
 // The flags a host's wait takes for a condition. A host waits on stop, a file
@@ -279,7 +278,7 @@ export async function remoteWait(t: RemoteTarget, opts: WaitOpts): Promise<WaitR
         t.host,
         ['wait', t.session, `--timeout=${round}ms`, ...since, ...until, ...idle],
         WaitAnswer,
-        round + WAIT_ROUND_SLACK_MS,
+        { timeoutMs: round + WAIT_ROUND_SLACK_MS },
       );
       dropped = 0;
       if (answer.reason !== 'timeout' || deadline - Date.now() < MIN_ROUND_MS) {
