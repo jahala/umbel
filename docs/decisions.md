@@ -40,7 +40,7 @@ conversation open (#113).
 ## D-8 · A host is a command prefix that runs another umbel (December 2026)
 
 A command such as `docker exec box umbel` needs no new protocol and no server. Plain
-`ssh` splits a prompt at its spaces, so it needs a wrapper that quotes.
+`ssh` splits an argument at its spaces, so it needs a wrapper that quotes.
 Cloud hosts that keep provider keys out of the worker are still a trial, on the
 branch `feat/cloud-hosts-secrets`.
 
@@ -98,3 +98,19 @@ question is the worker's answer, and the reply is a prompt.
 
 Driving the dialogs was the other way. Each CLI draws its own and changes it between
 versions, and an agent has no use for options it could be told in a sentence.
+
+## D-16 · umbel stays on the terminal, and off the CLIs' own protocols (25 December 2026)
+
+Several CLIs offer a protocol in which a turn's end and a permission request arrive as
+events (#164). codex 0.154.0's `app-server` was driven beside a codex in tmux, with the
+same six cases: a plain turn, a usage limit, an unknown model, a permission request, a
+command left running, a killed worker. The mark was set first: the protocol had to get
+at least one outcome right that tmux got wrong, and none worse.
+
+On the limit and the unknown model umbel was wrong at first, and the answer turned out
+to be in the transcript it already read (#196). With that fixed the protocol got nothing
+right that tmux did not. For the killed worker tmux named the signal at once, where the
+protocol saw only its stream end.
+
+A protocol would also be a second path per provider, and a worker no person could attach
+to. Look again when a CLI stops drawing something umbel reads, or drops its hooks.

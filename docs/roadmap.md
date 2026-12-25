@@ -24,10 +24,11 @@ Umbel is ready for a first release when every line below holds.
 
 - Redaction of captures and logs (#82) waits for the shared redactor in
   jahala/plotplot.
-- A protocol transport behind the verbs (#164) is a trial, not a commitment.
 - Cloud hosts, on `feat/cloud-hosts-secrets`, wait for a run on a live Cloudflare
   account.
 
 ## Not planned
 
 Retries, fan-out, budgets and merge policy. They belong to the caller.
+
+A protocol transport behind the verbs (D-16).
