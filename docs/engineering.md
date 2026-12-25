@@ -47,9 +47,9 @@ understood yet.
 - The fakes in `test/fixtures/fake-*.sh` print the ready line, fire the hooks and
   write the transcript format of the CLI they stand for. Transcript readers are
   tested on trimmed recordings of the real CLIs.
-- Every run has its own tmux server and ends it. `test/setup.ts` also ends servers
-  left by runs that were killed, and `test/integration/test-servers.test.ts` checks
-  both.
+- Every run has its own tmux server and its own temp folder, and clears both as it
+  ends. `test/setup.ts` also clears after runs that were killed, and
+  `test/integration/test-run.test.ts` fails when a run leaves something.
 - Wait for the event, with a limit. Never sleep for a guessed time.
 
 Run the smoke suite after a change to hooks, launch arguments, typing or transcript

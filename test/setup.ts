@@ -1,5 +1,5 @@
 import { afterAll } from 'bun:test';
-import { endServersOfDeadRuns, endServersOfThisRun, socketOf } from './support/test-servers.ts';
+import { clearDeadRuns, clearThisRun, socketOf, useOwnTempFolder } from './support/test-run.ts';
 
 // Preloaded before every test file (see bunfig.toml).
 //
@@ -21,5 +21,8 @@ import { endServersOfDeadRuns, endServersOfThisRun, socketOf } from './support/t
 // Per-run id so concurrent runs on one machine stay out of each other's way.
 process.env.UMBEL_TMUX_SOCKET ??= socketOf(process.pid);
 
-await endServersOfDeadRuns();
-afterAll(endServersOfThisRun);
+// Every temp folder a test makes goes into one that the run clears.
+useOwnTempFolder();
+
+await clearDeadRuns();
+afterAll(clearThisRun);

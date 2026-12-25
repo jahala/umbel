@@ -3,7 +3,6 @@ import { randomBytes } from 'node:crypto';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isRunning } from '../../src/adapters/procs.ts';
 import { killSession, newSession } from '../../src/adapters/tmux.ts';
 import { kill } from '../../src/operations/kill.ts';
 import { spawn } from '../../src/operations/spawn.ts';
@@ -170,6 +169,14 @@ describe('kill — plain tmux session', () => {
 // kill — a worker that does not go when its terminal does
 // ---------------------------------------------------------------------------
 
+// Whether a process still runs. One that has ended keeps its id, in state Z,
+// until its parent collects it, which on a loaded machine takes a while.
+async function stillRuns(pid: number): Promise<boolean> {
+  const ps = Bun.spawn(['ps', '-o', 'stat=', '-p', String(pid)]);
+  const state = (await new Response(ps.stdout).text()).trim();
+  return state !== '' && !state.startsWith('Z');
+}
+
 describe('kill — a worker that ignores signals', () => {
   // tmux only hangs up. gemini 0.46.0 outlived that, and each kill left one
   // running with nothing on any list to show it.
@@ -189,10 +196,10 @@ describe('kill — a worker that ignores signals', () => {
       await chmod(bin, 0o755);
       const { session } = await spawn({ cwd: tmpDir, bin, env });
       const pid = Number(await Bun.file(pidFile).text());
-      expect(isRunning(pid)).toBe(true);
+      expect(await stillRuns(pid)).toBe(true);
 
       await kill({ name: session.name, env });
-      const survived = isRunning(pid);
+      const survived = await stillRuns(pid);
       if (survived) process.kill(pid, 'SIGKILL');
       expect(survived).toBe(false);
     },

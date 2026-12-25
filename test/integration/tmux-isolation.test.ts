@@ -17,6 +17,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession, newSession, socketFor } from '../../src/adapters/tmux.ts';
+import { socketOf } from '../support/test-run.ts';
 import { hasSession, listSessions } from '../support/tmux.ts';
 
 const RUN_ID = randomBytes(4).toString('hex');
@@ -44,8 +45,8 @@ async function live(name: string, env: Record<string, string | undefined>): Prom
 // itself no matter what the derivation did.
 describe('tmux socket isolation', () => {
   test('a session on one socket is invisible from another', async () => {
-    const a = { ...(await root()), UMBEL_TMUX_SOCKET: `umbel-iso-${RUN_ID}-a` };
-    const b = { ...(await root()), UMBEL_TMUX_SOCKET: `umbel-iso-${RUN_ID}-b` };
+    const a = { ...(await root()), UMBEL_TMUX_SOCKET: `${socketOf(process.pid)}-iso-a` };
+    const b = { ...(await root()), UMBEL_TMUX_SOCKET: `${socketOf(process.pid)}-iso-b` };
     const name = `iso-${RUN_ID}-a`;
 
     await live(name, a);
@@ -111,7 +112,7 @@ describe('tmux socket isolation', () => {
   });
 
   test('two roots sharing an explicit socket can see each other', async () => {
-    const shared = `umbel-shared-${RUN_ID}`;
+    const shared = `${socketOf(process.pid)}-shared`;
     const a = { ...(await root()), UMBEL_TMUX_SOCKET: shared };
     const b = { ...(await root()), UMBEL_TMUX_SOCKET: shared };
     const name = `iso-${RUN_ID}-shared`;

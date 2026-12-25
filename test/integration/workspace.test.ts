@@ -28,6 +28,7 @@ import type { Session } from '../../src/core/types.ts';
 import { runCli } from '../../src/faces/cli.ts';
 import { spawn } from '../../src/operations/spawn.ts';
 import { status } from '../../src/operations/status.ts';
+import { socketOf } from '../support/test-run.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
@@ -352,7 +353,7 @@ describe('status reads a workspace only where it will be shown', () => {
     try {
       const env = {
         UMBEL_STATE: join(root, 'state'),
-        UMBEL_TMUX_SOCKET: `umbel-test-ws-${randomBytes(3).toString('hex')}`,
+        UMBEL_TMUX_SOCKET: `${socketOf(process.pid)}-ws`,
       };
       const name = 'ws-dead';
       await createSession(name, env);
