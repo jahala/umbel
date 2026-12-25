@@ -353,11 +353,11 @@ export interface AgentProvider extends TranscriptReader {
   // a worker exists. `bin` is the binary the launch will use.
   listModels?(bin: string): readonly string[];
 
-  // Optional: matches the failure of one of this CLI's own commands (its model
-  // list, its export) when another of its processes holds its local database.
-  // Such a command is tried again a few times; any other failure stands
-  // (umbel#169, umbel#172). Matched against the error message, which carries the
-  // command and its stderr.
+  // Optional: matches the failure of this CLI, as a worker that starts or as one
+  // of its own commands (its model list, its export), when another of its
+  // processes holds its local database. It is tried again a few times; any other
+  // failure stands (umbel#169, umbel#172). Matched against the error message,
+  // which carries what the CLI printed.
   readonly busyStoreMatch?: RegExp;
 
   // Optional: the transcripts this CLI keeps in a home umbel made for it, which

@@ -1,0 +1,7 @@
+Codex couldn't start because its local database appears to be damaged.
+Run `codex doctor` to check your setup and get next-step guidance.
+If this keeps happening, share the technical details below when asking for help.
+
+Technical details:
+  Location: /home/u/.umbel/codex-home/state_5.sqlite
+  Cause: failed to initialize state runtime at /home/u/.umbel/codex-home: failed to migrate state DB at /home/u/.umbel/codex-home/state_5.sqlite: while executing migration 3: error returned from database: (code: 1) duplicate column name: thread_id

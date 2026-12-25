@@ -22,6 +22,7 @@ docs/architecture.md, "A worker's life" and "What is on disk".
 - [x] (code) A worker inherits a short named list of variables, and no value reaches a command line or the disk · test/integration/spawn-env.test.ts @2cbc7eeac9e769 · by cli
 - [x] (code) No worker runs on the default tmux socket · test/integration/tmux-isolation.test.ts @7eebf04b0e927e · by cli
 - [x] (code) A CLI that needs a person to sign in is refused at spawn, with exit 126 · test/integration/spawn-sign-in.test.ts @f7c94bbd920a50 · by cli
+- [x] (code) A codex that lost the race for its own database is started again, and any other failed start says what the CLI printed · test/e2e/codex-start-race.test.ts @8a5fcc796cd5e8 · by cli
 - [x] (code) `status` says whether a worker is busy, idle, asking or dead · test/integration/status.test.ts @0987e510b32e9e · by cli
 - [x] (code) `kill` ends workers by name, by prefix or by repository, and ending one twice is no error · test/integration/kill-many.test.ts @7e7c8494901b16 · by cli
 - [x] (code) A worker that ignores the hangup, and the request to end, is gone when `kill` returns · test/integration/kill.test.ts @a3a542f536867f · by cli

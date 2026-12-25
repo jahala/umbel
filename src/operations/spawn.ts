@@ -20,7 +20,7 @@ import { readOnlyScript } from './confine.ts';
 import { readDeathCause } from './death-record.ts';
 import type { Deps } from './deps.ts';
 import { defaultDeps } from './deps.ts';
-import { runProviderCommand } from './provider-command.ts';
+import { retryWhileStoreBusy, runProviderCommand } from './provider-command.ts';
 import { type SignInScreen, watchStartup } from './startup.ts';
 
 export interface SpawnOpts {
@@ -160,8 +160,12 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
   };
 
   const createdAt = Date.now();
-  await freeName(d, name, env);
-  try {
+  await refuseRunning(d, name, env);
+
+  const startWorker = async (): Promise<void> => {
+    // The remains of an earlier worker of this name, or of the try before.
+    await d.tmux.killSession(name, env);
+    await d.fs.createSession(name, env);
     if (transcript !== undefined) await d.fs.recordTranscriptPath(name, transcript, env);
     if (confined !== undefined) await d.confine.install(sessionDir, confined);
     await d.launchFiles.write(launch.files);
@@ -180,6 +184,10 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
       throw new ProviderNotSignedInError(provider.name, signIn.line, signIn.cause);
     }
     await assertStarted(d, name, env);
+  };
+
+  try {
+    await retryWhileStoreBusy(provider, startWorker);
 
     const session = SessionSchema.parse({
       name,
@@ -202,18 +210,15 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
   }
 }
 
-// Clears a name whose worker is gone for a new one. A running
-// worker keeps its name: a spawn that went on would fail on the duplicate and
-// then take the running one down as its own remains.
-async function freeName(d: Deps, name: string, env: Env): Promise<void> {
+// A running worker keeps its name: a spawn that went on would fail on the
+// duplicate and then take the running one down as its own remains.
+async function refuseRunning(d: Deps, name: string, env: Env): Promise<void> {
   const pane = await d.tmux.paneState(name, env);
   if (pane.exists && !pane.dead) {
     throw new UmbelUsageError(
       `Session ${name} is running. Pick another name, or end it first with umbel kill ${name}.`,
     );
   }
-  await d.tmux.killSession(name, env);
-  await d.fs.createSession(name, env);
 }
 
 // An option the provider would ignore is refused, so nobody believes it is in
@@ -263,6 +268,8 @@ async function started(
 async function assertStarted(d: Deps, name: string, env: Env): Promise<void> {
   const pane = await d.tmux.paneState(name, env);
   if (pane.exists && !pane.dead) return;
-  const died = pane.dead ? await readDeathCause(d, name, pane, env) : undefined;
-  throw new SessionNotCreatedError(name, died && { exitCode: died.exitCode });
+  if (!pane.dead) throw new SessionNotCreatedError(name);
+  const { exitCode } = await readDeathCause(d, name, pane, env);
+  const printed = await d.tmux.lastWords(name, env).catch(() => '');
+  throw new SessionNotCreatedError(name, { exitCode, printed });
 }

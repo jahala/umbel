@@ -17,6 +17,9 @@
 #                          an update pending: the update dialog, then the trust dialog
 #                          unless argv trusts the directory, then the update banner
 #   FAKE_CODEX_REFUSE_TRUST optional, 1 = ignore a trust override on argv
+#   FAKE_CODEX_START_ERROR optional, a file whose text codex prints as it exits 1 at startup;
+#                          the first FAKE_CODEX_START_FAILS starts in this CODEX_HOME do so.
+#                          Every start adds a line to $CODEX_HOME/starts
 
 set -euo pipefail
 
@@ -31,6 +34,14 @@ if [[ "${1:-}" == delete && "${2:-}" == --force ]]; then
   mv "$rollout" "$CODEX_HOME/deleted-$3"
   echo "Deleted session $3."
   exit 0
+fi
+
+if [[ -n "${FAKE_CODEX_START_ERROR:-}" ]]; then
+  echo start >> "$CODEX_HOME/starts"
+  if (($(wc -l < "$CODEX_HOME/starts") <= FAKE_CODEX_START_FAILS)); then
+    cat "$FAKE_CODEX_START_ERROR" >&2
+    exit 1
+  fi
 fi
 
 # Sleep for a whole number of milliseconds. Plain bash arithmetic: bc is not in
