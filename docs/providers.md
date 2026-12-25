@@ -18,7 +18,7 @@ fake under `test/fixtures/`, and record a real transcript to test against.
 | Hooks arrive by | `--settings` JSON | `hooks.json` in a shared `CODEX_HOME` | a settings file in umbel's state | a plugin file | none: its output is streamed |
 | End of turn | `Stop` | `Stop` | `AfterAgent` | `session.status` idle | a `result` line |
 | Start of turn reported | yes | no | yes | yes | no |
-| Needs a person | `Notification` | `PermissionRequest` | `Notification` | `permission.updated` | never asks |
+| Needs a person | `PermissionRequest`, `Notification` | `PermissionRequest` | `Notification` | `permission.updated` | never asks |
 | Session bound by | `SessionStart` | `SessionStart` | `SessionStart` | its first event | nothing to bind |
 | Transcript | JSONL file | JSONL rollout | JSONL file | `opencode export` | its own output |
 | `--unattended` | `bypassPermissions` | `--dangerously-bypass-approvals-and-sandbox` | `--approval-mode yolo` | `--auto` | `--dangerously-skip-permissions` |
@@ -52,6 +52,12 @@ fake under `test/fixtures/`, and record a real transcript to test against.
   after it.
 - **Copies in the transcript.** `api-request-blob` entries repeat messages with their
   roles. They are never read as messages (#78).
+- **`PermissionRequest` says what is asked.** It carries the tool and its input as the
+  dialog opens. The `permission_prompt` notification comes six seconds later, says
+  neither, and is dropped as a repeat.
+- **`AskUserQuestion` is denied.** Its dialog holds up to four questions, some with
+  several answers, and it opens under `bypassPermissions` too. Without it claude asks
+  in its answer.
 - **Usage limit.** The dialog fires the same notification as a question. `wait` puts
   the CLI's own line, with its reset time, in `message` (#75).
 - **A refused turn** (`API Error: 402 …`) fires no stop, only a notification. The
@@ -102,6 +108,7 @@ fake under `test/fixtures/`, and record a real transcript to test against.
   `SessionStart` fires when it does, so spawn waits for that hook.
 - **It outlives a hangup**, which is all tmux gives it when its session is killed.
   `kill` therefore sees the worker's process group to its end.
+- **`ask_user` is left out** of its tools, so a question comes in the answer.
 - **The folder is trusted with `--skip-trust`.** The trust dialog restarts the CLI.
 - **The session file is a log of edits.** A message is written again under the same `id`
   as it grows, `$set.messages` replaces them all, and `$rewindTo` drops the tail. A
@@ -126,6 +133,9 @@ fake under `test/fixtures/`, and record a real transcript to test against.
   swallows the first prompt, so umbel turns it off (#116).
 - **An unknown `--model` falls back silently** to another provider, which could cost
   money. Spawn checks it against `opencode models` first (#53).
+- **Its question dialog fires no event umbel sees**, and `--auto` does not answer it:
+  the worker was busy until the deadline. `OPENCODE_PERMISSION` denies the tool, beside
+  whatever the caller put there.
 - **Idle can mean an empty answer.** `turnEnded` checks the export for text (#167).
 - **It goes idle after a refused turn too.** The reply in the export then holds an
   `error`, and `wait` settles `provider-error` with its message.

@@ -111,6 +111,8 @@ export const GeminiProvider: AgentProvider = {
         {
           path: defaults,
           content: JSON.stringify({
+            // Its dialog wants keys. Without the tool gemini asks in its answer.
+            tools: { exclude: ['ask_user'] },
             hooks: {
               // Names the transcript and binds the worker's own session id, so a
               // gemini that this one starts, which reads the same file, is ignored.

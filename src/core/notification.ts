@@ -1,4 +1,4 @@
-import { type Json, parseObject, str } from './json.ts';
+import { type Json, obj, parseObject, str } from './json.ts';
 
 // Classify a worker's latest needs-input notification.
 //
@@ -15,11 +15,9 @@ export interface NotificationClassification {
   // null = the latest notification is informational (auth_success, elicitation
   // completion) or absent/malformed — the worker is NOT awaiting input.
   reason: NeedsInputReason | null;
-  // Best-effort: the pending tool. Reliable from a structured tool_name (Codex
-  // PermissionRequest, OpenCode); parsed from Claude's worker_permission_prompt
-  // message. NOT available for Claude's MAIN permission_prompt — its hook message
-  // is the fixed "Claude needs your permission" with no tool field (verified
-  // against claude 2.1.167). Absent when unknown.
+  // The pending tool, from a structured tool_name (claude's and codex's
+  // PermissionRequest, opencode) or claude's worker_permission_prompt message.
+  // Absent when unknown.
   tool?: string;
   message?: string;
 }
@@ -51,11 +49,14 @@ export function classifyNotification(jsonlContent: string): NotificationClassifi
   // decision: permission_prompt, worker_permission_prompt, gemini ToolPermission,
   // codex PermissionRequest (tool_name, no type), opencode permission — or an
   // unrecognized event, which we surface conservatively rather than hide.
-  return {
-    reason: 'permission',
-    tool: toolIn(latest, message),
-    message,
-  };
+  const tool = toolIn(latest, message);
+  return { reason: 'permission', tool, message: message ?? wish(tool, obj(latest.tool_input)) };
+}
+
+// What the tool would do, where its input says so in one field.
+function wish(tool: string | undefined, input: Json): string | undefined {
+  const what = str(input.command) ?? str(input.file_path) ?? str(input.url);
+  return tool === undefined || what === undefined ? tool : `${tool}: ${what}`;
 }
 
 // Codex's PermissionRequest and opencode name the tool. Claude's subagent prompt

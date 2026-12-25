@@ -72,6 +72,10 @@ export async function send(opts: SendOpts): Promise<SendResult> {
   return { sinceMtime: marks.stop };
 }
 
+// A worker can report its question just before the dialog paints.
+const DIALOG_PAINT_MS = 3000;
+const DIALOG_POLL_MS = 100;
+
 // The key that answers the worker's dialog of numbered options, or undefined
 // when no such dialog is on the screen. The dialog acts on the digit alone. Any
 // other text is refused: the dialog ignores it, and the Enter that follows it
@@ -84,8 +88,11 @@ async function optionKey(
   env: Env,
 ): Promise<string | undefined> {
   if (provider.optionDialog === undefined) return undefined;
-  const screen = await d.tmux.capturePane(name, 0, env);
-  if (!provider.optionDialog.test(screen)) return undefined;
+  const by = Date.now() + DIALOG_PAINT_MS;
+  while (!provider.optionDialog.test(await d.tmux.capturePane(name, 0, env))) {
+    if (Date.now() >= by) return undefined;
+    await Bun.sleep(DIALOG_POLL_MS);
+  }
   const key = answer.trim();
   if (/^\d$/.test(key)) return key;
   throw new UmbelUsageError(

@@ -179,6 +179,8 @@ A provider that can lose the paste declares a turn-start signal. opencode's plug
 
 **Answering a worker.** When `wait` ends with `input`, `send` carries the answer. A permission prompt in claude and gemini is a dialog of numbered options: read them with `umbel capture`, then send the number, as in `umbel send reviewer 1`. Any other text is refused (exit 2) while that dialog is up, because the dialog would ignore it and take the highlighted option. An answer continues the turn that asked, so `wait` again with the same `--since`.
 
+**When a worker has a question.** It asks in its answer, like any other text: `wait` ends with `stop`, `read` gives the question, and `send` replies in your own words. umbel starts claude, opencode and gemini without the tool that opens a question dialog. Such a dialog can hold several questions with several answers each, needs a person at the keys, and opened for `--unattended` workers too.
+
 **Examples**
 
 ```bash
