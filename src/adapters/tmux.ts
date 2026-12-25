@@ -383,3 +383,18 @@ export async function capturePane(name: string, lines = 100, env: Env = {}): Pro
   const { stdout } = await tmux(['capture-pane', '-p', '-t', paneTarget, '-S', `-${lines}`], env);
   return stdout;
 }
+
+const LAST_WORDS_LINES = 12;
+
+// What a worker that ended had printed, for an error that quotes it. The lines
+// come back as the program wrote them, not cut at the width of the pane, and
+// without tmux's own notice that the pane is dead.
+export async function lastWords(name: string, env: Env = {}): Promise<string> {
+  const { stdout } = await tmux(['capture-pane', '-p', '-J', '-t', target(name), '-S', '-'], env);
+  return stdout
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .filter((line) => line !== '' && !line.startsWith('Pane is dead'))
+    .slice(-LAST_WORDS_LINES)
+    .join('\n');
+}

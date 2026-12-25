@@ -64,6 +64,12 @@ export const CodexProvider: AgentProvider = {
   // run it (jahala/umbel#77); send presses Enter again while it is on the pane.
   pendingInput: (screen) => pendingInputLine(screen, /\[Pasted Content \d+ chars\]/),
 
+  // codex brings its database up to date as it starts. Of two that start together
+  // on a new CODEX_HOME, or after an update, one meets the other's half-done work,
+  // calls the database damaged and exits with status 1. The next start succeeds
+  // (0.154.0).
+  busyStoreMatch: /failed to migrate state DB at .*: while executing migration \d+/,
+
   // Every codex worker shares one CODEX_HOME. codex keeps a part of each session
   // in its databases, so its own delete clears more than the rollout file. It
   // takes the id alone, and only with --force when no person is there to ask

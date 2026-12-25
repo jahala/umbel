@@ -161,7 +161,7 @@ umbel send [--json] <name> <prompt>
 | Position | Description |
 |----------|-------------|
 | `<name>` | Session name (first positional). |
-| `<prompt>` | Prompt text (second positional). Also accepted as `--prompt`. |
+| `<prompt>` | Prompt text (second positional), or `-` to read it from stdin. Also accepted as `--prompt`. |
 
 **Flags**
 
@@ -195,6 +195,9 @@ Apply the fixes listed in fixes.md.
 Run the tests when done.
 EOF
 )"
+
+# A long prompt from a file: Linux takes at most 128 KB in one argument
+umbel send reviewer - < review.md
 ```
 
 ---
@@ -723,7 +726,7 @@ umbel mcp
 
 ### host
 
-Name the hosts a worker can run on. A host is a command prefix that runs another umbel, such as `env UMBEL_STATE=/tmp/box umbel` for a second state root, in a container, or as another user. Each verb on a host is one run of `<prefix> <verb> ... --json`, bounded in time, with each argument passed as given. A prefix that hands its arguments to a shell, as `ssh` does, splits a prompt with spaces apart, so `ssh box umbel` is not a working host yet; it needs a transport that quotes.
+Name the hosts a worker can run on. A host is a command prefix that runs another umbel, such as `env UMBEL_STATE=/tmp/box umbel` for a second state root, in a container, or as another user. Each verb on a host is one run of `<prefix> <verb> ... --json`, bounded in time, with each argument passed as given. A prompt goes in on the command's stdin, so the prefix has to pass stdin on: `docker exec -i`, with the `-i`. A prefix that hands its arguments to a shell, as `ssh` does, splits a path or a pattern with spaces apart, so `ssh box umbel` is not a supported host yet; it needs a transport that quotes.
 
 ```
 umbel host add NAME --command ARGV...

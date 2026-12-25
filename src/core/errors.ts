@@ -164,10 +164,10 @@ export class SessionNotCreatedError extends Error {
 
   // `died` distinguishes the two ways a spawn comes back empty-handed: the
   // worker's pane exists and is dead (it ran and exited — its status is the
-  // diagnosis), or there is no session at all.
+  // diagnosis, with what it had printed), or there is no session at all.
   constructor(
     public sessionName: string,
-    died?: { exitCode: number | undefined },
+    died?: { exitCode: number | undefined; printed: string },
   ) {
     super(
       died === undefined
@@ -176,7 +176,7 @@ export class SessionNotCreatedError extends Error {
             'socket directory is writable (TMUX_TMPDIR) when running detached (nohup/systemd).'
         : `Session ${sessionName} was not created: the worker exited during startup ` +
             `${died.exitCode !== undefined ? `with status ${died.exitCode}` : 'without a status (killed by a signal)'}. ` +
-            'Run the same command by hand to see what it printed.',
+            (died.printed === '' ? 'It printed nothing.' : `It printed:\n${died.printed}`),
     );
     this.exitCode = died?.exitCode;
   }

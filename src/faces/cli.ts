@@ -138,6 +138,16 @@ async function pVerb(argv: readonly string[]): Promise<number> {
 // The verbs
 // ---------------------------------------------------------------------------
 
+// Asked for with a dash, where `-p` reads stdin by itself: an agent that forgot
+// the prompt would otherwise wait for ever on a pipe nobody closes. The last line
+// break is the file's, as in "$(cat file)".
+async function promptOnStdin(): Promise<string> {
+  const text = (await Bun.stdin.text()).replace(/\n+$/, '');
+  if (text.trim() === '')
+    throw new UmbelUsageError('send: - reads the prompt from stdin, which was empty');
+  return text;
+}
+
 type Run<V extends VerbName> = (
   args: VerbArgs<V>,
   json: boolean,
@@ -185,14 +195,15 @@ const VERBS: Record<VerbName, (argv: readonly string[]) => Promise<number>> = {
     return 0;
   }),
 
-  send: verb('send', ({ name, prompt }, json) =>
-    answer(
-      name,
+  send: verb('send', async (args, json) => {
+    const prompt = args.prompt === '-' ? await promptOnStdin() : args.prompt;
+    return await answer(
+      args.name,
       json,
       (verbs, on) => verbs.send({ ...on, prompt }),
       () => '',
-    ),
-  ),
+    );
+  }),
 
   wait: verb('wait', async (args, json) => {
     const env = cliEnv();

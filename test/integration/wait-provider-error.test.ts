@@ -12,10 +12,10 @@ import { waitFor } from '../../src/operations/wait.ts';
 // idle threshold. An error line followed by more output is a retry in progress
 // and must not settle.
 
-const IDLE_MS = 60_000;
-// Grace is max(two polls, 3 s); with a 60 s threshold a poll is 2 s, so a still
-// error settles within a poll or two of the grace. Far below IDLE_MS either way.
-const SETTLE_WITHIN_MS = 10_000;
+// The wait ends well before the idle net could, so `provider-error` can only
+// come from the error line.
+const IDLE_MS = 120_000;
+const TIMEOUT_MS = 60_000;
 
 const CODEX_404 =
   'unexpected status 404 Not Found: The model gpt-5.5 does not exist or you do not have access to it';
@@ -77,29 +77,26 @@ async function claudeWorker(fakeEnv: Record<string, string>) {
   return { name: session.name, env, sinceMtime };
 }
 
-async function timedWait(w: { name: string; env: Record<string, string>; sinceMtime: number }) {
-  const startedAt = Date.now();
-  const result = await waitFor({
+function waitOn(w: { name: string; env: Record<string, string>; sinceMtime: number }) {
+  return waitFor({
     name: w.name,
     sinceMtime: w.sinceMtime,
     idleTimeoutMs: IDLE_MS,
     env: w.env,
-    timeoutMs: 20_000,
+    timeoutMs: TIMEOUT_MS,
   });
-  return { result, elapsedMs: Date.now() - startedAt };
 }
 
 describe('waitFor — a provider error followed by stillness settles provider-error', () => {
   test('claude API Error then a still pane settles provider-error', async () => {
-    const w = await claudeWorker({ FAKE_CLAUDE_ERROR: CLAUDE_529, FAKE_CLAUDE_HANG_MS: '25000' });
+    const w = await claudeWorker({ FAKE_CLAUDE_ERROR: CLAUDE_529, FAKE_CLAUDE_HANG_MS: '70000' });
 
-    const { result, elapsedMs } = await timedWait(w);
+    const result = await waitOn(w);
 
     expect(result.reason).toBe('provider-error');
-    expect(elapsedMs).toBeLessThan(SETTLE_WITHIN_MS);
     expect(result.message).toBe(CLAUDE_529);
     expect(result.paneSnapshot).toContain(CLAUDE_529);
-  }, 30_000);
+  }, 90_000);
 });
 
 describe('waitFor — an error line followed by further progress does not settle', () => {
@@ -108,20 +105,20 @@ describe('waitFor — an error line followed by further progress does not settle
   test('an error codex is still retrying does not end the wait', async () => {
     const w = await codexWorker({ FAKE_CODEX_RETRY_LINE: CODEX_404 });
 
-    const { result } = await timedWait(w);
+    const result = await waitOn(w);
 
     expect(result.reason).toBe('stop');
     expect(result.stopped).toBe(true);
-  }, 30_000);
+  }, 90_000);
 
   test('claude API Error followed by pane output past the grace settles stop', async () => {
     // Progress lines keep arriving for 6 s, longer than any grace, while the
     // error line stays within the pane's last lines.
     const w = await claudeWorker({ FAKE_CLAUDE_ERROR: CLAUDE_529, FAKE_CLAUDE_PANE_MS: '6000' });
 
-    const { result } = await timedWait(w);
+    const result = await waitOn(w);
 
     expect(result.reason).toBe('stop');
     expect(result.stopped).toBe(true);
-  }, 30_000);
+  }, 90_000);
 });

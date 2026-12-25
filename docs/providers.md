@@ -92,6 +92,11 @@ fake under `test/fixtures/`, and record a real transcript to test against.
   may not use. The rollout ends in a `task_complete` with an `error`, and `wait` reads
   it there, so it settles `provider-error` in seconds with codex's own line. An error
   on the screen proves nothing, because codex shows one for each try it repeats.
+- **Two that start together can break each other.** codex brings its database up to
+  date as it starts, and on a new `CODEX_HOME`, or after an update, the second one
+  meets work half done. It says the database "appears to be damaged" and exits with
+  status 1. The next start succeeds, so `spawn` starts that worker again, up to four
+  times.
 
 ## gemini
 

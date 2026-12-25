@@ -129,7 +129,7 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
       {
         token: 'PROMPT',
         field: 'prompt',
-        description: 'Prompt text; can also be given as --prompt.',
+        description: 'Prompt text, or - to read it from stdin; also --prompt.',
       },
     ],
     flags: [
