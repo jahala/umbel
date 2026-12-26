@@ -3,10 +3,10 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { runDir, writeRun } from '../../src/adapters/fs-state.ts';
+import { runDir, writeRun } from '../../src/adapters/state/index.ts';
 import * as tmux from '../../src/adapters/tmux.ts';
-import type { WorkflowRun } from '../../src/core/types.ts';
-import { type PruneOpts, prune } from '../../src/operations/prune.ts';
+import type { WorkflowRun } from '../../src/core/workflow.ts';
+import { type PruneOpts, prune } from '../../src/operations/cleanup/prune.ts';
 import { bareSession, recordedSession } from '../support/session.ts';
 
 // What grows beside the sessions: workflow runs, and the codex home every codex

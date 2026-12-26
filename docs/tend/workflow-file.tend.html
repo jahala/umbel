@@ -14,7 +14,7 @@
 Steps that repeat should not need an agent to remember them. The file stays small on purpose: retries and fan-out belong to the caller.
 
 ## How
-docs/workflows.md is the reference. `src/core/workflow.ts` reads the file and `src/faces/workflow.ts` runs it.
+docs/workflows.md is the reference. `src/core/workflow.ts` reads the file and `src/operations/run/workflow.ts` runs it.
 
 ## Tests
 - [x] (code) A file that is wrong is refused before any worker starts · test/unit/workflow.test.ts @aad8df8e873c91 · by cli

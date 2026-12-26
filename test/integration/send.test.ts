@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { SessionDeadError, SessionNotFoundError } from '../../src/core/errors.ts';
 import { defaultDeps } from '../../src/operations/deps.ts';
-import { send } from '../../src/operations/send.ts';
-import { spawn } from '../../src/operations/spawn.ts';
+import { send } from '../../src/operations/send/send.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
 import { transcriptPath } from '../../src/operations/transcript.ts';
 
 // ---------------------------------------------------------------------------

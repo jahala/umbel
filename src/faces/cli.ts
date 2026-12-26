@@ -8,22 +8,21 @@ import { LOCAL_HOST, resolveHost } from '../core/host.ts';
 import { redactJson } from '../core/redact.ts';
 import { WAIT_EXIT_CODES } from '../core/wait-reasons.ts';
 import { defaultDeps } from '../operations/deps.ts';
-import type { KillManyOpts, KillResult } from '../operations/kill.ts';
 import {
   killEverywhere,
   type Listing,
   pruneEverywhere,
-  remoteTargetOf,
-  type SessionVerbs,
-  spawnOn,
   statusEverywhere,
-  verbsFor,
-} from '../operations/remote.ts';
+} from '../operations/hosts/fleet.ts';
+import { spawnOn } from '../operations/hosts/spawn.ts';
+import { type SessionVerbs, verbsFor } from '../operations/hosts/verbs.ts';
+import { runP } from '../operations/run/p-mode.ts';
+import { runWorkflow } from '../operations/run/workflow.ts';
 import { type Parsed, parseVerb } from './argv.ts';
 import { hostVerb } from './host-verb.ts';
 import { runMcpServer } from './mcp.ts';
 import { errorExitCode, note, print, printError, printJson } from './output.ts';
-import { runP } from './p.ts';
+import { killReport, pruneReport } from './removal-report.ts';
 import { statusTable } from './status-table.ts';
 import { helpPage, P_HELP, VERB_HELP, verbHelpText, verbListLines } from './verb-help.ts';
 import {
@@ -39,7 +38,6 @@ import {
 } from './verbs.ts';
 import { VERSION } from './version.ts';
 import { waitPayload, waitReport } from './wait-report.ts';
-import { runWorkflow } from './workflow.ts';
 
 const HELP = `umbel — remote-control an interactive agent CLI over tmux
            (claude, codex, gemini, opencode, agy)
@@ -76,11 +74,6 @@ Exit codes:
 function cliEnv(): Env {
   return { UMBEL_STATE: defaultDeps.fs.canonicalStateDir(process.env.UMBEL_STATE) };
 }
-
-const transcriptCount = (found: readonly { bytes: number }[]): string => {
-  const megabytes = found.reduce((sum, { bytes }) => sum + bytes, 0) / 1e6;
-  return `${found.length} transcripts (${megabytes.toFixed(1)} MB)`;
-};
 
 // Runs a fake CLI in place of whichever provider was asked for. Tests use it.
 const binOverride = (): string | undefined => process.env.UMBEL_CLAUDE_BIN;
@@ -243,8 +236,7 @@ const VERBS: Record<VerbName, (argv: readonly string[]) => Promise<number>> = {
     const request = killRequest(args);
     const { results, unreachable } = await killEverywhere({ ...request, env: cliEnv() });
     if (json) printJson(results);
-    else if (results.length === 0) print(`no live sessions matched ${selectorLabel(request)}\n`);
-    else for (const result of results) print(`${killLine(result)}\n`);
+    else print(killReport(results, request));
     // A name that was never a session is as much a miss as one that failed: the
     // caller asked for a fleet and did not get all of it.
     if (unreachable.length > 0) return HOST_UNREACHABLE_EXIT_CODE;
@@ -257,30 +249,8 @@ const VERBS: Record<VerbName, (argv: readonly string[]) => Promise<number>> = {
       env: cliEnv(),
       bin: binOverride(),
     });
-    if (json) {
-      printJson(swept);
-    } else {
-      const { removed, kept, live, notFound, runs, transcripts, refused } = swept;
-      const took = args.dryRun ? 'would remove' : 'removed';
-      for (const name of removed) print(`${took} ${name}\n`);
-      for (const id of runs) print(`${took} workflow run ${id}\n`);
-      for (const { provider, id } of transcripts) print(`${took} ${provider} transcript ${id}\n`);
-      for (const name of live) print(`kept ${name} (live)\n`);
-      for (const name of notFound) print(`not found ${name}\n`);
-      for (const { provider, id, reason } of refused) {
-        print(`could not delete ${provider} transcript ${id}: ${reason}\n`);
-      }
-      const counts = [
-        `${removed.length} ${args.dryRun ? 'to remove' : 'removed'}`,
-        `${kept.length} kept`,
-        ...(runs.length > 0 ? [`${runs.length} workflow runs`] : []),
-        ...(transcripts.length > 0 ? [transcriptCount(transcripts)] : []),
-        ...(live.length > 0 ? [`${live.length} live`] : []),
-        ...(notFound.length > 0 ? [`${notFound.length} not found`] : []),
-        ...(refused.length > 0 ? [`${refused.length} not deleted`] : []),
-      ];
-      print(`${counts.join(', ')}\n`);
-    }
+    if (json) printJson(swept);
+    else print(pruneReport(swept, args.dryRun === true));
     return (
       reportUnreachable(unreachable, 'were not pruned', json) ||
       (swept.notFound.length + swept.refused.length > 0 ? 1 : 0)
@@ -289,14 +259,7 @@ const VERBS: Record<VerbName, (argv: readonly string[]) => Promise<number>> = {
 
   attach: verb('attach', async ({ name }) => {
     const env = cliEnv();
-    const remote = await remoteTargetOf(name, env);
-    if (remote !== undefined) {
-      throw new UmbelUsageError(
-        `attach: ${name} runs on host '${remote.host.name}', and attach reaches local workers only. ` +
-          `Watch it with umbel capture ${name}.`,
-      );
-    }
-    return await defaultDeps.tmux.attach(name, env);
+    return await (await verbsFor(name, env)).attach({ name, env });
   }),
 
   read: verb('read', ({ name }, json) =>
@@ -408,28 +371,6 @@ function reportUnreachable(
     printError(new HostUnreachableError(hostName, `${detail}; its sessions ${sessions}`), json);
   }
   return hosts.length > 0 ? HOST_UNREACHABLE_EXIT_CODE : 0;
-}
-
-function killLine({ name, outcome, error }: KillResult): string {
-  switch (outcome) {
-    case 'killed':
-      return `killed ${name}`;
-    case 'would-kill':
-      return `would kill ${name}`;
-    case 'already-dead':
-      return `already dead ${name}`;
-    case 'not-found':
-      return `not found ${name}`;
-    case 'failed':
-      return `failed ${name}: ${error ?? 'unknown error'}`;
-  }
-}
-
-function selectorLabel({ prefix, repo }: KillManyOpts): string {
-  return [
-    ...(prefix !== undefined ? [`--prefix ${prefix}`] : []),
-    ...(repo !== undefined ? [`--repo ${repo}`] : []),
-  ].join(' ');
 }
 
 // A local file is cheap to read again; a host costs a command each time.

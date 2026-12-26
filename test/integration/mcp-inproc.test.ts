@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { eventPath } from '../../src/adapters/fs-state.ts';
+import { eventPath } from '../../src/adapters/state/index.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { mcpClient, mcpTools } from '../support/mcp.ts';
 import { bareSession, hookedTranscript, recordedSession } from '../support/session.ts';
@@ -94,7 +94,7 @@ describe('umbel_spawn — with fake claude', () => {
     const jsonlDir = join(projectsDir, encodedCwd);
 
     // Inject bin via a modified deps that wraps spawn
-    const { spawn: originalSpawn } = await import('../../src/operations/spawn.ts');
+    const { spawn: originalSpawn } = await import('../../src/operations/spawn/spawn.ts');
     const fakeBin = join(import.meta.dir, '../fixtures/fake-claude.sh');
 
     const tools = await mcpTools({
@@ -169,8 +169,8 @@ describe('umbel_status with no name', () => {
     const fakeBin = join(import.meta.dir, '../fixtures/fake-claude.sh');
     const encodedCwd = tmpDir.replace(/[^a-zA-Z0-9]/g, '-');
     const jsonlDir = join(projectsDir, encodedCwd);
-    const { spawn: spawnSession } = await import('../../src/operations/spawn.ts');
-    const { kill } = await import('../../src/operations/kill.ts');
+    const { spawn: spawnSession } = await import('../../src/operations/spawn/spawn.ts');
+    const { kill } = await import('../../src/operations/cleanup/kill.ts');
 
     const spawnOpts = (name: string): Parameters<typeof spawnSession>[0] => ({
       name,
@@ -217,7 +217,7 @@ describe('umbel_status with no name', () => {
   test('repo keeps only the sessions of that repository', async () => {
     const env = await setup();
     const fakeBin = join(import.meta.dir, '../fixtures/fake-claude.sh');
-    const { spawn: spawnSession } = await import('../../src/operations/spawn.ts');
+    const { spawn: spawnSession } = await import('../../src/operations/spawn/spawn.ts');
     const { run } = await import('../../src/adapters/exec.ts');
 
     // A repository with a linked worktree, and a directory outside any.

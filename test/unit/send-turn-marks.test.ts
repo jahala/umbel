@@ -2,10 +2,10 @@ import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as fsState from '../../src/adapters/fs-state.ts';
+import * as fsState from '../../src/adapters/state/index.ts';
 import * as tmux from '../../src/adapters/tmux.ts';
-import { SessionSchema } from '../../src/core/types.ts';
-import { send } from '../../src/operations/send.ts';
+import { SessionSchema } from '../../src/core/session.ts';
+import { send } from '../../src/operations/send/send.ts';
 
 // A short turn can end before send has finished confirming that it began. The
 // `sent` mark says when the prompt was typed; stamped with the moment send got

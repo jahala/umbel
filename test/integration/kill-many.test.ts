@@ -27,7 +27,7 @@ import { join } from 'node:path';
 import { run } from '../../src/adapters/exec.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { runCli } from '../../src/faces/cli.ts';
-import { spawn } from '../../src/operations/spawn.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
 import { hasSession } from '../support/tmux.ts';
 
 // ---------------------------------------------------------------------------

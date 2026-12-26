@@ -2,7 +2,7 @@
 
 A workflow is a YAML file: a set of workers, and one prompt for each of them, with the order they depend on. `umbel run FILE` runs it. Each worker can use a different provider.
 
-The schema is `WorkflowSpecSchema` in `src/core/types.ts`, with wait conditions in `src/core/wait.ts`. A key the schema does not know is refused, so a typo cannot be silently ignored. Every example on this page is parsed by `test/unit/workflow-docs.test.ts`.
+The schema is `WorkflowSpecSchema` in `src/core/workflow.ts`, with wait conditions in `src/core/wait.ts`. A key the schema does not know is refused, so a typo cannot be silently ignored. Every example on this page is parsed by `test/unit/workflow-docs.test.ts`.
 
 ## Quickstart
 

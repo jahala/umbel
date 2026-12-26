@@ -3,9 +3,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
-import { send } from '../../src/operations/send.ts';
-import { spawn } from '../../src/operations/spawn.ts';
-import { waitFor } from '../../src/operations/wait.ts';
+import { send } from '../../src/operations/send/send.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
+import { waitFor } from '../../src/operations/wait/wait.ts';
 
 // The idle net must measure stillness across every source umbel can see: the
 // pane, the session's events directory and the transcript tree (for claude,

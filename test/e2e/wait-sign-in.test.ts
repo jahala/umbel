@@ -3,9 +3,9 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createSession, writeMeta } from '../../src/adapters/fs-state.ts';
+import { createSession, writeMeta } from '../../src/adapters/state/index.ts';
 import { killSession, newSession } from '../../src/adapters/tmux.ts';
-import { SessionSchema } from '../../src/core/types.ts';
+import { SessionSchema } from '../../src/core/session.ts';
 
 // ---------------------------------------------------------------------------
 // umbel#105 through the CLI a conductor calls: a worker on its CLI's sign-in

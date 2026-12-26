@@ -2,12 +2,13 @@ import { z } from 'zod';
 import { parseDuration } from '../core/duration.ts';
 import { UmbelUsageError } from '../core/errors.ts';
 import { HostNameSchema } from '../core/host.ts';
-import { EnvValueSchema, ProviderNameSchema, SessionNameSchema } from '../core/types.ts';
+import { SessionNameSchema } from '../core/session.ts';
 import { PatternSchema, type WaitCondition } from '../core/wait.ts';
-import type { KillManyOpts } from '../operations/kill.ts';
-import type { PruneOpts } from '../operations/prune.ts';
-import type { SpawnOpts } from '../operations/spawn.ts';
-import type { PModeOpts } from './p.ts';
+import { WorkerOptionsSchema } from '../core/worker-options.ts';
+import type { KillManyOpts } from '../operations/cleanup/kill.ts';
+import type { PruneOpts } from '../operations/cleanup/prune.ts';
+import type { PModeOpts } from '../operations/run/p-mode.ts';
+import type { SpawnOpts } from '../operations/spawn/spawn.ts';
 
 // ---------------------------------------------------------------------------
 // VerbSchemas: what every verb takes, for the CLI and MCP alike
@@ -49,24 +50,7 @@ export const VerbSchemas = {
   spawn: verb({
     name: SessionNameSchema.optional(),
     cwd: z.string().default('.'),
-    provider: ProviderNameSchema.optional(),
-    model: z.string().optional(),
-    allowedTools: z.string().optional(),
-    permissionMode: z.string().optional(),
-    // No human present: each provider suppresses its own prompts. Refused at
-    // spawn for a provider that cannot, rather than wedging on a prompt later.
-    unattended: z.boolean().optional(),
-    // The operating system refuses the worker's writes, but for its scratch
-    // directory. Refused at spawn where it cannot be held to that.
-    readOnly: z.boolean().optional(),
-    // Without the person's own instructions, memory and tools. Refused at spawn for
-    // a provider umbel cannot promise it for.
-    clean: z.boolean().optional(),
-    // Per-worker environment overrides, merged over what the worker inherits.
-    // Values may be literals or {fromEnv} references (resolved at spawn time).
-    env: z.record(z.string(), EnvValueSchema).optional(),
-    // Where the worker runs: a host added with `umbel host add`, or `local`.
-    host: HostNameSchema.optional(),
+    ...WorkerOptionsSchema.shape,
   }),
   send: verb({
     name: SessionNameSchema,

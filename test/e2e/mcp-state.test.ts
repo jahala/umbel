@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { createSession, writeMeta } from '../../src/adapters/fs-state.ts';
-import { SessionSchema } from '../../src/core/types.ts';
+import { createSession, writeMeta } from '../../src/adapters/state/index.ts';
+import { SessionSchema } from '../../src/core/session.ts';
 
 // ---------------------------------------------------------------------------
 // umbel#98: `umbel mcp` gave its tools an empty environment, so a server

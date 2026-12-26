@@ -7,12 +7,12 @@ import {
   type WorkspaceDiffStat,
 } from '../core/workspace.ts';
 import { run } from './exec.ts';
-import { realPath } from './fs-state.ts';
+import { realPath } from './state/index.ts';
 
 // The whole git call set behind one status entry is bounded: a status call
 // must answer now, whatever a repository in the worker's cwd is busy with
 // (umbel#153). The bound covers the set, not each call.
-export const GIT_CALL_TIMEOUT_MS = 5_000;
+const GIT_CALL_TIMEOUT_MS = 5_000;
 
 // Every read carries --no-optional-locks. A plain `git status` refreshes the
 // index when a file's stat info is stale, taking `.git/index.lock` for a

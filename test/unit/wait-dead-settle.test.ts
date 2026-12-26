@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PaneState } from '../../src/adapters/tmux.ts';
-import { waitFor } from '../../src/operations/wait.ts';
+import { waitFor } from '../../src/operations/wait/wait.ts';
 import { recordedSession } from '../support/session.ts';
 
 // ---------------------------------------------------------------------------

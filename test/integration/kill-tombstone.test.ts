@@ -22,9 +22,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { runCli } from '../../src/faces/cli.ts';
-import { send } from '../../src/operations/send.ts';
-import { spawn } from '../../src/operations/spawn.ts';
-import { waitFor } from '../../src/operations/wait.ts';
+import { send } from '../../src/operations/send/send.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
+import { waitFor } from '../../src/operations/wait/wait.ts';
 import { hasSession } from '../support/tmux.ts';
 
 // Long enough that the pane holds the dying line and `wait` has settled `dead`

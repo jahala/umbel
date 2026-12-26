@@ -38,11 +38,11 @@ do, offered on the CLI and over MCP alike.
 ## Layers
 
 ```
-faces/        cli  p  workflow  mcp  verbs            what a user or an agent calls
-operations/   spawn send wait read kill … remote      one file per verb
-adapters/     tmux fs-state hooks procs git exec      one file per outside thing
-              launch-files host-exec host-state
-core/         types errors wait turn …  providers/    pure functions and data
+faces/        cli  mcp  verbs  verb-help …             what a person or an agent calls
+operations/   spawn/  send/  wait/  views/  cleanup/   one folder per thing umbel does
+              run/  hosts/
+adapters/     state/  hooks/  tmux  git  procs …       one module per outside thing
+core/         session  wait  errors …  providers/      pure functions and data
 ```
 
 An import may only point down, and core and operations never touch a file, a process
@@ -50,16 +50,32 @@ or the network themselves. `test/unit/layers.test.ts` holds both. Operations get
 adapters as a parameter (`operations/deps.ts`), which is what lets a test pass its
 own.
 
+`operations/` is one folder for each part of a worker's life:
+
+| Folder | Holds |
+|---|---|
+| `spawn/` | `plan` decides how a worker will run and refuses what cannot be done. `spawn` starts it, and undoes a start that fails |
+| `send/` | typing a prompt, and the proof that the worker took it |
+| `wait/` | `wait` is the loop. Each reason it can end for has a file: `input`, `death`, `failure`, `idle`, `handback` |
+| `views/` | the verbs that only look: `read`, `actions`, `diff`, `capture`, `logs`, `status` |
+| `cleanup/` | `kill`, and the sweep `prune` |
+| `run/` | one turn from start to end (`turn`), which `-p` and a workflow's steps are made of |
+| `hosts/` | the same verbs on another machine |
+
+What two folders share stands beside them in `operations/`. Everything under the state
+root is read and written by `adapters/state/`, one file for each kind of record.
+
 Where to look:
 
 | Question | File |
 |---|---|
 | What fields does a verb take? | `faces/verbs.ts`, one zod schema per verb, used by argv and MCP |
+| What can a caller ask of a worker? | `core/worker-options.ts`, for spawn, `-p`, a workflow, MCP and a host alike |
 | What does `--help` say? | `faces/verb-help.ts` |
-| When is a wait over? | `operations/wait.ts`, with `wait-input`, `wait-idle` and `wait-death` |
+| When is a wait over? | `operations/wait/wait.ts`, with a file for each reason |
 | Which exit code? | `core/wait-reasons.ts` for waits, `core/errors.ts` for the rest |
 | What does a provider have to answer? | `core/providers/types.ts` |
-| What do the hooks write? | the scripts in `adapters/hooks/`, `adapters/fs-state.ts` for the files |
+| What do the hooks write? | the scripts in `adapters/hooks/`, `adapters/state/events.ts` for the files |
 
 ## State on disk
 
@@ -112,7 +128,7 @@ since the tmux server's name comes from it. A second spelling of the same folder
 would look for the workers on a server that has none.
 
 **Claims.** umbel processes share no lock, so what only one may do to a worker at a
-time is held by a file that names the process (`adapters/claims.ts`). It is free again
+time is held by a file that names the process (`adapters/state/claims.ts`). It is free again
 when that process is gone or ten minutes have passed, because process ids are used
 again. A holder can lose its claim, and asks before each step that matters.
 
@@ -129,8 +145,9 @@ dialogs until the main screen is up. A CLI that opens on its sign-in screen is
 refused. A start that fails takes back everything it made, but keeps the record of a
 worker it could not end.
 
-**Send** holds a claim on the worker, so a second send waits for its turn. It types the prompt and returns once the worker has taken it. For a CLI whose
-hook reports a turn starting, that report is the proof. Otherwise send checks that
+**Send** holds a claim on the worker, so a second send waits for its turn. It types the
+prompt and returns once the worker has taken it. For a CLI whose hook reports a turn
+starting, that report is the proof. Otherwise send checks that
 the input box let go of the text, and presses Enter again a few times when it did
 not. When the worker is showing a dialog of numbered options, the answer must be
 one option's number, and send presses that key alone: an Enter after it would
@@ -219,14 +236,14 @@ and settles two seconds late at most, with the last screen seen alive.
 
 A worker can run on another machine. A host is a name and a command prefix that
 runs another umbel, such as
-`docker exec box umbel`. `operations/remote.ts` holds every verb
-with the local verb's signature and result, and runs each as one bounded
+`docker exec box umbel`. `operations/hosts/verbs.ts` holds every
+verb with the local verb's signature and result, and runs each as one bounded
 `<prefix> <verb> … --json`. An error on the host comes back as the same error class.
 The record of a session on a host is written before the host is asked for the worker,
 because an answer can be lost after the work was done. A wait that lost an answer asks
 the host for the worker's open question before it waits again.
 A face asks `verbsFor(name)` or `spawnOn(host)` and never branches on where the
-worker is. Nothing below `operations/` knows about hosts.
+worker is. Of the operations, only `hosts/` and `run/` know that hosts exist.
 
 ## Safety
 

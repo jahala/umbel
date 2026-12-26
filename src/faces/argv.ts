@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { UmbelUsageError } from '../core/errors.ts';
-import type { EnvValue } from '../core/types.ts';
+import type { EnvValue } from '../core/worker-options.ts';
 import { flagSpelling, type VerbFlagHelp, type VerbHelp } from './verb-help.ts';
 
 // ---------------------------------------------------------------------------
@@ -84,9 +84,9 @@ function readFlags(
     }
     // The next word is the value whatever it looks like, unless it is one of
     // this verb's own flags: `--repo --json` has forgotten its path.
-    const next = argv[i + 1];
-    const value = inline ?? (next !== undefined && !rows.has(next) ? next : undefined);
-    if (value === undefined || value === '') {
+    const next = argv[i + 1] ?? '';
+    const value = inline ?? (rows.has(next) ? '' : next);
+    if (value === '') {
       throw new UmbelUsageError(`${verb}: ${spelling} needs a value: ${spelling} ${row.arg}`);
     }
     if (inline === undefined) i++;

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { ClaudeProvider } from '../../src/core/providers/claude.ts';
 import { CodexProvider } from '../../src/core/providers/codex.ts';
 import { GeminiProvider } from '../../src/core/providers/gemini.ts';
-import { watchStartup } from '../../src/operations/startup.ts';
+import { watchStartup } from '../../src/operations/spawn/startup.ts';
 
 // ---------------------------------------------------------------------------
 // watchStartup drives the poll/dismiss loop with a scripted fake

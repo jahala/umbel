@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession, socketFor } from '../../src/adapters/tmux.ts';
 import { envExports } from '../../src/core/worker-env.ts';
-import { spawn } from '../../src/operations/spawn.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
 
 // ---------------------------------------------------------------------------
 // umbel#93: no secret on any argv umbel creates, and only what a worker needs

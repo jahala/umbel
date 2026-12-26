@@ -1,4 +1,6 @@
 import type { Env } from './env.ts';
+import { EnvRefUnresolvedError } from './errors.ts';
+import type { EnvValue } from './worker-options.ts';
 
 // ---------------------------------------------------------------------------
 // worker-env: what of the caller's environment a worker inherits (umbel#93)
@@ -94,4 +96,27 @@ export function composeWorkerEnv(from: {
     UMBEL_STATE: from.stateRoot,
     UMBEL_SESSION_ID: from.session,
   };
+}
+
+// Resolve {fromEnv} references against a source env (the umbel server's
+// process.env at the call site), returning a flat string env. PURE + total:
+// throws EnvRefUnresolvedError when a referenced source var is unset, so an
+// unresolved secret fails loudly instead of reaching the worker as "[object Object]".
+export function resolveEnvRefs(
+  spec: Record<string, EnvValue>,
+  source: Env,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(spec)) {
+    if (typeof value === 'string') {
+      out[key] = value;
+      continue;
+    }
+    const resolved = source[value.fromEnv];
+    if (resolved === undefined) {
+      throw new EnvRefUnresolvedError(key, value.fromEnv);
+    }
+    out[key] = resolved;
+  }
+  return out;
 }

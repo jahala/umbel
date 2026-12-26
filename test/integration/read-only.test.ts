@@ -6,10 +6,10 @@ import { join } from 'node:path';
 import { run } from '../../src/adapters/exec.ts';
 import { repoPaths } from '../../src/adapters/git.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
-import { read } from '../../src/operations/read.ts';
-import { send } from '../../src/operations/send.ts';
-import { type SpawnOpts, spawn } from '../../src/operations/spawn.ts';
-import { waitFor } from '../../src/operations/wait.ts';
+import { send } from '../../src/operations/send/send.ts';
+import { type SpawnOpts, spawn } from '../../src/operations/spawn/spawn.ts';
+import { read } from '../../src/operations/views/read.ts';
+import { waitFor } from '../../src/operations/wait/wait.ts';
 
 // A read-only worker on the real operating system (umbel#92). The fake CLI runs
 // one shell command as a tool call does, in a process of its own, and the

@@ -75,7 +75,7 @@ Eliminates the known hazard of umbel overwriting a user's `<cwd>/.codex/hooks.js
   `hooks.json` (content), `auth.json` (`symlinkTo` the user's CODEX_HOME), `config.toml`
   (`copyFrom` ifAbsent). No more `<cwd>/.codex/hooks.json`. spawn injects `stateDir`
   and `userCodexHome` (= `$CODEX_HOME ?? ~/.codex`).
-- **Reserved env** (`operations/spawn.ts`): the worker's `CODEX_HOME` is applied as
+- **Reserved env** (`operations/spawn/plan.ts`): the worker's `CODEX_HOME` is applied as
   reserved provider launch env (after operational + `--env`), so umbel always owns it
   — a stray `--env CODEX_HOME` can't silently re-break worktree hooks.
 - **Shared-infra semantics**: the files are set up idempotently and NOT removed on kill

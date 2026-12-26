@@ -1,10 +1,10 @@
 import { chmod, mkdir, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { shellQuote } from '../../core/confine.ts';
 import type { Env } from '../../core/env.ts';
 import type { HookScripts } from '../../core/providers/types.ts';
-import { stateDir } from '../fs-state.ts';
+import { shellQuote } from '../../core/shell.ts';
+import { stateDir } from '../state/index.ts';
 import bind from './bind.sh' with { type: 'text' };
 import launch from './launch.sh' with { type: 'text' };
 import lib from './lib.sh' with { type: 'text' };

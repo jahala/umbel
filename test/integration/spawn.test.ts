@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { SessionNotCreatedError, UmbelUsageError } from '../../src/core/errors.ts';
-import { spawn } from '../../src/operations/spawn.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
 import { listSessions } from '../support/tmux.ts';
 
 // ---------------------------------------------------------------------------
@@ -220,7 +220,7 @@ describe('spawn — cleanup on tmux failure', () => {
         killCalled = true;
       },
     };
-    const fsState = await import('../../src/adapters/fs-state.ts');
+    const fsState = await import('../../src/adapters/state/index.ts');
     const failingFs = {
       ...fsState,
       rmSession: async (_n: string, _env: Record<string, string | undefined>) => {
@@ -258,7 +258,7 @@ describe('spawn — cleanup on writeMeta failure', () => {
     let rmCalled = false;
 
     const tmuxAdapter = await import('../../src/adapters/tmux.ts');
-    const fsState = await import('../../src/adapters/fs-state.ts');
+    const fsState = await import('../../src/adapters/state/index.ts');
 
     const spyTmux = {
       ...tmuxAdapter,
@@ -314,7 +314,7 @@ describe('spawn — session verification', () => {
     let rmCalled = false;
 
     const tmuxAdapter = await import('../../src/adapters/tmux.ts');
-    const fsState = await import('../../src/adapters/fs-state.ts');
+    const fsState = await import('../../src/adapters/state/index.ts');
 
     // Reproduces the nohup/no-server case: `tmux new-session -d` exits 0 the
     // moment the server accepts the command, then nothing is there afterwards.

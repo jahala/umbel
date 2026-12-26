@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createSession, writeMeta } from '../../src/adapters/fs-state.ts';
-import { SessionSchema } from '../../src/core/types.ts';
-import { waitFor } from '../../src/operations/wait.ts';
+import { createSession, writeMeta } from '../../src/adapters/state/index.ts';
+import { SessionSchema } from '../../src/core/session.ts';
+import { waitFor } from '../../src/operations/wait/wait.ts';
 
 // ---------------------------------------------------------------------------
 // umbel#105: a worker that reaches its CLI's sign-in screen after spawn, for

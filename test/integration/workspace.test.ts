@@ -24,10 +24,10 @@ import { join } from 'node:path';
 import { run } from '../../src/adapters/exec.ts';
 import { workspace } from '../../src/adapters/git.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
-import type { Session } from '../../src/core/types.ts';
+import type { Session } from '../../src/core/session.ts';
 import { runCli } from '../../src/faces/cli.ts';
-import { spawn } from '../../src/operations/spawn.ts';
-import { status } from '../../src/operations/status.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
+import { status } from '../../src/operations/views/status.ts';
 import { socketOf } from '../support/test-run.ts';
 
 // ---------------------------------------------------------------------------
@@ -346,9 +346,9 @@ describe('git reads never disturb a commit in the worker tree', () => {
 // reads a dead worker's workspace, which says what it left behind.
 describe('status reads a workspace only where it will be shown', () => {
   test('a dead session: not for the live listing, yes for --all and by name', async () => {
-    const { createSession, writeMeta } = await import('../../src/adapters/fs-state.ts');
+    const { createSession, writeMeta } = await import('../../src/adapters/state/index.ts');
     const git = await import('../../src/adapters/git.ts');
-    const { SessionSchema } = await import('../../src/core/types.ts');
+    const { SessionSchema } = await import('../../src/core/session.ts');
     const root = await mkdtemp(join(tmpdir(), 'umbel-ws-dead-'));
     try {
       const env = {

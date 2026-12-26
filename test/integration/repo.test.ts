@@ -18,10 +18,10 @@ import { basename, join } from 'node:path';
 import { run } from '../../src/adapters/exec.ts';
 import { repoRoot } from '../../src/adapters/git.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
-import type { Session } from '../../src/core/types.ts';
+import type { Session } from '../../src/core/session.ts';
 import { runCli } from '../../src/faces/cli.ts';
-import { spawn } from '../../src/operations/spawn.ts';
-import { status } from '../../src/operations/status.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
+import { status } from '../../src/operations/views/status.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation

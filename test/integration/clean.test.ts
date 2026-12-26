@@ -2,12 +2,12 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { listSessionNames } from '../../src/adapters/fs-state.ts';
+import { listSessionNames } from '../../src/adapters/state/index.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { UmbelUsageError } from '../../src/core/errors.ts';
-import { PROVIDERS } from '../../src/core/providers/registry.ts';
-import { spawn } from '../../src/operations/spawn.ts';
-import { status } from '../../src/operations/status.ts';
+import { ProviderNameSchema } from '../../src/core/session.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
+import { status } from '../../src/operations/views/status.ts';
 
 // A worker that is given none of the person's own instructions (umbel#210). What
 // claude makes of the flags is tried on the real one; see docs/providers.md.
@@ -28,7 +28,7 @@ afterEach(async () => {
 
 describe('spawn --clean', () => {
   // A worker that only seemed clean would spoil the result it was started for.
-  test.each(Object.keys(PROVIDERS).filter((name) => name !== 'claude'))(
+  test.each(ProviderNameSchema.options.filter((name) => name !== 'claude'))(
     'is refused for %s, before anything is made',
     async (provider) => {
       const wanted = spawn({ name: 'clean', cwd: state, provider, clean: true, env });

@@ -3,11 +3,11 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { kill } from '../../src/operations/kill.ts';
-import { read } from '../../src/operations/read.ts';
-import { send } from '../../src/operations/send.ts';
-import { spawn } from '../../src/operations/spawn.ts';
-import { waitFor } from '../../src/operations/wait.ts';
+import { kill } from '../../src/operations/cleanup/kill.ts';
+import { send } from '../../src/operations/send/send.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
+import { read } from '../../src/operations/views/read.ts';
+import { waitFor } from '../../src/operations/wait/wait.ts';
 
 // A gemini worker from start to answer, over a fake in the recorded shape of
 // 0.46.0: hooks only from the file umbel points it at, and its own records.

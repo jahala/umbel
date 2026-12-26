@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
 import plugin from '../../src/core/providers/opencode-plugin.js' with { type: 'text' };
-import { spawn } from '../../src/operations/spawn.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
 
 const RUN_ID = randomBytes(4).toString('hex');
 const FAKE_OPENCODE = join(import.meta.dir, '../fixtures/fake-opencode.sh');
