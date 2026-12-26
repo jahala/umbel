@@ -4,7 +4,12 @@ import { UmbelUsageError } from '../core/errors.ts';
 import type { Deps } from './deps.ts';
 import { defaultDeps } from './deps.ts';
 import { kill } from './kill.ts';
-import { type PrunedTranscript, pruneRuns, pruneTranscripts } from './prune-stores.ts';
+import {
+  type PrunedTranscript,
+  pruneRuns,
+  pruneTranscripts,
+  type RefusedTranscript,
+} from './prune-stores.ts';
 import {
   checkSelection,
   resolveWantedRepo,
@@ -47,6 +52,8 @@ export interface PruneResult {
   runs: string[];
   // Transcripts deleted, with `transcripts`.
   transcripts: PrunedTranscript[];
+  // Transcripts the provider would not delete, which are still there.
+  refused: RefusedTranscript[];
 }
 
 // ---------------------------------------------------------------------------
@@ -133,11 +140,11 @@ export async function prune(opts: PruneOpts): Promise<PruneResult> {
   }
 
   const runs = selecting ? [] : await pruneRuns(d, env, { cutoff, dryRun });
-  const transcripts =
+  const { transcripts, refused } =
     opts.transcripts === true && cutoff !== undefined
       ? await pruneTranscripts(d, env, { cutoff, dryRun, bin: opts.bin, gone: removed })
-      : [];
-  return { removed, kept, live, notFound, runs, transcripts };
+      : { transcripts: [], refused: [] };
+  return { removed, kept, live, notFound, runs, transcripts, refused };
 }
 
 // Every session umbel has a state directory for: the candidates a selector

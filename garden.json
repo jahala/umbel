@@ -4,9 +4,11 @@
   "kind": ["conductor", "channel"],
   "version": "0.1.0",
   "install": {
-    "git": {
-      "url": "https://github.com/jahala/umbel",
-      "rev": "6ab6ac2bb5054bace3dd60a7f13b7345bc070035"
+    "binaries": {
+      "aarch64-apple-darwin": "https://github.com/jahala/umbel/releases/download/v0.1.0/umbel-darwin-arm64.tar.gz",
+      "x86_64-apple-darwin": "https://github.com/jahala/umbel/releases/download/v0.1.0/umbel-darwin-x64.tar.gz",
+      "aarch64-unknown-linux-gnu": "https://github.com/jahala/umbel/releases/download/v0.1.0/umbel-linux-arm64.tar.gz",
+      "x86_64-unknown-linux-gnu": "https://github.com/jahala/umbel/releases/download/v0.1.0/umbel-linux-x64.tar.gz"
     }
   },
   "faces": {
