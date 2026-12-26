@@ -9,6 +9,19 @@ import { mcpClient } from '../support/mcp.ts';
 const CHARS_PER_TOKEN = 4;
 const TOKEN_BUDGET = 900;
 
+// What it installs is the release of the version it states (umbel#215).
+test('garden.json installs the archives of its own version, one for each target', () => {
+  const downloads = `https://github.com/jahala/umbel/releases/download/v${pkg.version}`;
+  expect(garden.install).toEqual({
+    binaries: {
+      'aarch64-apple-darwin': `${downloads}/umbel-darwin-arm64.tar.gz`,
+      'x86_64-apple-darwin': `${downloads}/umbel-darwin-x64.tar.gz`,
+      'aarch64-unknown-linux-gnu': `${downloads}/umbel-linux-arm64.tar.gz`,
+      'x86_64-unknown-linux-gnu': `${downloads}/umbel-linux-x64.tar.gz`,
+    },
+  });
+});
+
 test('garden.json states the version, the tools and their cost as they are', async () => {
   const client = await mcpClient({});
   const { tools } = await client.listTools();
