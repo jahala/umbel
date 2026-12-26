@@ -132,6 +132,7 @@ export async function planWorker(
     name,
     cwd,
     provider: provider.name,
+    bin: opts.bin,
     anonymous: opts.anonymous ?? opts.name === undefined,
     createdAt: Date.now(),
     repo,

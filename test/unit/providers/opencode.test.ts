@@ -206,14 +206,10 @@ describe('OpenCodeProvider.parseTranscript — newest message carries no text', 
 // ---------------------------------------------------------------------------
 
 describe('OpenCodeProvider.exportTranscript', () => {
-  test('returns ["opencode", "export", sessionId]', () => {
-    expect(OpenCodeProvider.exportTranscript?.('ses_x')).toEqual(['opencode', 'export', 'ses_x']);
-  });
-
-  test('uses the provided sessionId verbatim', () => {
+  test('asks the binary it is given for the session it is given', () => {
     const id = 'ses_18bd6934fffeUtJ410PvuGHVbo';
-    const result = OpenCodeProvider.exportTranscript?.(id);
-    expect(result).toEqual(['opencode', 'export', id]);
+    const asked = OpenCodeProvider.exportTranscript?.('/opt/opencode', id);
+    expect(asked).toEqual(['/opt/opencode', 'export', id]);
   });
 });
 

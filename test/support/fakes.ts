@@ -105,8 +105,8 @@ export async function trySpawnWorker(
   const caller = {
     ...at.env,
     UMBEL_CLAUDE_BIN: FAKE[provider],
-    // umbel itself runs `opencode export`, by its name.
-    ...(provider === 'opencode' ? { ...told, PATH: await pathWith(at, 'opencode') } : {}),
+    // umbel itself runs the fake for `opencode export`.
+    ...(provider === 'opencode' ? told : {}),
     ...env,
   };
   const settings = Object.entries(told);

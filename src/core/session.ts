@@ -37,6 +37,9 @@ export const SessionSchema = z.object({
   // cannot constrain to a Claude-only enum here.
   model: z.string().optional(),
   provider: ProviderNameSchema.default('claude'),
+  // The binary run in place of the provider's own. A CLI that keeps its transcripts
+  // to itself is asked for them by this one (umbel#228).
+  bin: z.string().optional(),
   // As asked for at the spawn, so `-p` can tell whether a session is the one its
   // caller describes.
   allowedTools: z.string().optional(),
