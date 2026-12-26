@@ -45,6 +45,8 @@ export function claudeSettings(opts: LaunchOptions): string {
       // opens and says what is asked. The Notification comes 6 s later and does
       // not (2.1.358).
       PermissionRequest: [run(hooks.notifyScriptPath, '')],
+      // In place of Stop, for a turn the provider refused.
+      StopFailure: [run(hooks.notifyScriptPath, '')],
       Notification: [
         run(hooks.notifyScriptPath, 'permission_prompt'),
         run(hooks.notifyScriptPath, 'idle_prompt'),

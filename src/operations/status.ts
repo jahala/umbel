@@ -140,7 +140,11 @@ async function describe(
         ? 'starting'
         : workerState(alive, needsInputReason, session, {
             ...marks,
-            stop: Math.max(marks.stop, worked.failedAt ?? 0),
+            stop: Math.max(
+              marks.stop,
+              worked.failedAt ?? 0,
+              input?.failed ? marks.notification : 0,
+            ),
           }),
     lastActivityAt: lastActivityAt > 0 ? lastActivityAt : undefined,
     reportedModel:

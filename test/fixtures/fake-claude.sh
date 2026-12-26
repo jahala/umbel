@@ -16,15 +16,12 @@
 #   FAKE_CLAUDE_PANE_MS   optional, ms to print a progress line to the pane every 500 ms,
 #                         and keeps printing until the turn's stop fires
 #   FAKE_CLAUDE_ERROR     optional, print this line to the pane at the start of a turn
-#   FAKE_CLAUDE_ERROR_FILE optional, a file: print its contents as the error line,
-#                         wrapped rows and all
-#   FAKE_CLAUDE_ERROR_MS  optional, ms into the turn the error line appears
-#   FAKE_CLAUDE_ERROR_IDLE optional, with an error line: fire the notify hook and
-#                         wait there, as claude does when the provider refuses the
-#                         turn: no stop for it, only the idle notification
-#   FAKE_CLAUDE_REFUSED   optional, a recorded transcript entry: the turn ends the
-#                         way that one did, with the refusal in its transcript and on
-#                         the pane, and no hook at all for the minute a real one waits
+#   FAKE_CLAUDE_REFUSED   optional, a recorded StopFailure payload: the turn ends the
+#                         way that one did, with the words on the pane, the hook,
+#                         and a second later (a minute on the real one) the idle
+#                         notification. No stop follows
+#   FAKE_CLAUDE_HELPER_REFUSED optional, a recorded StopFailure payload of a subagent:
+#                         its hook fires and the turn goes on
 #   FAKE_CLAUDE_EXIT_AT_START optional, exit with this status before printing or
 #                         writing anything — a binary that dies during startup
 #   FAKE_CLAUDE_DIE_MS    optional, ms into a turn the worker dies: it sleeps that
@@ -52,10 +49,6 @@
 #                         someone else (tmux records the same wait status)
 #   FAKE_CLAUDE_SIGN_IN   optional, a file: print it and wait there, as a CLI with no
 #                         credentials opens on its sign-in screen and stays on it
-#   FAKE_CLAUDE_LIMIT_FILE optional, a file: mid-turn the pane prints it and the
-#                         notify hook fires, as claude shows its usage-limit
-#                         dialog and waits there until killed
-#   FAKE_CLAUDE_LIMIT_MS  optional, ms into the turn the limit dialog appears
 #   FAKE_CLAUDE_NOTIFY_HOOK optional, exec this (notify.sh) when the dialog appears
 #   FAKE_CLAUDE_BACKGROUND_CMD optional, a shell command the worker starts once,
 #                         through `<shell> -c`, and leaves running across the turn
@@ -122,13 +115,6 @@ if [[ -n "${FAKE_CLAUDE_SIGN_IN:-}" ]]; then
   exec sleep 600
 fi
 
-ERROR_LINE="${FAKE_CLAUDE_ERROR:-}"
-if [[ -n "${FAKE_CLAUDE_ERROR_FILE:-}" ]]; then
-  ERROR_LINE="$(cat "$FAKE_CLAUDE_ERROR_FILE")"
-fi
-ERROR_MS="${FAKE_CLAUDE_ERROR_MS:-0}"
-ERROR_IDLE="${FAKE_CLAUDE_ERROR_IDLE:-}"
-
 DELAY="${FAKE_CLAUDE_DELAY:-0}"
 SUBAGENT_MS="${FAKE_CLAUDE_SUBAGENT_MS:-0}"
 HANG_MS="${FAKE_CLAUDE_HANG_MS:-0}"
@@ -187,8 +173,6 @@ NESTED_SESSION_ID="${FAKE_CLAUDE_NESTED_SESSION_ID:-nested-session}"
 NESTED_TRANSCRIPT="${FAKE_CLAUDE_NESTED_TRANSCRIPT:-}"
 POST_NESTED_MS="${FAKE_CLAUDE_POST_NESTED_MS:-0}"
 IGNORE_FIRST_ENTER="${FAKE_CLAUDE_IGNORE_FIRST_ENTER:-0}"
-LIMIT_FILE="${FAKE_CLAUDE_LIMIT_FILE:-}"
-LIMIT_MS="${FAKE_CLAUDE_LIMIT_MS:-0}"
 NOTIFY_HOOK="${FAKE_CLAUDE_NOTIFY_HOOK:-}"
 HOLD_ENTERS="${FAKE_CLAUDE_HOLD_ENTERS:-0}"
 ASK_TOOL="${FAKE_CLAUDE_ASK:-}"
@@ -213,10 +197,14 @@ done
 TURN_START_HOOK=''
 START_HOOK=''
 PERMISSION_HOOK=''
+FAILURE_HOOK=''
+IDLE_HOOK=''
 if [[ -n "$SETTINGS_JSON" ]]; then
   TURN_START_HOOK=$(printf '%s' "$SETTINGS_JSON" | jq -r '.hooks.UserPromptSubmit[0].hooks[0].command // empty' 2>/dev/null || true)
   START_HOOK=$(printf '%s' "$SETTINGS_JSON" | jq -r '.hooks.SessionStart[0].hooks[0].command // empty')
   PERMISSION_HOOK=$(printf '%s' "$SETTINGS_JSON" | jq -r '.hooks.PermissionRequest[0].hooks[0].command // empty')
+  FAILURE_HOOK=$(printf '%s' "$SETTINGS_JSON" | jq -r '.hooks.StopFailure[0].hooks[0].command // empty')
+  IDLE_HOOK=$(printf '%s' "$SETTINGS_JSON" | jq -r '.hooks.Notification[] | select(.matcher == "idle_prompt") | .hooks[0].command // empty')
 fi
 if [[ "${FAKE_CLAUDE_NO_START_EVENT:-}" == "1" ]]; then START_HOOK=''; fi
 
@@ -284,6 +272,11 @@ fire_turn_start() {
   fi
 }
 
+fire_failure() {
+  jq -c --arg id "$SESSION_ID" --arg path "$JSONL_FILE" '.session_id = $id | .transcript_path = $path' "$1" |
+    bash -c "${FAILURE_HOOK:-cat >/dev/null}"
+}
+
 write_turn() {
   local prompt="$1"
   local now
@@ -303,28 +296,18 @@ write_turn() {
     "$$" "$now" >> "$JSONL_FILE"
 
   if [[ -n "${FAKE_CLAUDE_REFUSED:-}" ]]; then
-    jq -c '.timestamp = (now | strftime("%Y-%m-%dT%H:%M:%S.999Z"))' "$FAKE_CLAUDE_REFUSED" >> "$JSONL_FILE"
-    jq -r '"  ⎿  " + .message.content[0].text' "$FAKE_CLAUDE_REFUSED"
+    jq -r '"  ⎿  " + .last_assistant_message' "$FAKE_CLAUDE_REFUSED"
+    fire_failure "$FAKE_CLAUDE_REFUSED"
+    sleep 1
+    printf '{"session_id":"%s","hook_event_name":"Notification","notification_type":"idle_prompt","message":"Claude is waiting for your input"}' \
+      "${SESSION_ID}" | bash -c "${IDLE_HOOK:-cat >/dev/null}"
     exec sleep 600
   fi
-
-  # A failed request: claude prints the provider's error line and, when the
-  # provider refuses the turn outright (out of credit), fires only the idle
-  # notification and waits there. No stop follows, so the turn looks like an
-  # idle worker unless the pane is read (umbel#129).
-  if [[ -n "$ERROR_LINE" ]]; then
-    if [[ "$ERROR_MS" -gt 0 ]]; then
-      sleep_ms "$ERROR_MS"
-    fi
-    echo "$ERROR_LINE"
-    if [[ -n "$ERROR_IDLE" ]]; then
-      if [[ -n "$NOTIFY_HOOK" && -x "$NOTIFY_HOOK" ]]; then
-        printf '{"session_id":"%s","hook_event_name":"Notification","notification_type":"idle_prompt","message":"Claude is waiting for your input"}' \
-          "${SESSION_ID}" | bash "$NOTIFY_HOOK"
-      fi
-      exec sleep 600
-    fi
+  if [[ -n "${FAKE_CLAUDE_HELPER_REFUSED:-}" ]]; then
+    fire_failure "$FAKE_CLAUDE_HELPER_REFUSED"
   fi
+
+  if [[ -n "${FAKE_CLAUDE_ERROR:-}" ]]; then echo "$FAKE_CLAUDE_ERROR"; fi
 
   # One dialog per tool, the next one up the moment the last is answered. A
   # dialog acts on a single key, as 2.1.358's does: a digit picks that option, an
@@ -349,20 +332,6 @@ write_turn() {
       kill "$reminder" 2>/dev/null || true
       printf '\033[2J\033[H%s answered: %s\n' "$tool" "${answer:-Enter}"
     done
-  fi
-
-  # The account's usage limit: claude prints the dialog and waits there, firing
-  # the Notification hook it uses for any other input wait (umbel#75).
-  if [[ -n "$LIMIT_FILE" ]]; then
-    if [[ "$LIMIT_MS" -gt 0 ]]; then
-      sleep_ms "$LIMIT_MS"
-    fi
-    cat "$LIMIT_FILE"
-    if [[ -n "$NOTIFY_HOOK" && -x "$NOTIFY_HOOK" ]]; then
-      printf '{"session_id":"%s","hook_event_name":"Notification","notification_type":"idle_prompt","message":"Claude is waiting for your input"}' \
-        "${SESSION_ID}" | bash "$NOTIFY_HOOK"
-    fi
-    exec sleep 600
   fi
 
   # A request goes out: real claude writes an api-request entry as it sends,

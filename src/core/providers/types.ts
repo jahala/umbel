@@ -170,12 +170,6 @@ export interface TranscriptReader {
   // all until the deadline. Omit when the format does not record a failure.
   turnFailure?(content: string): TurnFailure | undefined;
 
-  // Optional: how the newest turn was refused because the CLI has no valid sign-in,
-  // or undefined when it was not, or when a later one has started. PURE and total.
-  // `wait` settles `input` with the reason `sign-in`, since only a person can put
-  // it right. For a CLI that opens as usual and says so only then (umbel#204).
-  signInRefusal?(content: string): TurnFailure | undefined;
-
   // Optional: token usage of the newest COMPLETED turn. PURE and total. An open
   // turn, an unreadable transcript, or a format with no usage answers undefined
   // rather than a guess. `wait`'s stop result and `read --json` carry it when
@@ -251,18 +245,6 @@ export interface AgentProvider extends TranscriptReader {
   // no transcript path.
   exportTranscript?(sessionId: string): readonly string[];
 
-  // Optional: pane lines that mean the provider failed the turn and is sitting
-  // at its prompt (a 404 model, an overloaded API, an exhausted account). wait's
-  // idle net settles 'provider-error' when one shows in the pane's last lines
-  // and the pane then stays still; further output is a retry in progress. A
-  // provider that refuses the turn fires no stop, only its needs-input
-  // notification, so wait also reads these lines for its `input` message
-  // (umbel#129). Patterns are matched against one trimmed pane line, so a
-  // provider anchors its own error marker rather than a bare phrase a worker's
-  // reply can quote. Omit when unknown, and for a provider with turnFailure,
-  // whose transcript tells a retry from a turn that failed.
-  readonly errorMatch?: readonly RegExp[];
-
   // Optional: interactive startup dialogs this provider's TUI shows on first
   // launch in a fresh cwd (workspace-trust prompts, hook-review prompts).
   // spawn auto-dismisses them by watching the pane and sending each dialog's
@@ -282,13 +264,6 @@ export interface AgentProvider extends TranscriptReader {
   // refusal and wait's input message carry it, so an authentication failure is
   // not reported as "not signed in" with its cause dropped (umbel#166).
   signInCause?(pane: string): string | undefined;
-
-  // Optional: the CLI's usage-limit dialog, as a whole-line pattern (`^…$`, m
-  // flag) taken from the text the binary composes and its panes show. The
-  // dialog blocks the worker the same way an input prompt does, so a wait that
-  // settles `input` while it is on the pane reports the dialog's own line,
-  // reset time included (umbel#75). Absent for a CLI that has none.
-  readonly limitMatch?: RegExp;
 
   // Optional: a marker that the main UI has rendered (past all dialogs). Lets
   // spawn stop polling early when the cwd is already trusted (no dialogs

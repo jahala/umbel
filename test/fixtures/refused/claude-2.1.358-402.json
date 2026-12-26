@@ -1,0 +1,12 @@
+{
+  "session_id": "recorded",
+  "transcript_path": "/recorded.jsonl",
+  "cwd": "/recorded",
+  "prompt_id": "f094098b-5300-4156-a774-96869f29c6fd",
+  "effort": { "level": "high" },
+  "model": "claude-opus-5",
+  "context_window": { "context_window_size": 1000000 },
+  "hook_event_name": "StopFailure",
+  "error": "unknown",
+  "last_assistant_message": "API Error: 402 Insufficient Balance"
+}

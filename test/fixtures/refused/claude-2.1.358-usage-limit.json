@@ -1,0 +1,12 @@
+{
+  "session_id": "recorded",
+  "transcript_path": "/recorded.jsonl",
+  "cwd": "/recorded",
+  "prompt_id": "5b219669-e7ff-469a-b1b4-fd1afc0be650",
+  "effort": { "level": "medium" },
+  "model": "claude-sonnet-5-6",
+  "context_window": { "context_window_size": 1000000 },
+  "hook_event_name": "StopFailure",
+  "error": "rate_limit",
+  "last_assistant_message": "You've hit your limit · resets 7:35pm (Europe/Oslo)"
+}

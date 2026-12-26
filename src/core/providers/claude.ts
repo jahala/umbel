@@ -73,16 +73,6 @@ export const ClaudeProvider: AgentProvider = {
   busyMatch: /esc to interrupt/,
   optionDialog: /^\s*❯ \d+\. /m,
 
-  // Claude Code prints "⏺ API Error: <status> ..." when a request fails
-  // (jahala/umbel#67); it retries on its own, so only a still pane settles. A
-  // provider that refuses the turn outright (out of credit: "⏺ API Error: 402
-  // Insufficient Balance", seen on a DeepSeek-backed worker on 2026-10-22) fires
-  // no Stop, only the idle notification, so `wait` also reads this line for its
-  // `input` message (umbel#129). Anchored to the marker: a worker's own reply or
-  // diff can carry the same words, but not behind the CLI's message marker on
-  // its own line.
-  errorMatch: [/^⏺\s*API Error:/m],
-
   // Matched on the HIGHLIGHTED line (❯) rather than the dialog's prose, because
   // the right keys depend on where the cursor actually sits. Claude Code 2.1.261
   // defaults the trust prompt to "No, exit", and a bare Enter there exits the
@@ -105,16 +95,6 @@ export const ClaudeProvider: AgentProvider = {
   // and then its login menu; either means a person must run claude once here.
   signInMatch:
     /^\s*(?:Select login method:|Choose the text style that looks best with your terminal)\s*$/m,
-  // Hitting the account's usage limit opens a dialog and waits there, firing the
-  // same Notification as an input prompt, so a wait could not tell a quota from
-  // a question. The binary (2.1.308) composes the line as `You've hit your
-  // <limit> · resets <time>`; the limits are session, weekly, Opus, Sonnet,
-  // Fable and usage credit. Each further ` · ` segment is a hint the binary
-  // appends. `You've used <n>% of your <limit>` is a warning shown while the
-  // worker keeps working (status reports it as quota), so it is not matched.
-  // Whole-line, like signInMatch: a worker's own output can quote the words.
-  limitMatch:
-    /^\s*You've hit your (?:session|weekly|Opus|Sonnet|Fable|usage credit) limit(?: · [^·\n]*)*\s*$/m,
 
   buildLaunch(opts): ProviderLaunchSpec {
     const args = ['--settings', claudeSettings(opts)];

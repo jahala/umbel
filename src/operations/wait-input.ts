@@ -1,9 +1,9 @@
-import { inputMessage } from '../core/idle.ts';
 import { classifyNotification } from '../core/notification.ts';
 import type { AgentProvider } from '../core/providers/types.ts';
 import { matchedLine, signInCauseNote } from '../core/startup-dialogs.ts';
 import { notificationBaseline } from '../core/turn.ts';
 import { readTurnMarks } from './turn-marks.ts';
+import { failedTurn } from './wait-failure.ts';
 import type { WaitResult } from './wait-result.ts';
 import { snapshot, type Worker } from './worker.ts';
 
@@ -11,7 +11,9 @@ import { snapshot, type Worker } from './worker.ts';
 // wait to its deadline. Its notification hook writes a line instead. The
 // returned look settles `input` on one that is newer than the wait's baseline,
 // which reaches back to a prompt raised before the wait began and not yet
-// reported to any caller.
+// reported to any caller. A turn claude's provider refused comes the same way, and
+// settles `provider-error` when trying again may work. That one stands for every
+// later wait, until a new prompt.
 export async function inputWatch(worker: Worker): Promise<() => Promise<WaitResult | undefined>> {
   const { name, provider, d, env } = worker;
   const [marks, reported] = await Promise.all([
@@ -25,21 +27,18 @@ export async function inputWatch(worker: Worker): Promise<() => Promise<WaitResu
     if (notifiedAt <= baseline) return undefined;
     baseline = notifiedAt;
     const asked = classifyNotification(await d.fs.readEvent(name, 'notification', env));
+    if (asked.failed === true) return await failedTurn(worker, asked);
     // Informational: a sign-in that succeeded, an elicitation that completed.
     if (asked.reason === null) return undefined;
 
     const paneSnapshot = await snapshot(worker);
-    // A usage limit and a refused turn fire the same notification as a question,
-    // and the caller needs the limit's reset time or the error, not "waiting for
-    // your input" (umbel#75, umbel#129). Read from the screen alone: an earlier
-    // one stays in scrollback and must not label a later question.
-    const screen = await d.tmux.capturePane(name, 0, env).catch(() => '');
     await d.fs.markInputReported(name, notifiedAt, env).catch(() => undefined);
+    if (asked.reason === 'sign-in') return signedOut(provider, asked.message ?? '', paneSnapshot);
     return {
       stopped: false,
       reason: 'input',
       inputReason: asked.reason,
-      message: inputMessage(screen, provider, asked.message),
+      message: asked.message,
       paneSnapshot,
     };
   };
@@ -56,7 +55,7 @@ export function signInResult(worker: Worker, pane: string | undefined): WaitResu
   return signedOut(provider, line, pane, provider.signInCause?.(pane));
 }
 
-export function signedOut(
+function signedOut(
   provider: AgentProvider,
   line: string,
   paneSnapshot: string | undefined,

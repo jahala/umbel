@@ -1,9 +1,4 @@
-import {
-  formatIdleMessage,
-  type IdleSource,
-  matchProviderError,
-  stillForMs,
-} from '../core/idle.ts';
+import { formatIdleMessage, type IdleSource, stillForMs } from '../core/idle.ts';
 import { transcriptPath } from './transcript.ts';
 import type { WaitResult } from './wait-result.ts';
 import type { Worker } from './worker.ts';
@@ -14,13 +9,10 @@ const PANE_LINES = 50;
 // the events directory (every hook lands there) and the transcript, with a
 // claude worker's subagent transcripts, since a subagent can work for minutes
 // behind a silent pane. A source umbel cannot find contributes no time, and the
-// message names it unresolved. It settles `provider-error` much sooner when the
-// pane holds still on the provider's own error line.
+// message names it unresolved.
 export function idleWatch(worker: Worker, idleMs: number): () => Promise<WaitResult | undefined> {
   const { name, provider, d, env } = worker;
   const everyMs = Math.max(250, Math.min(2000, Math.floor(idleMs / 4)));
-  // Long enough to tell a dead end from a retry printing on.
-  const errorGraceMs = Math.min(idleMs, Math.max(2 * everyMs, 3000));
   // The pane carries no time of its own: its last change is when this wait first
   // saw its current text.
   let lastPane: string | undefined;
@@ -56,11 +48,6 @@ export function idleWatch(worker: Worker, idleMs: number): () => Promise<WaitRes
     if (pane !== lastPane) {
       lastPane = pane;
       paneChangedAt = now;
-    }
-
-    const errorLine = matchProviderError(pane, provider.errorMatch ?? []);
-    if (errorLine !== undefined && now - paneChangedAt >= errorGraceMs) {
-      return { stopped: false, reason: 'provider-error', message: errorLine, paneSnapshot: pane };
     }
 
     const transcript = await transcriptPath(name, d, env);

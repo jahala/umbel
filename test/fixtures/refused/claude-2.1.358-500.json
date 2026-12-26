@@ -1,0 +1,12 @@
+{
+  "session_id": "recorded",
+  "transcript_path": "/recorded.jsonl",
+  "cwd": "/recorded",
+  "prompt_id": "bb111693-8b2d-4aad-a2a9-0437caf858af",
+  "effort": { "level": "medium" },
+  "model": "claude-opus-5-6",
+  "context_window": { "context_window_size": 1000000 },
+  "hook_event_name": "StopFailure",
+  "error": "server_error",
+  "last_assistant_message": "API Error: 500 Internal server error. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:8080)."
+}

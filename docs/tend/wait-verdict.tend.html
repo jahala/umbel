@@ -18,7 +18,7 @@ docs/architecture.md, "A worker's life". The CLIs' own hooks answer first, and t
 
 ## Tests
 - [x] (code) A wait settles stop, input, idle, dead or timeout by what happened to the worker · test/integration/wait.test.ts @b15b68e1647ae9 · by cli
-- [x] (code) claude's usage limit settles `input`, with the line that names the reset time · test/e2e/wait-limit.test.ts @499d7f420b756b · by cli
+- [x] (code) A turn claude's provider refused ends the wait at once in claude's own words: `input` when a person has to act (a usage limit, an empty account, a sign-in), `provider-error` when trying again may work, and a refused subagent ends nothing · test/e2e/refused-turn.test.ts @b3c8fa2d69debf · by cli
 - [x] (code) A turn that codex's provider refused settles `provider-error` at once with its reason, and the next turn is judged on its own · test/e2e/wait-failed-turn.test.ts @6a207c7bcdb999 · by cli
 - [x] (code) opencode's stop for a turn its provider refused settles `provider-error`, not `stop` · test/e2e/opencode-turn-end.test.ts @ff251073264a29 · by cli
 - [x] (code) Each reason has its own exit code, the one the contract names · test/unit/runner-contract.test.ts @e254f2c18d8cd3 · by cli
@@ -26,7 +26,6 @@ docs/architecture.md, "A worker's life". The CLIs' own hooks answer first, and t
 - [x] (code) A worker that sits on a sign-in screen settles `input` · test/e2e/wait-sign-in.test.ts @a836a74ca2057f · by cli
 - [x] (code) A permission prompt settles `input` as it opens, says what it would do, and one answer answers one dialog · test/e2e/answer-permission.test.ts @4d4a85c711ccfe · by cli
 - [x] (code) A stop says which commands the worker left running · test/e2e/background-commands.test.ts @b8d7bd8d5f3a8e · by cli
-- [x] (code) A claude that is not signed in ends the wait in its own words, as a sign-in and never as a question · test/e2e/signed-out-worker.test.ts @a7b5461b5c8e33 · by cli
 
 ## Needs #send-and-read
 

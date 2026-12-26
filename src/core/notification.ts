@@ -1,4 +1,5 @@
 import { type Json, obj, parseObject, str } from './json.ts';
+import { type RefusedTurn, refusedTurn } from './refused-turn.ts';
 
 // Classify a worker's latest needs-input notification.
 //
@@ -8,7 +9,8 @@ import { type Json, obj, parseObject, str } from './json.ts';
 // the orchestrator can branch on, so `needsInput:true` is no longer ambiguous
 // between "blocked on a permission prompt" and "done and idling".
 
-// 'sign-in' comes from the pane, not a hook: the CLI is on its sign-in screen.
+// 'sign-in' comes from the CLI's sign-in screen, or from a turn refused for want of
+// one.
 export type NeedsInputReason = 'permission' | 'idle' | 'question' | 'sign-in';
 
 export interface NotificationClassification {
@@ -20,6 +22,9 @@ export interface NotificationClassification {
   // Absent when unknown.
   tool?: string;
   message?: string;
+  // The turn is over because the provider refused it, and trying again may work.
+  // Nobody is asked for anything, so there is no reason.
+  failed?: true;
 }
 
 // notification_type values that are informational, not a worker awaiting input.
@@ -33,6 +38,8 @@ const NON_BLOCKING: ReadonlySet<string> = new Set([
 export function classifyNotification(jsonlContent: string): NotificationClassification {
   const latest = parseObject(jsonlContent.trimEnd().split('\n').at(-1) ?? '');
   if (latest === undefined) return { reason: null };
+
+  if (latest.hook_event_name === 'StopFailure') return classifyRefusal(refusedTurn(latest));
 
   const type = str(latest.notification_type);
   const message = str(latest.message);
@@ -51,6 +58,13 @@ export function classifyNotification(jsonlContent: string): NotificationClassifi
   // unrecognized event, which we surface conservatively rather than hide.
   const tool = toolIn(latest, message);
   return { reason: 'permission', tool, message: message ?? wish(tool, obj(latest.tool_input)) };
+}
+
+// A worker that needs its account seen to sits at its prompt, so it reads `idle`,
+// as it does whenever the text it shows is no question.
+function classifyRefusal({ needs, message }: RefusedTurn): NotificationClassification {
+  if (needs === 'retry') return { reason: null, failed: true, message };
+  return { reason: needs === 'sign-in' ? 'sign-in' : 'idle', message };
 }
 
 // What the tool would do, where its input says so in one field.
