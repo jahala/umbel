@@ -93,8 +93,13 @@ needs a reason in the commit.
 
 ## Release
 
-Push a tag `vX.Y.Z` that matches `package.json`. `release.yml` builds the four
-binaries and attaches them. No version has been released yet.
+1. A pull request sets the version in `package.json` and `garden.json`.
+2. Once it is merged and `master` is green, push a tag `vX.Y.Z` on it. `release.yml`
+   builds the four binaries, starts each on a machine of its own kind, and publishes
+   them only if all four start.
+3. `gh release download vX.Y.Z -p SHA256SUMS -O - | bun run scripts/formula.ts` prints
+   the formula. Commit it as `Formula/umbel.rb` in jahala/homebrew-tap, then try
+   `brew install jahala/tap/umbel`.
 
 ## Where each agreement lives
 
