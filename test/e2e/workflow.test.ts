@@ -101,7 +101,7 @@ describe('workflow', () => {
       'workers:\n  a: { cwd: "/", readOnly: true }\nsteps:\n  - { run: a, prompt: hi }\n',
     );
     const { failedStep } = await runWorkflow(makeWorkflowOpts(env, file));
-    expect(failedStep?.reason).toMatch(/read-only/);
+    expect(failedStep?.error.message).toMatch(/read-only/);
   });
 
   test('clean asks for a clean worker', async () => {
@@ -112,7 +112,7 @@ describe('workflow', () => {
       'workers:\n  a: { cwd: ".", provider: codex, clean: true }\nsteps:\n  - { run: a, prompt: hi }\n',
     );
     const { failedStep } = await runWorkflow(makeWorkflowOpts(env, file));
-    expect(failedStep?.reason).toMatch(/--clean is not supported/);
+    expect(failedStep?.error.message).toMatch(/--clean is not supported/);
   });
 
   test('two-step sequential workflow (needs) runs step1 then step2', async () => {

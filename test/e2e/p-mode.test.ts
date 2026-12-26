@@ -66,6 +66,31 @@ function makeOpts(
 describe('p-mode', () => {
   // The option is a promise about the worker that answers, and one started
   // without it was never held to it (umbel#92).
+  // It answered from the session there was, in another folder or by another CLI,
+  // and exited 0.
+  test('continues a session only as it was started', async () => {
+    const env = await setup();
+    const cwd = import.meta.dir;
+    const name = sessionName('asis');
+    CREATED.push(name);
+    await runP(makeOpts(env, cwd, { name, model: 'sonnet' }));
+    for (const [asked, flag] of [
+      [{ cwd: tmpDir }, '--cwd'],
+      [{ provider: 'codex' }, '--provider'],
+      [{ model: 'opus' }, '--model'],
+      [{ unattended: true }, '--unattended'],
+      [{ allowedTools: 'Read' }, '--allowed-tools'],
+      [{ permissionMode: 'plan' }, '--permission-mode'],
+    ] as const) {
+      await expect(runP(makeOpts(env, cwd, { name, ...asked }))).rejects.toThrow(flag);
+    }
+    // The same call again goes through, and so does one that asks for nothing.
+    const again = await runP(makeOpts(env, cwd, { name, model: 'sonnet', prompt: 'again' }));
+    expect(again.text).toContain('Response to: again');
+    const bare = await runP({ prompt: 'bare', resume: name, env });
+    expect(bare.text).toContain('Response to: bare');
+  }, 30_000);
+
   test('--read-only starts a read-only worker, and refuses to continue one that is not', async () => {
     const env = await setup();
     const cwd = import.meta.dir;
@@ -74,7 +99,7 @@ describe('p-mode', () => {
     CREATED.push(writer, reader);
     await runP(makeOpts(env, cwd, { name: writer }));
     await expect(runP(makeOpts(env, cwd, { name: writer, readOnly: true }))).rejects.toThrow(
-      /not read-only/,
+      /started without --read-only/,
     );
     for (const prompt of ['first', 'second']) {
       const { text } = await runP(makeOpts(env, cwd, { name: reader, readOnly: true, prompt }));
@@ -90,7 +115,7 @@ describe('p-mode', () => {
     CREATED.push(usual, clean);
     await runP(makeOpts(env, cwd, { name: usual }));
     await expect(runP(makeOpts(env, cwd, { name: usual, clean: true }))).rejects.toThrow(
-      /not clean/,
+      /started without --clean/,
     );
     for (const prompt of ['first', 'second']) {
       const { text } = await runP(makeOpts(env, cwd, { name: clean, clean: true, prompt }));

@@ -94,6 +94,35 @@ describe('unifiedDiff', () => {
     expect(out).not.toContain(' four');
   });
 
+  test('changes further apart than their context get a hunk each, with their own line numbers', () => {
+    const a = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`);
+    const b = a.map((line, i) => (i === 1 ? 'two' : line)).filter((_, i) => i !== 17);
+    expect(unifiedDiff(a.join('\n'), b.join('\n'), { contextLines: 1 })).toBe(
+      [
+        '--- a/a',
+        '+++ b/b',
+        '@@ -1,3 +1,3 @@',
+        ' line 1',
+        '-line 2',
+        '+two',
+        ' line 3',
+        '@@ -17,3 +17,2 @@',
+        ' line 17',
+        '-line 18',
+        ' line 19',
+      ].join('\n'),
+    );
+  });
+
+  // It took 9 s and 1.7 GB for 3000 lines.
+  test('two long texts with nothing in common', () => {
+    const text = (name: string): string =>
+      Array.from({ length: 20_000 }, (_, i) => `${name} ${i}`).join('\n');
+    const out = unifiedDiff(text('old'), text('new')).split('\n');
+    expect(out).toHaveLength(3 + 40_000);
+    expect(out[2]).toBe('@@ -1,20000 +1,20000 @@');
+  });
+
   test('completely different files yield interleaved del+add', () => {
     const out = unifiedDiff('a\nb\nc', 'x\ny\nz');
     expect(out).toContain('-a');

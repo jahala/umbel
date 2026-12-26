@@ -552,6 +552,16 @@ describe('an unreachable host', () => {
     expect(names).not.toContain(name);
     expect(listed.stderr).toContain("host 'flaky'");
 
+    // A kill still ends the workers it can reach, and says which it could not.
+    const near = `r${RUN_ID}near`;
+    await spawnWorker(localTarget(join(root, 'cwd-near')), near);
+    const killed = await runCli(['kill', '--json', name, near], env);
+    expect(killed.code).toBe(HOST_UNREACHABLE_EXIT);
+    expect(JSON.parse(killed.stdout)).toEqual([
+      { name, outcome: 'failed', error: expect.stringContaining('connection lost') },
+      { name: near, outcome: 'killed' },
+    ]);
+
     // A host that is gone for good cannot prune its own sessions, so rm
     // refuses until told to drop their records.
     expect((await runCli(['host', 'rm', 'flaky'], base)).code).toBe(2);

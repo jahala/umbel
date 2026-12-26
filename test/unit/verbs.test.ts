@@ -8,7 +8,7 @@
 import { describe, expect, test } from 'bun:test';
 import { parseDuration } from '../../src/core/duration.ts';
 import { UmbelUsageError } from '../../src/core/errors.ts';
-import { killRequest, VerbSchemas } from '../../src/faces/verbs.ts';
+import { killRequest, VerbSchemas, waitRequest } from '../../src/faces/verbs.ts';
 import { killMany } from '../../src/operations/kill.ts';
 
 // ---------------------------------------------------------------------------
@@ -144,6 +144,18 @@ describe('VerbSchemas.wait', () => {
     if (result.success) {
       expect(result.data.until).toBe('file');
       expect(result.data.file).toBe('/tmp/done');
+    }
+  });
+
+  // It waited for the turn instead, and said the file was there.
+  test('a file or a pattern needs its own until', () => {
+    for (const given of [
+      { file: '/tmp/done' },
+      { pattern: 'PASS' },
+      { until: 'file', file: '/tmp/done', pattern: 'PASS' },
+    ]) {
+      const args = VerbSchemas.wait.parse({ name: 'foo', ...given });
+      expect(() => waitRequest(args)).toThrow(UmbelUsageError);
     }
   });
 

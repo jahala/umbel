@@ -5,7 +5,7 @@ export class SessionNotFoundError extends Error {
   override name = 'SessionNotFoundError';
 
   constructor(public sessionName: string) {
-    super(`Session not found: ${sessionName}`);
+    super(`Session not found: ${sessionName}. umbel ls --all lists the ones there are.`);
   }
 }
 

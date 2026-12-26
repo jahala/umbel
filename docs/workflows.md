@@ -70,7 +70,7 @@ A worker's name has the form `^[a-z0-9][a-z0-9-]{0,62}$`.
 
 Steps whose needs are met run at the same time. A step that needs itself, directly or through others, is refused before any worker starts.
 
-Each step starts a fresh worker, sends its prompt, waits, reads the outputs and stops the worker. The first step to fail stops the others and ends the run with exit code 1. A failed step's record stays under `sessions/`, so `umbel logs` and `umbel read` can say why; `umbel prune` clears it.
+Each step starts a fresh worker, sends its prompt, waits, reads the outputs and stops the worker. The first step to fail stops the others and ends the run with its own exit code: 124 when the wait timed out, for example ([exit codes](cli-reference.md#exit-codes)). A failed step's record stays under `sessions/`, so `umbel logs` and `umbel read` can say why; `umbel prune` clears it.
 
 ## Wait conditions
 

@@ -38,7 +38,7 @@ window.tendMap = {
           "who": null,
           "evidence": "test/integration/cli-inproc.test.ts",
           "reads": [],
-          "state": "pass",
+          "state": "claimed",
           "stamp": "314139c00723d5",
           "principal": "cli"
         },
@@ -61,7 +61,7 @@ window.tendMap = {
           "evidence": "test/e2e/p-mode.test.ts",
           "reads": [],
           "state": "pass",
-          "stamp": "4b52172561e198",
+          "stamp": "4b521729e9c03b",
           "principal": "cli"
         }
       ],
@@ -86,13 +86,13 @@ window.tendMap = {
       ],
       "releases": null,
       "release": null,
-      "state": "done",
+      "state": "open",
       "proof": {
         "from": [
           "cli-face"
         ],
-        "pass": 3,
-        "claimed": 0,
+        "pass": 2,
+        "claimed": 1,
         "fail": 0,
         "human": 0,
         "open": 0
@@ -460,7 +460,7 @@ window.tendMap = {
           "who": null,
           "evidence": "test/unit/mcp-help.test.ts",
           "reads": [],
-          "state": "pass",
+          "state": "claimed",
           "stamp": "a66036523963a4",
           "principal": "cli"
         }
@@ -486,13 +486,13 @@ window.tendMap = {
       ],
       "releases": null,
       "release": null,
-      "state": "done",
+      "state": "open",
       "proof": {
         "from": [
           "mcp-face"
         ],
-        "pass": 4,
-        "claimed": 0,
+        "pass": 3,
+        "claimed": 1,
         "fail": 0,
         "human": 0,
         "open": 0
@@ -1567,8 +1567,8 @@ window.tendMap = {
           "mcp-face",
           "workflow-file"
         ],
-        "pass": 10,
-        "claimed": 0,
+        "pass": 8,
+        "claimed": 2,
         "fail": 0,
         "human": 0,
         "open": 0
@@ -1942,7 +1942,7 @@ window.tendMap = {
           "evidence": "test/e2e/host-contract.test.ts",
           "reads": [],
           "state": "pass",
-          "stamp": "ae117c0ebbbfb9",
+          "stamp": "ae117c05fb6840",
           "principal": "cli"
         },
         {
@@ -2054,7 +2054,7 @@ window.tendMap = {
           "evidence": "test/e2e/workflow.test.ts",
           "reads": [],
           "state": "pass",
-          "stamp": "c7f1e546b56f4f",
+          "stamp": "c7f1e547512ea1",
           "principal": "cli"
         },
         {

@@ -3,8 +3,48 @@
 // no runtime file I/O is needed, and content can be agent-curated (tighter
 // than human-facing docs/). Drift against docs/ is sanity-checked by tests.
 
+import type { WaitReason } from '../core/wait-reasons.ts';
+
 export const HELP_TOPICS = ['lifecycle', 'workflow', 'providers'] as const;
 type HelpTopic = (typeof HELP_TOPICS)[number];
+
+// What a caller does next, for every reason a wait can end with.
+const OUTCOMES: Record<WaitReason, string> = {
+  stop:
+    'turn complete; umbel_read the result. `runningCommands` lists any command the CLI still has ' +
+    'running in its pane (a background command the turn left behind): a stop is not a promise the ' +
+    "worktree is quiet. Empty when none. `usage` is the finished turn's tokens (inputTokens, " +
+    'outputTokens, cacheReadTokens, cacheWriteTokens, model), when the provider reports them; ' +
+    'absent for a provider or format that records none.',
+  file: 'the file you waited for exists.',
+  pattern: 'a line in the pane matched.',
+  input:
+    'the worker is BLOCKED on a prompt. `inputReason` is permission, question, idle or sign-in, ' +
+    'and `message` says what it wants, as in "Bash: npm install". Answer with umbel_send ("1", or ' +
+    "the option's number), then umbel_wait again. A worker with a QUESTION asks in its answer " +
+    'instead: reason stop, umbel_read, then umbel_send your reply. sign-in needs a person at the ' +
+    "machine. When claude's account is at its usage limit, `message` is claude's own line, reset " +
+    'time included: it is not a question, so re-queue the work for the reset instead of replying. ' +
+    'When its account is empty, `message` says so, as in "API Error: 402 Insufficient Balance": ' +
+    'fail or recast the work.',
+  'provider-error':
+    'the provider refused the turn, or it ended in an error; `message` is what the CLI said. The ' +
+    'worker is alive. For an overload or a dropped connection, umbel_send again later; otherwise ' +
+    'change the model or the prompt, or fail the work.',
+  idle:
+    'pane, events and transcript all stood still for idleTimeout. Pass idleTimeout: "3m" to enable ' +
+    'this net (off by default: a worker may run a long silent tool call). A model request still in ' +
+    'flight holds the net, so a slow provider is not idle. Inspect paneSnapshot, then re-wait, ' +
+    'nudge or kill.',
+  dead: 'the worker exited without finishing; `exitCode` and paneSnapshot say how. Respawn or fail.',
+  timeout: 'the deadline passed; paneSnapshot shows the pane as it stood.',
+  aborted: 'the wait was cancelled. The worker goes on.',
+};
+
+const outcomes = (): string =>
+  Object.entries(OUTCOMES)
+    .map(([reason, next]) => `- ${reason}: ${next}`)
+    .join('\n');
 
 const LIFECYCLE = `# umbel lifecycle
 
@@ -51,28 +91,8 @@ Every other tool follows the session to its host and answers as for a local work
 
 ## Wait outcomes (the \`reason\` field in the result)
 
-umbel_wait returns { reason, message?, paneSnapshot?, runningCommands?, usage? }. Branch on reason:
-  stop   → turn complete; umbel_read the result. \`runningCommands\` lists any command
-           the CLI still has running in its pane (a background command the turn left
-           behind): a stop is not a promise the worktree is quiet. Empty when none.
-           \`usage\` is the finished turn's tokens (inputTokens, outputTokens,
-           cacheReadTokens, cacheWriteTokens, model), when the provider reports them;
-           absent for a provider or format that records none.
-  input  → the worker is BLOCKED on a prompt (a permission ask, or idle). \`message\`
-           says what it wants, as in "Bash: npm install". Answer with umbel_send
-           ("1", or the option's number), then umbel_wait again. A worker with a
-           QUESTION asks in its answer instead: reason stop, umbel_read, then
-           umbel_send your reply. When claude's
-           account is at its usage limit, \`message\` is claude's own line, reset
-           time included: it is not a question, so re-queue the work for the reset
-           instead of replying. When its account is empty, \`message\` says so, as
-           in "API Error: 402 Insufficient Balance": fail or recast the work.
-  idle   → no pane activity for idleTimeout. Pass idleTimeout: "3m" to enable this
-           net (off by default — a worker may run a long silent tool call). A model
-           request still in flight holds the net, so a slow provider is not idle.
-           Inspect paneSnapshot, then re-wait / nudge / kill.
-  dead   → the worker exited without finishing. Respawn or fail.
-  timeout→ hard deadline hit; paneSnapshot shows the stuck pane.
+umbel_wait returns { reason, inputReason?, message?, exitCode?, paneSnapshot?, runningCommands?, usage? }. Branch on reason:
+${outcomes()}
 
 For poll-style control of a fleet, umbel_status carries needsInput + needsInputReason (permission/idle/question), runningCommands and workspace per worker — the same disambiguation without a blocking wait. workspace is the worker's branch, its commits since spawn, the changed and untracked counts now, and the diff stat since spawn, read from its cwd with no optional locks; null outside git. It also carries awaitingProviderSince (claude) when the worker has a model request out and unanswered: a slow provider, not a wedged worker. Tip: a worker reaching for a tool NOT in allowedTools wedges on a permission prompt (now surfaced as reason permission) — allowlist the project's MCP read-only tools at spawn to avoid it. (Write does not imply Edit.)
 

@@ -77,12 +77,12 @@ function cliEnv(): Env {
   return { UMBEL_STATE: process.env.UMBEL_STATE };
 }
 
-// Runs a fake CLI in place of whichever provider was asked for. Tests use it.
 const transcriptCount = (found: readonly { bytes: number }[]): string => {
   const megabytes = found.reduce((sum, { bytes }) => sum + bytes, 0) / 1e6;
   return `${found.length} transcripts (${megabytes.toFixed(1)} MB)`;
 };
 
+// Runs a fake CLI in place of whichever provider was asked for. Tests use it.
 const binOverride = (): string | undefined => process.env.UMBEL_CLAUDE_BIN;
 
 export async function runCli(argv: readonly string[]): Promise<number> {
@@ -105,7 +105,8 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     print(`umbel ${VERSION}\n`);
     return 0;
   }
-  const json = own.includes('--json');
+  const json =
+    own.includes('--json') || (pMode && /(^| )--output-format[ =]json( |$)/.test(own.join(' ')));
   try {
     if (pMode)
       return await pVerb(
@@ -121,6 +122,16 @@ export async function runCli(argv: readonly string[]): Promise<number> {
   return 2;
 }
 
+// Aborted by Ctrl-C, by a caller's time limit or by a terminal that closes, so a
+// command that started workers can end them first. A second one ends umbel at once.
+function cancelled(): AbortSignal {
+  const stop = new AbortController();
+  for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+    process.once(name, () => stop.abort());
+  }
+  return stop.signal;
+}
+
 // ---------------------------------------------------------------------------
 // -p
 // ---------------------------------------------------------------------------
@@ -129,7 +140,12 @@ async function pVerb(argv: readonly string[]): Promise<number> {
   const { args } = parseVerb('-p', P_HELP, PModeSchema, argv);
   const prompt = args.prompt ?? (process.stdin.isTTY ? '' : await Bun.stdin.text());
   if (prompt.trim() === '') throw new UmbelUsageError('-p: no prompt provided');
-  const result = await runP({ ...pModeRequest(args, prompt), env: cliEnv(), bin: binOverride() });
+  const result = await runP({
+    ...pModeRequest(args, prompt),
+    env: cliEnv(),
+    bin: binOverride(),
+    signal: cancelled(),
+  });
   if (args.outputFormat === 'json') printJson(result);
   else print(`${result.text}\n`);
   return 0;
@@ -225,12 +241,13 @@ const VERBS: Record<VerbName, (argv: readonly string[]) => Promise<number>> = {
 
   kill: verb('kill', async (args, json) => {
     const request = killRequest(args);
-    const results = await killEverywhere({ ...request, env: cliEnv() });
+    const { results, unreachable } = await killEverywhere({ ...request, env: cliEnv() });
     if (json) printJson(results);
     else if (results.length === 0) print(`no live sessions matched ${selectorLabel(request)}\n`);
     else for (const result of results) print(`${killLine(result)}\n`);
     // A name that was never a session is as much a miss as one that failed: the
     // caller asked for a fleet and did not get all of it.
+    if (unreachable.length > 0) return HOST_UNREACHABLE_EXIT_CODE;
     return results.some((r) => r.outcome === 'not-found' || r.outcome === 'failed') ? 1 : 0;
   }),
 
@@ -338,12 +355,17 @@ const VERBS: Record<VerbName, (argv: readonly string[]) => Promise<number>> = {
   }),
 
   run: verb('run', async ({ file }) => {
-    const result = await runWorkflow({ file, env: cliEnv(), bin: binOverride() });
-    if (result.failedStep !== undefined) {
-      note(`workflow failed at step '${result.failedStep.worker}': ${result.failedStep.reason}`);
-      return 1;
+    const { runId, failedStep } = await runWorkflow({
+      file,
+      env: cliEnv(),
+      bin: binOverride(),
+      signal: cancelled(),
+    });
+    if (failedStep !== undefined) {
+      note(`workflow failed at step '${failedStep.worker}': ${failedStep.error.message}`);
+      return errorExitCode(failedStep.error);
     }
-    print(`workflow completed: runId=${result.runId}\n`);
+    print(`workflow completed: runId=${runId}\n`);
     return 0;
   }),
 
@@ -414,20 +436,18 @@ function selectorLabel({ prefix, repo }: KillManyOpts): string {
 const FOLLOW_LOCAL_MS = 200;
 const FOLLOW_HOST_MS = 2000;
 
+// Until the person stops it, so it only ever ends as cancelled.
 async function followLogs(name: string): Promise<number> {
   const env = cliEnv();
+  const signal = cancelled();
   const verbs = await verbsFor(name, env);
   const everyMs = verbs.host === LOCAL_HOST ? FOLLOW_LOCAL_MS : FOLLOW_HOST_MS;
-  let stopped = false;
-  process.once('SIGINT', () => {
-    stopped = true;
-  });
   let seen = 0;
-  while (!stopped) {
+  while (!signal.aborted) {
     const log = await verbs.logs({ name, env });
     print(log.slice(seen));
     seen = Math.max(seen, log.length);
     await Bun.sleep(everyMs);
   }
-  return 0;
+  return WAIT_EXIT_CODES.aborted;
 }

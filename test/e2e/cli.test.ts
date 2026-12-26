@@ -306,6 +306,84 @@ describe('cli', () => {
     const reportedRow = shown.stdout.split('\n').find((line) => line.includes(reported));
     expect(reportedRow).toContain('claude-opus-5-5');
   }, 60_000);
+
+  // They went on working, and spending, after the person had given up.
+  test('Ctrl-C on -p and on run ends the workers they started', async () => {
+    const env = {
+      ...(await setup()),
+      UMBEL_CLAUDE_BIN: FAKE_CLAUDE,
+      FAKE_CLAUDE_JSONL_DIR: projectsDir,
+      FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
+      FAKE_CLAUDE_DELAY: '60000',
+    };
+    const fake = Object.keys(env).filter((name) => name.startsWith('FAKE_'));
+    const file = join(tmpDir, 'slow.yaml');
+    const workerEnv = JSON.stringify(Object.fromEntries(fake.map((k) => [k, { fromEnv: k }])));
+    await writeFile(
+      file,
+      `workers:\n  slow: { cwd: '.', env: ${workerEnv} }\nsteps:\n  - { run: slow, prompt: hi }\n`,
+    );
+    const states = async (): Promise<string[]> =>
+      (JSON.parse((await runCli(['ls', '--json'], env)).stdout) as Array<{ state: string }>).map(
+        (entry) => entry.state,
+      );
+    const commands = [
+      ['-p', 'hi', '--cwd', tmpDir, ...fake.flatMap((name) => ['--env', name])],
+      ['run', file],
+    ];
+    for (const args of commands) {
+      const proc = Bun.spawn(['bun', 'run', MAIN, ...args], {
+        stdin: 'ignore',
+        stdout: 'pipe',
+        stderr: 'pipe',
+        env: { ...process.env, ...env },
+      });
+      while (!(await states()).includes('busy')) await Bun.sleep(100);
+      proc.kill('SIGINT');
+      expect(await proc.exited).toBe(130);
+      expect(await states()).toEqual([]);
+    }
+  }, 60_000);
+
+  test('run ends with the code of the wait that failed', async () => {
+    const env = {
+      ...(await setup()),
+      UMBEL_CLAUDE_BIN: FAKE_CLAUDE,
+      FAKE_CLAUDE_JSONL_DIR: projectsDir,
+      FAKE_CLAUDE_DELAY: '60000',
+    };
+    const file = join(tmpDir, 'late.yaml');
+    await writeFile(
+      file,
+      "workers:\n  slow: { cwd: '.', env: { FAKE_CLAUDE_DELAY: '60000' } }\n" +
+        'steps:\n  - { run: slow, prompt: hi, wait: { any: [stop, { timeout: 1s }] } }\n',
+    );
+    const r = await runCli(['run', file], env);
+    expect(r.stderr).toContain("workflow failed at step 'slow'");
+    expect(r.code).toBe(124);
+  }, 30_000);
+
+  test('-p --output-format json reports an error as JSON', async () => {
+    const env = await setup();
+    const r = await runCli(['-p', 'hi', '--resume', 'nobody', '--output-format', 'json'], env);
+    expect(r.code).toBe(1);
+    expect(JSON.parse(r.stderr)).toMatchObject({ error: 'SessionNotFoundError' });
+  });
+
+  test('host refuses what an action does not take', async () => {
+    const env = await setup();
+    for (const args of [
+      ['ls', 'box'],
+      ['ls', '--force'],
+      ['add', 'box', '--json', '--command', 'true'],
+      ['rm', 'box', '--command', 'true'],
+    ]) {
+      const r = await runCli(['host', ...args], env);
+      expect(r.stderr).toContain(`host ${args[0]}`);
+      expect(r.code).toBe(2);
+    }
+  });
+
   // `umbel run` started its workflow with no environment, so the run and its
   // workers went under ~/.umbel whatever UMBEL_STATE said. HOME points into the
   // test's own folder, so even that failure stays inside it.
@@ -325,7 +403,7 @@ describe('cli', () => {
       ].join('\n'),
     );
     const r = await runCli(['run', file], { ...env, HOME: join(tmpDir, 'home') });
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(2);
     expect(readdirSync(join(tmpDir, 'workflows'))).toHaveLength(1);
   });
 

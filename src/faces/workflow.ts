@@ -24,7 +24,7 @@ export interface RunWorkflowOpts {
 export interface WorkflowRunResult {
   runId: string;
   status: 'completed' | 'failed';
-  failedStep?: { worker: string; reason: string };
+  failedStep?: { worker: string; error: Error };
   outputs: StepOutputs;
 }
 
@@ -88,7 +88,10 @@ async function runWave(
       try {
         await runStep(step, run, stop.signal);
       } catch (err) {
-        failed ??= { worker: step.run, reason: err instanceof Error ? err.message : String(err) };
+        failed ??= {
+          worker: step.run,
+          error: err instanceof Error ? err : new Error(String(err)),
+        };
         stop.abort();
       }
     }),
