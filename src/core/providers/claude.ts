@@ -40,6 +40,7 @@ export const ClaudeProvider: AgentProvider = {
   name: 'claude',
   supportsUnattended: true,
   supportsAllowedTools: true,
+  supportsClean: true,
   permissionModes: 'any',
   inheritEnv: [
     'ANTHROPIC_*',
@@ -115,6 +116,10 @@ export const ClaudeProvider: AgentProvider = {
 
   buildLaunch(opts): ProviderLaunchSpec {
     const args = ['--settings', claudeSettings(opts)];
+    // No user, project or local settings, which takes their CLAUDE.md files, skills
+    // and plugins along, and no MCP server but one named on this line. The hooks in
+    // --settings still run, which --bare and --safe-mode would stop.
+    if (opts.clean === true) args.push('--setting-sources', '', '--strict-mcp-config');
     if (opts.model !== undefined) {
       args.push('--model', opts.model);
     }

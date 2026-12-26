@@ -11,6 +11,7 @@ export const CodexProvider: AgentProvider = {
   name: 'codex',
   supportsUnattended: true,
   supportsAllowedTools: false,
+  supportsClean: false,
   permissionModes: ['bypassPermissions'],
   inheritEnv: ['OPENAI_*'],
 

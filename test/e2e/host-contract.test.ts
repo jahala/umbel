@@ -329,6 +329,16 @@ describe('a worker on an exec host answers as a local worker does', () => {
     });
   });
 
+  test('a clean spawn is clean on the host too', async () => {
+    const reader = hostTarget(join(root, 'cwd-r-clean'));
+    const { spawned } = await spawnWorker(
+      { ...reader, spawnFlags: [...reader.spawnFlags, '--clean'] },
+      `r${RUN_ID}clean`,
+    );
+    expect(spawned.code).toBe(0);
+    expect(spawned.json).toMatchObject({ session: { clean: true } });
+  });
+
   test('ls lists both hosts with a host field and a HOST column', async () => {
     const localName = `l${RUN_ID}ls`;
     const hostName = `r${RUN_ID}ls`;

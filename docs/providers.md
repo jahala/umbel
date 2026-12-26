@@ -25,6 +25,7 @@ fake under `test/fixtures/`, and record a real transcript to test against.
 | `--permission-mode` | any mode | `bypassPermissions` | refused | refused | refused |
 | `--allowed-tools` | yes | refused | refused | refused | refused |
 | `--read-only` | yes | yes | yes | yes | yes |
+| `--clean` | yes | refused | refused | refused | refused |
 | Last checked | 2.1.358 | 0.154.0 | 0.46.0, with a scripted model | 1.18.18 | 1.6.4 |
 
 ## Rules for every screen pattern

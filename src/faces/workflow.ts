@@ -131,6 +131,7 @@ async function runStep(step: WorkflowStep, run: Run, signal: AbortSignal): Promi
       permissionMode: worker.permissionMode,
       unattended: worker.unattended,
       readOnly: worker.readOnly,
+      clean: worker.clean,
       workerEnv: worker.env,
       bin: opts.bin,
       deps,

@@ -119,6 +119,9 @@ export interface LaunchOptions {
   // adapter maps it to its own escape; safety is external (a disposable
   // worktree, publishing through a gate), never the prompt.
   unattended?: boolean;
+  // Load none of what the person or the project set up for this CLI:
+  // instructions, memory, settings, skills, plugins, MCP servers (umbel#210).
+  clean?: boolean;
 }
 
 // Absolute paths of the scripts umbel installs (adapters/hooks.ts).
@@ -215,6 +218,7 @@ export interface AgentProvider extends TranscriptReader {
   // Which launch options reach this CLI. spawn refuses any other, rather than
   // drop it without a word.
   readonly supportsAllowedTools: boolean;
+  readonly supportsClean: boolean;
   readonly permissionModes: 'any' | readonly string[];
 
   buildLaunch(opts: LaunchOptions): ProviderLaunchSpec;

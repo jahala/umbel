@@ -7,6 +7,7 @@ export const AgyProvider: AgentProvider = {
   name: 'agy',
   supportsUnattended: true,
   supportsAllowedTools: false,
+  supportsClean: false,
   permissionModes: [],
 
   // Informational: agy has no hooks. The stream wrapper runs stop.sh on each

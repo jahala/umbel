@@ -103,6 +103,17 @@ describe('workflow', () => {
     expect(failedStep?.reason).toMatch(/read-only/);
   });
 
+  test('clean asks for a clean worker', async () => {
+    const env = await setup();
+    const file = join(tmpDir, 'clean.yaml');
+    await writeFile(
+      file,
+      'workers:\n  a: { cwd: ".", provider: codex, clean: true }\nsteps:\n  - { run: a, prompt: hi }\n',
+    );
+    const { failedStep } = await runWorkflow(makeWorkflowOpts(env, file));
+    expect(failedStep?.reason).toMatch(/--clean is not supported/);
+  });
+
   test('two-step sequential workflow (needs) runs step1 then step2', async () => {
     const env = await setup();
     const step1 = sessionTag('s1');
