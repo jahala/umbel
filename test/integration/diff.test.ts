@@ -1,87 +1,41 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { describe, expect, test } from 'bun:test';
 import { UmbelUsageError } from '../../src/core/errors.ts';
 import { diff } from '../../src/operations/views/diff.ts';
+import { bench } from '../support/bench.ts';
 import { hookedTranscript, recordedSession } from '../support/session.ts';
 
-// ---------------------------------------------------------------------------
-// Test isolation
-// ---------------------------------------------------------------------------
+const at = bench();
 
-let tmpDir = '';
+const entry = (role: 'user' | 'assistant', text: string, extra: object = {}): string =>
+  JSON.stringify({ type: role, message: { role, content: [{ type: 'text', text }], ...extra } });
 
-afterEach(async () => {
-  if (tmpDir) {
-    await rm(tmpDir, { recursive: true, force: true });
-    tmpDir = '';
-  }
-});
-
-async function setupClaudeSession(opts: {
-  name: string;
-  turns?: string[];
-}): Promise<{ env: Record<string, string | undefined> }> {
-  tmpDir = await mkdtemp(join(tmpdir(), 'umbel-diff-test-'));
-  const env = { UMBEL_STATE: tmpDir };
-
-  await recordedSession(opts.name, env);
-
-  if (opts.turns !== undefined) {
-    const lines: string[] = [];
-    for (const text of opts.turns) {
-      lines.push(
-        JSON.stringify({
-          type: 'user',
-          message: { role: 'user', content: [{ type: 'text', text: 'q' }] },
-        }),
-      );
-      lines.push(
-        JSON.stringify({
-          type: 'assistant',
-          message: {
-            role: 'assistant',
-            content: [{ type: 'text', text }],
-            stop_reason: 'end_turn',
-          },
-        }),
-      );
-    }
-    await hookedTranscript(opts.name, env, lines.join('\n'));
-  }
-
-  return { env };
+// The diff of a worker that gave these answers, one a turn.
+async function diffOf(answers: string[], range: { from?: number; to?: number } = {}) {
+  await recordedSession('worker', at.env);
+  const lines = answers.flatMap((text) => [
+    entry('user', 'q'),
+    entry('assistant', text, { stop_reason: 'end_turn' }),
+  ]);
+  await hookedTranscript('worker', at.env, lines.join('\n'));
+  return await diff({ name: 'worker', env: at.env, ...range });
 }
-
-// ---------------------------------------------------------------------------
-// diff operation
-// ---------------------------------------------------------------------------
 
 describe('diff operation', () => {
   test('returns "(no transcript yet)" when no hook has named one', async () => {
-    const { env } = await setupClaudeSession({ name: 's1' });
-    expect(await diff({ name: 's1', env })).toBe('(no transcript yet)');
+    await recordedSession('worker', at.env);
+    expect(await diff({ name: 'worker', env: at.env })).toBe('(no transcript yet)');
   });
 
   test('returns "(no completed turns yet)" when transcript is empty', async () => {
-    const { env } = await setupClaudeSession({ name: 's2', turns: [] });
-    expect(await diff({ name: 's2', env })).toBe('(no completed turns yet)');
+    expect(await diffOf([])).toBe('(no completed turns yet)');
   });
 
   test('returns "(only one turn so far)" when one turn and no indices', async () => {
-    const { env } = await setupClaudeSession({ name: 's3', turns: ['hello'] });
-    expect(await diff({ name: 's3', env })).toBe(
-      '(only one turn so far — nothing to diff against)',
-    );
+    expect(await diffOf(['hello'])).toBe('(only one turn so far — nothing to diff against)');
   });
 
   test('default (no indices, 2 turns) → diffs latest vs previous', async () => {
-    const { env } = await setupClaudeSession({
-      name: 's4',
-      turns: ['line one\nline two\nline three', 'line one\nLINE TWO\nline three'],
-    });
-    const out = await diff({ name: 's4', env });
+    const out = await diffOf(['line one\nline two\nline three', 'line one\nLINE TWO\nline three']);
     expect(out).toContain('--- a/turn 0');
     expect(out).toContain('+++ b/turn 1');
     expect(out).toContain('-line two');
@@ -89,11 +43,7 @@ describe('diff operation', () => {
   });
 
   test('explicit from/to indices', async () => {
-    const { env } = await setupClaudeSession({
-      name: 's5',
-      turns: ['turn-a', 'turn-b', 'turn-c'],
-    });
-    const out = await diff({ name: 's5', env, from: 0, to: 2 });
+    const out = await diffOf(['turn-a', 'turn-b', 'turn-c'], { from: 0, to: 2 });
     expect(out).toContain('--- a/turn 0');
     expect(out).toContain('+++ b/turn 2');
     expect(out).toContain('-turn-a');
@@ -101,12 +51,8 @@ describe('diff operation', () => {
   });
 
   test('negative from index counts from end', async () => {
-    const { env } = await setupClaudeSession({
-      name: 's6',
-      turns: ['t0', 't1', 't2', 't3'],
-    });
     // from: -2 → index 2 (t2); to default → index 3 (t3)
-    const out = await diff({ name: 's6', env, from: -2 });
+    const out = await diffOf(['t0', 't1', 't2', 't3'], { from: -2 });
     expect(out).toContain('--- a/turn 2');
     expect(out).toContain('+++ b/turn 3');
     expect(out).toContain('-t2');
@@ -114,27 +60,15 @@ describe('diff operation', () => {
   });
 
   test('identical turns → "(no changes between …)" message', async () => {
-    const { env } = await setupClaudeSession({
-      name: 's7',
-      turns: ['same text', 'same text'],
-    });
-    const out = await diff({ name: 's7', env });
+    const out = await diffOf(['same text', 'same text']);
     expect(out).toBe('(no changes between turn 0 and turn 1)');
   });
 
   test('out-of-range `to` throws UmbelUsageError', async () => {
-    const { env } = await setupClaudeSession({
-      name: 's8',
-      turns: ['a', 'b'],
-    });
-    await expect(diff({ name: 's8', env, to: 5 })).rejects.toBeInstanceOf(UmbelUsageError);
+    await expect(diffOf(['a', 'b'], { to: 5 })).rejects.toBeInstanceOf(UmbelUsageError);
   });
 
   test('out-of-range negative `from` throws UmbelUsageError', async () => {
-    const { env } = await setupClaudeSession({
-      name: 's9',
-      turns: ['a', 'b'],
-    });
-    await expect(diff({ name: 's9', env, from: -10 })).rejects.toBeInstanceOf(UmbelUsageError);
+    await expect(diffOf(['a', 'b'], { from: -10 })).rejects.toBeInstanceOf(UmbelUsageError);
   });
 });

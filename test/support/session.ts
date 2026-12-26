@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createSession, eventPath, sessionDir, writeMeta } from '../../src/adapters/state/index.ts';
 import { newSession } from '../../src/adapters/tmux.ts';
@@ -42,4 +42,16 @@ export async function hookedTranscript(name: string, env: Env, content: string):
   await writeFile(path, content, 'utf8');
   await writeFile(eventPath(name, 'transcript-path', env), `${path}\n`, 'utf8');
   return path;
+}
+
+// Makes the record one that an umbel wrote before it kept this field.
+export async function forgetField(name: string, env: Env, field: keyof Session): Promise<void> {
+  const path = join(sessionDir(name, env), 'meta.json');
+  const { [field]: _, ...older } = JSON.parse(await readFile(path, 'utf8'));
+  await writeFile(path, JSON.stringify(older));
+}
+
+// The worker's last notification, as its hook leaves it.
+export async function notified(name: string, env: Env, payload: object): Promise<void> {
+  await writeFile(eventPath(name, 'notification', env), `${JSON.stringify(payload)}\n`);
 }

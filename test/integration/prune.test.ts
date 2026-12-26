@@ -1,3 +1,27 @@
+import { describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { mkdir, utimes, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { takeClaim } from '../../src/adapters/state/claims.ts';
+import {
+  eventPath,
+  listSessionNames,
+  runDir,
+  writeDead,
+  writeRun,
+} from '../../src/adapters/state/index.ts';
+import * as tmux from '../../src/adapters/tmux.ts';
+import type { WorkflowRun } from '../../src/core/workflow.ts';
+import { type PruneOpts, prune } from '../../src/operations/cleanup/prune.ts';
+import { bench } from '../support/bench.ts';
+import { umbelHere } from '../support/cli.ts';
+import { FAKE } from '../support/fakes.ts';
+import { gitRepo } from '../support/git.ts';
+import { endedPid } from '../support/procs.ts';
+import { bareSession, recordedSession } from '../support/session.ts';
+import { hasSession, listSessions } from '../support/tmux.ts';
+import { until } from '../support/until.ts';
+
 /**
  * `prune` sweeps tombstones (jahala/umbel#73).
  *
@@ -15,473 +39,353 @@
  * part of the contract; the filesystem and tmux are read directly, because they
  * are what the claim is about.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
-import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { run } from '../../src/adapters/exec.ts';
-import { takeClaim } from '../../src/adapters/state/claims.ts';
-import { createSession, writeMeta } from '../../src/adapters/state/index.ts';
-import * as tmux from '../../src/adapters/tmux.ts';
-import { SessionSchema } from '../../src/core/session.ts';
-import { runCli } from '../../src/faces/cli.ts';
-import { prune } from '../../src/operations/cleanup/prune.ts';
-import { send } from '../../src/operations/send/send.ts';
-import { spawn } from '../../src/operations/spawn/spawn.ts';
-import { waitFor } from '../../src/operations/wait/wait.ts';
-import { recordedSession } from '../support/session.ts';
-import { hasSession } from '../support/tmux.ts';
-
-// Long enough for the pane to hold the dying line and for `wait` to settle
-// `dead` and write `events/dead` before the sweep runs.
-const DIE_MS = 1500;
-
 const HOUR_MS = 60 * 60 * 1000;
 
-const RUN_ID = randomBytes(3).toString('hex');
-let sequence = 0;
+const at = bench();
+const cli = (...args: string[]) => umbelHere(args, at.env);
 
-// `pd-<run id><n>`: a prefix unique to this run, so a selector cannot reach
-// another worker on the shared machine even by accident.
-function nameOf(base: string): string {
-  sequence += 1;
-  return `${base}-${RUN_ID}${sequence}`;
+const kept = async (): Promise<string[]> => (await listSessionNames(at.env)).sort();
+
+// A worker that ended by itself: its pane is still there, and so is the account of
+// its death.
+async function corpse(name: string, agedMs = 0): Promise<void> {
+  await bareSession(name, at.env, ['true']);
+  await until('the worker ends', async () => (await tmux.paneState(name)).dead);
+  await writeDead(name, { at: Date.now() - agedMs, exitCode: 0 }, at.env);
 }
-
-const PREFIX = `pd-${RUN_ID}`;
-
-async function gitRepo(path: string): Promise<void> {
-  await run(['git', 'init', '-q', path]);
-  await run([
-    'git',
-    '-C',
-    path,
-    '-c',
-    'user.email=umbel@example.invalid',
-    '-c',
-    'user.name=umbel',
-    'commit',
-    '-q',
-    '--allow-empty',
-    '-m',
-    'init',
-  ]);
-}
-
-let tmpDir = '';
-let restoreState: (() => void) | undefined;
-const CREATED: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(CREATED.splice(0).map((n) => tmux.killSession(n).catch(() => undefined)));
-  restoreState?.();
-  restoreState = undefined;
-  if (tmpDir) {
-    await rm(tmpDir, { recursive: true, force: true });
-    tmpDir = '';
-  }
-});
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-// The CLI reads its state root from the real environment, so the temp root has
-// to be there as well as in the env passed to the operations.
-async function newState(): Promise<Record<string, string | undefined>> {
-  tmpDir = await mkdtemp(join(tmpdir(), 'umbel-prune-'));
-  const previous = process.env.UMBEL_STATE;
-  restoreState = () => {
-    if (previous === undefined) delete process.env.UMBEL_STATE;
-    else process.env.UMBEL_STATE = previous;
-  };
-  process.env.UMBEL_STATE = tmpDir;
-  return { UMBEL_STATE: tmpDir };
-}
-
-async function spawnFake(
-  env: Record<string, string | undefined>,
-  fakeEnv: Record<string, string> = {},
-  name?: string,
-  cwd = tmpDir,
-): Promise<string> {
-  const { session } = await spawn({
-    cwd,
-    ...(name !== undefined ? { name } : {}),
-    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
-    env: {
-      ...env,
-      ...fakeEnv,
-      FAKE_CLAUDE_JSONL_DIR: join(tmpDir, 'projects'),
-      FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
-    },
-  });
-  CREATED.push(session.name);
-  return session.name;
-}
-
-// A worker that dies partway through its turn: no hook fires, so `wait` finds
-// the dead pane and writes the record the sweep has to find.
-async function dieMidTurn(
-  env: Record<string, string | undefined>,
-  name?: string,
-  cwd = tmpDir,
-): Promise<string> {
-  const created = await spawnFake(env, { FAKE_CLAUDE_DIE_MS: String(DIE_MS) }, name, cwd);
-  const { sinceMtime } = await send({ name: created, prompt: 'go', env });
-  const result = await waitFor({ name: created, sinceMtime, env, timeoutMs: 20_000 });
-  expect(result.reason).toBe('dead');
-  return created;
-}
-
-// A session torn down from outside: the pane is gone, the directory and its
-// meta stay. That is a dead session the sweep has to find.
-async function deadByTeardown(
-  env: Record<string, string | undefined>,
-  name: string,
-  cwd = tmpDir,
-): Promise<string> {
-  const created = await spawnFake(env, {}, name, cwd);
-  await tmux.killSession(created, env);
-  return created;
-}
-
-function sessionDirOf(name: string): string {
-  return join(tmpDir, 'sessions', name);
-}
-
-// Move a tombstone back in time, so `--older-than` has something aged to find
-// without the test sleeping through the grace period.
-async function backdateDeath(name: string, ageMs: number): Promise<void> {
-  const path = join(sessionDirOf(name), 'events', 'dead');
-  const record = JSON.parse(await readFile(path, 'utf8')) as { at: number };
-  record.at = Date.now() - ageMs;
-  await writeFile(path, JSON.stringify(record, null, 2), 'utf8');
-}
-
-// ---------------------------------------------------------------------------
-// CLI capture
-// ---------------------------------------------------------------------------
-
-type WriteType = typeof process.stdout.write;
-
-async function cli(argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
-  let stdout = '';
-  let stderr = '';
-  const origStdout = process.stdout.write.bind(process.stdout) as WriteType;
-  const origStderr = process.stderr.write.bind(process.stderr) as WriteType;
-  (process.stdout as { write: unknown }).write = (chunk: unknown) => {
-    stdout += typeof chunk === 'string' ? chunk : String(chunk);
-    return true;
-  };
-  (process.stderr as { write: unknown }).write = (chunk: unknown) => {
-    stderr += typeof chunk === 'string' ? chunk : String(chunk);
-    return true;
-  };
-  let code = 1;
-  try {
-    code = await runCli(argv);
-  } finally {
-    process.stdout.write = origStdout;
-    process.stderr.write = origStderr;
-  }
-  return { code, stdout, stderr };
-}
-
-// ---------------------------------------------------------------------------
-// The sweep
-// ---------------------------------------------------------------------------
 
 describe('prune — dead sessions go, live ones stay', () => {
   test('removes a dead worker directory and its tmux remains, and reports it', async () => {
-    const env = await newState();
-    const dead = await dieMidTurn(env);
-    const live = await spawnFake(env);
+    await corpse('dead');
+    await bareSession('live', at.env);
 
-    // The pane outlives the process, so before the sweep the corpse is still
-    // a tmux session and still a directory.
-    expect(await hasSession(dead, env)).toBe(true);
-    expect(existsSync(sessionDirOf(dead))).toBe(true);
-
-    const swept = await cli(['prune']);
+    const swept = await cli('prune');
     expect(swept.code).toBe(0);
     // A sweep that says nothing leaves the caller guessing what it took.
-    expect(swept.stdout).toContain(dead);
+    expect(swept.stdout).toContain('dead');
 
-    expect(existsSync(sessionDirOf(dead))).toBe(false);
-    expect(await hasSession(dead, env)).toBe(false);
+    expect(await kept()).toEqual(['live']);
+    expect(await listSessions()).toEqual(['live']);
+    expect((await tmux.paneState('live')).dead).toBe(false);
+  });
 
-    // The live worker keeps its session, its directory, and its turn.
-    expect(await hasSession(live, env)).toBe(true);
-    expect(existsSync(join(sessionDirOf(live), 'meta.json'))).toBe(true);
-    const { sinceMtime } = await send({ name: live, prompt: 'hello', env });
-    const result = await waitFor({ name: live, sinceMtime, env, timeoutMs: 20_000 });
-    expect(result.reason).toBe('stop');
-  }, 60_000);
-
+  // Torn down behind umbel's back: another agent's cleanup, a reboot. There is no
+  // `events/dead` to date it by, only the directory the spawn wrote.
   test('sweeps a session whose tmux session is gone entirely', async () => {
-    const env = await newState();
-    const name = await spawnFake(env);
-    // Torn down behind umbel's back — another agent's cleanup, a reboot. There
-    // is no `events/dead` to date it by, only the directory the spawn wrote.
-    await tmux.killSession(name, env);
-    expect(await hasSession(name, env)).toBe(false);
-    expect(existsSync(sessionDirOf(name))).toBe(true);
-
-    expect((await cli(['prune'])).code).toBe(0);
-
-    expect(existsSync(sessionDirOf(name))).toBe(false);
-  }, 60_000);
+    await recordedSession('gone', at.env);
+    expect((await cli('prune')).code).toBe(0);
+    expect(await kept()).toEqual([]);
+  });
 
   test('--older-than keeps a fresh tombstone and takes an aged one', async () => {
-    const env = await newState();
-    const fresh = await dieMidTurn(env);
-    const aged = await dieMidTurn(env);
-    await backdateDeath(aged, 2 * HOUR_MS);
+    await corpse('fresh');
+    await corpse('aged', 2 * HOUR_MS);
 
-    const swept = await cli(['prune', '--older-than', '1h']);
-    expect(swept.code).toBe(0);
-
-    expect(existsSync(sessionDirOf(aged))).toBe(false);
-    expect(await hasSession(aged, env)).toBe(false);
+    expect((await cli('prune', '--older-than', '1h')).code).toBe(0);
 
     // Inside the grace period the record is still what a post-mortem reads, so
     // neither the directory nor the pane may be taken.
-    expect(existsSync(join(sessionDirOf(fresh), 'events', 'dead'))).toBe(true);
-    expect(await hasSession(fresh, env)).toBe(true);
-  }, 60_000);
+    expect(await kept()).toEqual(['fresh']);
+    expect(await listSessions()).toEqual(['fresh']);
+  });
 });
-
-// ---------------------------------------------------------------------------
-// The selectors (umbel#170)
-// ---------------------------------------------------------------------------
-//
-// An overnight build leaves a few hundred dead sessions. The conductor needs
-// to remove that run's and leave older dead sessions of other projects alone,
-// so a sweep takes the same names, prefix and repo a kill takes, and an
-// `--older-than` can still narrow it.
 
 describe('prune — a worker that is being started', () => {
   // Its record is written before the worker is, so for a moment it looks dead.
   test('is left alone while its spawn runs, and swept once it is not', async () => {
-    const env = await newState();
-    const name = nameOf(PREFIX);
-    CREATED.push(name);
-    await createSession(name, env);
-    await writeMeta(
-      name,
-      SessionSchema.parse({ name, cwd: tmpDir, anonymous: false, createdAt: Date.now() }),
-      env,
-    );
-    const claim = await takeClaim('spawning', name, env);
+    await recordedSession('starting', at.env);
+    const claim = await takeClaim('spawning', 'starting', at.env);
 
-    expect((await prune({ env })).removed).toEqual([]);
-    expect(existsSync(join(tmpDir, 'sessions', name))).toBe(true);
+    expect((await prune({ env: at.env })).removed).toEqual([]);
+    expect(await kept()).toEqual(['starting']);
 
     await claim?.release();
-    expect((await prune({ env })).removed).toEqual([name]);
+    expect((await prune({ env: at.env })).removed).toEqual(['starting']);
   });
 });
 
+// The selectors (umbel#170). An overnight build leaves a few hundred dead sessions.
+// The conductor needs to remove that run's and leave older dead sessions of other
+// projects alone, so a sweep takes the same names, prefix and repo a kill takes, and
+// an `--older-than` can still narrow it.
 describe('prune — --prefix', () => {
   test('sweeps only the dead sessions whose name matches', async () => {
-    const env = await newState();
-    const matches = [
-      await deadByTeardown(env, nameOf(PREFIX)),
-      await deadByTeardown(env, nameOf(PREFIX)),
-    ];
-    const other = await deadByTeardown(env, nameOf('other'));
+    for (const name of ['pd-1', 'pd-2', 'other']) await recordedSession(name, at.env);
 
-    const swept = await cli(['prune', '--prefix', PREFIX]);
+    const swept = await cli('prune', '--prefix', 'pd-');
 
     expect(swept.code).toBe(0);
-    for (const name of matches) {
-      expect(swept.stdout).toContain(`removed ${name}`);
-      expect(existsSync(sessionDirOf(name))).toBe(false);
-    }
-    expect(swept.stdout).not.toContain(other);
-    expect(existsSync(sessionDirOf(other))).toBe(true);
-  }, 60_000);
+    for (const name of ['pd-1', 'pd-2']) expect(swept.stdout).toContain(`removed ${name}`);
+    expect(swept.stdout).not.toContain('other');
+    expect(await kept()).toEqual(['other']);
+  });
 });
 
 describe('prune — --repo', () => {
   test("sweeps only that repository's dead sessions", async () => {
-    const env = await newState();
-    const repoA = join(tmpDir, 'repo-a');
-    const repoB = join(tmpDir, 'repo-b');
-    await gitRepo(repoA);
-    await gitRepo(repoB);
-    const inA = await deadByTeardown(env, nameOf(PREFIX), repoA);
-    const inB = await deadByTeardown(env, nameOf(PREFIX), repoB);
+    for (const name of ['mine', 'theirs']) {
+      await recordedSession(name, at.env, { repo: await gitRepo(join(at.root, name)) });
+    }
 
-    const swept = await cli(['prune', '--repo', repoA]);
+    const swept = await cli('prune', '--repo', join(at.root, 'mine'));
 
     expect(swept.code).toBe(0);
-    expect(swept.stdout).toContain(`removed ${inA}`);
-    expect(existsSync(sessionDirOf(inA))).toBe(false);
-    expect(swept.stdout).not.toContain(inB);
-    expect(existsSync(sessionDirOf(inB))).toBe(true);
-  }, 60_000);
+    expect(swept.stdout).toContain('removed mine');
+    expect(swept.stdout).not.toContain('theirs');
+    expect(await kept()).toEqual(['theirs']);
+  });
 });
 
 describe('prune — a live match', () => {
   test('is reported and left alone', async () => {
-    const env = await newState();
-    const dead = await deadByTeardown(env, nameOf(PREFIX));
-    const live = await spawnFake(env, {}, nameOf(PREFIX));
+    await recordedSession('pd-dead', at.env);
+    await bareSession('pd-live', at.env);
+    const before = await tmux.paneState('pd-live');
 
-    const swept = await cli(['prune', '--prefix', PREFIX]);
+    const swept = await cli('prune', '--prefix', 'pd-');
 
     expect(swept.code).toBe(0);
-    expect(swept.stdout).toContain(`removed ${dead}`);
-    expect(swept.stdout).toContain(`kept ${live} (live)`);
-    expect(existsSync(sessionDirOf(dead))).toBe(false);
-    expect(await hasSession(live, env)).toBe(true);
-    expect(existsSync(join(sessionDirOf(live), 'meta.json'))).toBe(true);
-
-    // The worker still answers after the sweep passed over it.
-    const { sinceMtime } = await send({ name: live, prompt: 'hello', env });
-    const result = await waitFor({ name: live, sinceMtime, env, timeoutMs: 20_000 });
-    expect(result.reason).toBe('stop');
-  }, 60_000);
+    expect(swept.stdout).toContain('removed pd-dead');
+    expect(swept.stdout).toContain('kept pd-live (live)');
+    expect(await kept()).toEqual(['pd-live']);
+    // The same worker, still running.
+    expect(await tmux.paneState('pd-live')).toEqual(before);
+  });
 });
 
 describe('prune — --dry-run', () => {
   test('reports what it would remove and removes nothing', async () => {
-    const env = await newState();
-    const dead = await dieMidTurn(env, nameOf(PREFIX));
+    await corpse('pd-dead');
 
-    const dry = await cli(['prune', '--prefix', PREFIX, '--dry-run']);
-
+    const dry = await cli('prune', '--prefix', 'pd-', '--dry-run');
     expect(dry.code).toBe(0);
-    expect(dry.stdout).toContain(`would remove ${dead}`);
-    expect(existsSync(sessionDirOf(dead))).toBe(true);
-    expect(await hasSession(dead, env)).toBe(true);
+    expect(dry.stdout).toContain('would remove pd-dead');
+    expect(await kept()).toEqual(['pd-dead']);
+    expect(await hasSession('pd-dead')).toBe(true);
 
-    const real = await cli(['prune', '--prefix', PREFIX]);
+    const real = await cli('prune', '--prefix', 'pd-');
     expect(real.code).toBe(0);
-    expect(real.stdout).toContain(`removed ${dead}`);
-    expect(existsSync(sessionDirOf(dead))).toBe(false);
-  }, 60_000);
+    expect(real.stdout).toContain('removed pd-dead');
+    expect(await kept()).toEqual([]);
+  });
 });
 
 describe('prune — a selector with --older-than', () => {
   test('keeps a matched record inside the grace period and leaves other names alone', async () => {
-    const env = await newState();
-    const aged = await dieMidTurn(env, nameOf(PREFIX));
-    await backdateDeath(aged, 2 * HOUR_MS);
-    const fresh = await dieMidTurn(env, nameOf(PREFIX));
-    // A dead session of another name, old enough to go: only the prefix may
-    // keep it.
-    const elsewhere = await dieMidTurn(env, nameOf('other'));
-    await backdateDeath(elsewhere, 2 * HOUR_MS);
+    await corpse('pd-aged', 2 * HOUR_MS);
+    await corpse('pd-fresh');
+    // Old enough to go: only the prefix may keep it.
+    await corpse('other', 2 * HOUR_MS);
 
-    const swept = await cli(['prune', '--prefix', PREFIX, '--older-than', '1h']);
+    const swept = await cli('prune', '--prefix', 'pd-', '--older-than', '1h');
 
     expect(swept.code).toBe(0);
-    expect(swept.stdout).toContain(`removed ${aged}`);
-    expect(existsSync(sessionDirOf(aged))).toBe(false);
-    expect(existsSync(join(sessionDirOf(fresh), 'events', 'dead'))).toBe(true);
-    expect(await hasSession(fresh, env)).toBe(true);
-    expect(existsSync(sessionDirOf(elsewhere))).toBe(true);
-  }, 90_000);
+    expect(swept.stdout).toContain('removed pd-aged');
+    expect(await kept()).toEqual(['other', 'pd-fresh']);
+    expect(await hasSession('pd-fresh')).toBe(true);
+  });
 });
 
 describe('prune — names', () => {
   test('sweeps exactly the named dead session, and reports a named live one', async () => {
-    const env = await newState();
-    const dead = await deadByTeardown(env, nameOf('nm'));
-    const live = await spawnFake(env, {}, nameOf('nm'));
-    const untouched = await deadByTeardown(env, nameOf('nm'));
+    for (const name of ['dead', 'untouched']) await recordedSession(name, at.env);
+    await bareSession('alive', at.env);
 
-    const swept = await cli(['prune', dead, live]);
+    const swept = await cli('prune', 'dead', 'alive');
 
     expect(swept.code).toBe(0);
-    expect(swept.stdout).toContain(`removed ${dead}`);
-    expect(swept.stdout).toContain(`kept ${live} (live)`);
-    expect(swept.stdout).not.toContain(untouched);
-    expect(existsSync(sessionDirOf(dead))).toBe(false);
-    expect(await hasSession(live, env)).toBe(true);
-    expect(existsSync(sessionDirOf(untouched))).toBe(true);
-  }, 60_000);
+    expect(swept.stdout).toContain('removed dead');
+    expect(swept.stdout).toContain('kept alive (live)');
+    expect(swept.stdout).not.toContain('untouched');
+    expect(await kept()).toEqual(['alive', 'untouched']);
+    expect(await hasSession('alive')).toBe(true);
+  });
 
   test('a name umbel holds no record of is reported, and the run exits non-zero', async () => {
-    await newState();
-    const ghost = `ghost-${RUN_ID}`;
-
-    const { code, stdout } = await cli(['prune', ghost]);
-
+    const { code, stdout } = await cli('prune', 'ghost');
     expect(code).toBe(1);
-    expect(stdout).toContain(`not found ${ghost}`);
-  }, 60_000);
+    expect(stdout).toContain('not found ghost');
+  });
 });
 
 describe('prune: a name that was taken again', () => {
   // The panes are listed once, before the first removal. A spawn that reuses a dead
   // worker's name after that has a live worker where the listing said dead.
   test('a worker that started after the listing is left alone', async () => {
-    const env = await newState();
-    const name = nameOf('again');
-    await recordedSession(name, env);
-    CREATED.push(name);
+    const name = 'again';
+    await recordedSession(name, at.env);
     const thenTakeTheName: typeof tmux.paneStates = async (...args) => {
       const panes = await tmux.paneStates(...args);
-      await tmux.newSession({ name, cwd: tmpDir, cmd: ['bash'] }, env);
+      await tmux.newSession({ name, cwd: at.cwd, cmd: ['bash'] }, at.env);
       return panes;
     };
 
     const { removed } = await prune({
-      env,
+      env: at.env,
       deps: { tmux: { ...tmux, paneStates: thenTakeTheName } },
     });
 
     expect(removed).toEqual([]);
-    expect(await hasSession(name, env)).toBe(true);
-    expect(existsSync(sessionDirOf(name))).toBe(true);
+    expect(await hasSession(name)).toBe(true);
+    expect(await kept()).toEqual([name]);
   });
 });
 
 describe('prune — usage', () => {
   test('names and selectors cannot be mixed', async () => {
-    await newState();
-
-    const { code, stderr } = await cli(['prune', `probe-${RUN_ID}`, '--prefix', PREFIX]);
-
+    const { code, stderr } = await cli('prune', 'probe', '--prefix', 'pd-');
     expect(code).toBe(2);
     expect(stderr).toContain('prune:');
   });
 });
 
-// ---------------------------------------------------------------------------
-// The reference names the flags and the field
-// ---------------------------------------------------------------------------
+const DAY_MS = 86_400_000;
+const OLD = '019ed9d3-8f60-7ce0-a31a-a1e9a18d6b89';
+const FRESH = '019ee11e-b677-71a2-9f09-84dc1b203c16';
+const HELD = '01a23783-6776-7e52-b169-f076fa7f6c63';
 
-const REFERENCE = join(import.meta.dir, '../../docs/cli-reference.md');
+const age = async (path: string, days: number): Promise<void> => {
+  const then = (Date.now() - days * DAY_MS) / 1000;
+  await utimes(path, then, then);
+};
 
-// Everything from the heading to the next one of the same or higher level.
-function section(doc: string, heading: RegExp): string {
-  const lines = doc.split('\n');
-  const start = lines.findIndex((line) => heading.test(line));
-  expect(start).toBeGreaterThanOrEqual(0);
-  const level = (lines[start] ?? '').match(/^#+/)?.[0].length ?? 3;
-  const rest = lines.slice(start + 1);
-  const end = rest.findIndex((line) => {
-    const hashes = line.match(/^#+/)?.[0].length;
-    return hashes !== undefined && hashes <= level;
+// umbel's own machine held 904 records, and one tmux call for each took minutes.
+test('a sweep of many dead sessions asks tmux about all of them at once', async () => {
+  const names = Array.from({ length: 300 }, (_, i) => `dead-${i}`);
+  await Promise.all(names.map((name) => recordedSession(name, at.env)));
+  let calls = 0;
+  const counted: typeof tmux.paneState = (...args) => {
+    calls += 1;
+    return tmux.paneState(...args);
+  };
+  const deps = { tmux: { ...tmux, paneState: counted } };
+  expect((await prune({ env: at.env, dryRun: true, deps })).removed).toHaveLength(300);
+  expect(calls).toBe(0);
+});
+
+describe('prune: workflow runs', () => {
+  const run = async (runId: string, status: WorkflowRun['status'], pid: number): Promise<void> =>
+    await writeRun({ runId, status, pid }, at.env);
+
+  test('takes the runs that are over, a killed one included, and leaves one that goes on', async () => {
+    await run('wf-done', 'completed', process.pid);
+    await run('wf-failed', 'failed', process.pid);
+    await run('wf-killed', 'running', await endedPid());
+    await run('wf-going', 'running', process.pid);
+
+    const listed = await prune({ env: at.env, dryRun: true });
+    expect(listed.runs).toEqual(['wf-done', 'wf-failed', 'wf-killed']);
+    expect(existsSync(runDir('wf-done', at.env))).toBe(true);
+
+    expect((await prune({ env: at.env })).runs).toEqual(listed.runs);
+    expect(existsSync(runDir('wf-done', at.env))).toBe(false);
+    expect(existsSync(runDir('wf-killed', at.env))).toBe(false);
+    expect(existsSync(runDir('wf-going', at.env))).toBe(true);
   });
-  return (end === -1 ? rest : rest.slice(0, end)).join('\n');
-}
 
-describe('docs/cli-reference.md', () => {
-  test('names exitCode on a dead wait, kill --purge and prune --older-than', async () => {
-    const doc = await readFile(REFERENCE, 'utf8');
+  test('keeps one that ended inside the grace period', async () => {
+    await run('wf-old', 'completed', process.pid);
+    await run('wf-new', 'completed', process.pid);
+    await age(join(runDir('wf-old', at.env), 'status.json'), 2);
+    expect((await prune({ env: at.env, olderThanMs: DAY_MS })).runs).toEqual(['wf-old']);
+    expect(existsSync(runDir('wf-new', at.env))).toBe(true);
+  });
 
-    const wait = section(doc, /^### wait\b/);
-    const deadRow = wait.split('\n').find((line) => /^\|\s*dead\s*\|/.test(line)) ?? '';
-    expect(deadRow).toContain('exitCode');
-    expect(section(doc, /^### kill\b/)).toContain('--purge');
-    expect(section(doc, /^### prune\b/)).toContain('--older-than');
+  test('a selector picks sessions, so it takes no run', async () => {
+    await run('wf-done', 'completed', process.pid);
+    expect((await prune({ env: at.env, prefix: 'wf' })).runs).toEqual([]);
+    expect(existsSync(runDir('wf-done', at.env))).toBe(true);
+  });
+});
+
+describe('prune --transcripts', () => {
+  const rollout = (id: string): string =>
+    join(at.state, 'codex-home/sessions/2026/06/18', `rollout-2026-06-18T10-23-01-${id}.jsonl`);
+
+  async function transcript(id: string, days: number): Promise<string> {
+    await mkdir(dirname(rollout(id)), { recursive: true });
+    await writeFile(rollout(id), 'x'.repeat(100));
+    await age(rollout(id), days);
+    return rollout(id);
+  }
+
+  const sweep = (extra: Partial<PruneOpts> = {}): ReturnType<typeof prune> =>
+    prune({ env: at.env, bin: FAKE.codex, transcripts: true, olderThanMs: 30 * DAY_MS, ...extra });
+
+  test('has codex delete what nothing wrote to since, and keeps the rest', async () => {
+    const [old, fresh] = [await transcript(OLD, 40), await transcript(FRESH, 20)];
+    const expected = [{ provider: 'codex', id: OLD, bytes: 100 }];
+
+    expect((await sweep({ dryRun: true })).transcripts).toEqual(expected);
+    expect(existsSync(old)).toBe(true);
+
+    expect((await sweep()).transcripts).toEqual(expected);
+    // codex did it, so its own databases know.
+    expect(existsSync(join(at.state, 'codex-home', `deleted-${OLD}`))).toBe(true);
+    expect(existsSync(fresh)).toBe(true);
+  });
+
+  // On a real machine the 32nd of 240 failed, and the other 208 stayed.
+  test('one that codex will not delete is reported, and the rest still go', async () => {
+    const [stuck, old] = [await transcript(OLD, 40), await transcript(FRESH, 40)];
+    await writeFile(join(at.state, 'codex-home', `refuse-${OLD}`), '');
+
+    const swept = await sweep();
+    expect(swept.transcripts).toEqual([{ provider: 'codex', id: FRESH, bytes: 100 }]);
+    expect(swept.refused).toEqual([
+      { provider: 'codex', id: OLD, reason: expect.stringContaining('failed to delete session') },
+    ]);
+    expect(existsSync(stuck)).toBe(true);
+    expect(existsSync(old)).toBe(false);
+  });
+
+  test('the command exits 1 and says which one stayed', async () => {
+    await transcript(OLD, 40);
+    await writeFile(join(at.state, 'codex-home', `refuse-${OLD}`), '');
+    const { code, stdout } = await umbelHere(['prune', '--transcripts', '--older-than', '30d'], {
+      ...at.env,
+      UMBEL_CLAUDE_BIN: FAKE.codex,
+    });
+    expect(code).toBe(1);
+    expect(stdout).toContain(`could not delete codex transcript ${OLD}`);
+    expect(stdout).toContain('1 not deleted');
+  });
+
+  test('one that is gone although codex reported a failure counts as deleted', async () => {
+    const old = await transcript(OLD, 40);
+    await writeFile(join(at.state, 'codex-home', `fail-after-${OLD}`), '');
+
+    const swept = await sweep();
+    expect(swept.transcripts).toEqual([{ provider: 'codex', id: OLD, bytes: 100 }]);
+    expect(swept.refused).toEqual([]);
+    expect(existsSync(old)).toBe(false);
+  });
+
+  test('keeps an old one that a session umbel still has a record of leads to', async () => {
+    const held = await transcript(HELD, 40);
+    await bareSession('holder', at.env);
+    await writeFile(eventPath('holder', 'transcript-path', at.env), `${held}\n`);
+    expect((await sweep()).transcripts).toEqual([]);
+    expect(existsSync(held)).toBe(true);
+  });
+
+  test('a plain prune deletes none', async () => {
+    const old = await transcript(OLD, 400);
+    expect(
+      (await prune({ env: at.env, bin: FAKE.codex, olderThanMs: DAY_MS })).transcripts,
+    ).toEqual([]);
+    expect(existsSync(old)).toBe(true);
+  });
+
+  test.each([
+    ['no age', { olderThanMs: undefined }],
+    ['a selector', { prefix: 'a' }],
+    ['a name', { names: ['a'] }],
+  ])('is refused with %s, before anything is taken', async (_, extra) => {
+    const old = await transcript(OLD, 40);
+    await writeRun({ runId: 'wf-done', status: 'completed', pid: process.pid }, at.env);
+    await expect(sweep(extra)).rejects.toThrow(/--older-than/);
+    expect(existsSync(old)).toBe(true);
+    expect(existsSync(runDir('wf-done', at.env))).toBe(true);
   });
 });

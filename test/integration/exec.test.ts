@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { run } from '../../src/adapters/exec.ts';
+import { bench } from '../support/bench.ts';
 
 // exec.run is the real shell-exec primitive behind the opencode read path
 // (resolve-transcript shells `opencode export` through it). Everywhere else
@@ -10,14 +10,7 @@ import { run } from '../../src/adapters/exec.ts';
 // real Bun.spawn wrapper against the OS — no mocks. Each assertion is written
 // to fail if the matching line in adapters/exec.ts regresses.
 
-let tmpDir = '';
-
-afterEach(async () => {
-  if (tmpDir) {
-    await rm(tmpDir, { recursive: true, force: true });
-    tmpDir = '';
-  }
-});
+const at = bench();
 
 describe('run', () => {
   test('returns the stdout of a successful command', async () => {
@@ -45,9 +38,8 @@ describe('run', () => {
   });
 
   test('honors the cwd option', async () => {
-    tmpDir = await mkdtemp(join(tmpdir(), 'umbel-exec-test-'));
-    await writeFile(join(tmpDir, 'marker.txt'), 'in-cwd');
-    expect(await run(['cat', 'marker.txt'], { cwd: tmpDir })).toBe('in-cwd');
+    await writeFile(join(at.root, 'marker.txt'), 'in-cwd');
+    expect(await run(['cat', 'marker.txt'], { cwd: at.root })).toBe('in-cwd');
   });
 
   test('honors the env option (which replaces the environment, so PATH must be passed)', async () => {

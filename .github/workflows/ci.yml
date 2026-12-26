@@ -48,3 +48,10 @@ jobs:
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: bun install --frozen-lockfile
       - run: bun run test:${{ matrix.suite }}
+      # A test that names no state root or home of its own works in those of whoever
+      # runs it, among their live workers.
+      - name: the suite left nothing in the home folder
+        run: |
+          left=$(find ~ -maxdepth 1 \( -name .umbel -o -name .claude -o -name .codex -o -name .gemini \))
+          echo "left behind: ${left:-nothing}"
+          test -z "$left"

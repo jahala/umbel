@@ -1,472 +1,359 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, stat, symlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { execute } from '../../src/adapters/exec.ts';
 import { ensureGlobalHooks } from '../../src/adapters/hooks/install.ts';
+import { eventPath, eventsDir, sessionDir } from '../../src/adapters/state/index.ts';
 import { claudeSettings } from '../../src/core/providers/claude-settings.ts';
+import type { HookScripts } from '../../src/core/providers/types.ts';
+import { bench } from '../support/bench.ts';
+import { linesOf } from '../support/fakes.ts';
 import { HOOKS, launchOptions } from '../support/launch.ts';
-
-let tmpDir: string;
-
-async function setup(): Promise<Record<string, string | undefined>> {
-  tmpDir = await mkdtemp(join(tmpdir(), 'umbel-hooks-test-'));
-  return { UMBEL_STATE: tmpDir };
-}
-
-afterEach(async () => {
-  if (tmpDir) {
-    await rm(tmpDir, { recursive: true, force: true });
-  }
-});
+import { filesWithTheSecret, PLANTED_SECRET } from '../support/secret.ts';
 
 describe('claudeSettings', () => {
-  test('produces parseable JSON', () => {
-    const json = claudeSettings(launchOptions());
-    expect(() => JSON.parse(json)).not.toThrow();
-  });
+  const settings = (...options: Parameters<typeof launchOptions>) =>
+    JSON.parse(claudeSettings(launchOptions(...options)));
 
   test('contains Stop hook with command path', () => {
-    const scriptPath = '/home/user/.umbel/hooks/stop.sh';
-    const json = claudeSettings(launchOptions({ hooks: { ...HOOKS, stopScriptPath: scriptPath } }));
-    const obj = JSON.parse(json) as Record<string, unknown>;
-    const jsonStr = JSON.stringify(obj);
-    expect(jsonStr).toContain(scriptPath);
-    expect(jsonStr).toContain('Stop');
+    const stopScriptPath = '/home/user/.umbel/hooks/stop.sh';
+    const { hooks } = settings({ hooks: { ...HOOKS, stopScriptPath } });
+    expect(JSON.stringify(hooks.Stop)).toContain(stopScriptPath);
   });
 
   test('hooks block has expected shape for Claude Code', () => {
-    const json = claudeSettings(launchOptions());
-    const obj = JSON.parse(json) as { hooks?: { Stop?: unknown[] } };
-    expect(obj.hooks).toBeDefined();
-    expect(Array.isArray(obj.hooks?.Stop)).toBe(true);
-    // Must have at least one hook entry
-    expect((obj.hooks?.Stop ?? []).length).toBeGreaterThan(0);
+    const { hooks } = settings();
+    expect(Array.isArray(hooks.Stop)).toBe(true);
+    expect(hooks.Stop.length).toBeGreaterThan(0);
   });
 
   test('with allowedTools includes permissions block', () => {
-    const json = claudeSettings(launchOptions({ allowedTools: 'Read,Write,Bash' }));
-    const obj = JSON.parse(json) as Record<string, unknown>;
-    const jsonStr = JSON.stringify(obj);
-    expect(jsonStr).toContain('Read');
-    expect(jsonStr).toContain('Write');
-    expect(jsonStr).toContain('Bash');
+    const permissions = JSON.stringify(settings({ allowedTools: 'Read,Write,Bash' }).permissions);
+    for (const tool of ['Read', 'Write', 'Bash']) expect(permissions).toContain(tool);
   });
 
   test('without allowedTools allows nothing by itself', () => {
-    const json = claudeSettings(launchOptions());
-    expect(JSON.parse(json).permissions).toEqual({ deny: ['AskUserQuestion'] });
+    expect(settings().permissions).toEqual({ deny: ['AskUserQuestion'] });
   });
 
   test('with notifyScriptPath includes a Notification block for permission + idle prompts', () => {
-    const notify = '/home/user/.umbel/hooks/notify.sh';
-    const json = claudeSettings(launchOptions({ hooks: { ...HOOKS, notifyScriptPath: notify } }));
-    const obj = JSON.parse(json) as { hooks?: { Notification?: Array<{ matcher?: string }> } };
-    expect(Array.isArray(obj.hooks?.Notification)).toBe(true);
-    const matchers = (obj.hooks?.Notification ?? []).map((n) => n.matcher);
+    const notifyScriptPath = '/home/user/.umbel/hooks/notify.sh';
+    const { hooks } = settings({ hooks: { ...HOOKS, notifyScriptPath } });
+    const matchers = hooks.Notification.map((n: { matcher?: string }) => n.matcher);
     expect(matchers).toContain('permission_prompt');
     expect(matchers).toContain('idle_prompt');
-    expect(json).toContain(notify);
+    expect(JSON.stringify(hooks.Notification)).toContain(notifyScriptPath);
+  });
+
+  // Only the worker's own claude runs umbel's settings, so its SessionStart
+  // may rebind: /clear starts a new session id in the same worker.
+  test('registers SessionStart with the bind script', () => {
+    const bindScriptPath = '/home/user/.umbel/hooks/bind.sh';
+    const { hooks } = settings({ hooks: { ...HOOKS, bindScriptPath } });
+    const commands = hooks.SessionStart.flatMap((group: { hooks: { command: string }[] }) =>
+      group.hooks.map((hook) => hook.command),
+    );
+    expect(commands).toContain(`${bindScriptPath} rebind`);
   });
 });
 
-describe('ensureGlobalHooks', () => {
-  test('creates stop.sh at expected path', async () => {
-    const env = await setup();
-    const { stopScriptPath } = await ensureGlobalHooks(env);
-    expect(stopScriptPath).toContain('hooks/stop.sh');
-    const s = await stat(stopScriptPath);
-    expect(s.isFile()).toBe(true);
-  });
+const at = bench();
+const worker = 'worker';
+let hooks: HookScripts;
 
-  test('stop.sh is executable', async () => {
-    const env = await setup();
-    const { stopScriptPath } = await ensureGlobalHooks(env);
-    const s = await stat(stopScriptPath);
-    // mode 0o111 = all execute bits
-    expect(s.mode & 0o111).toBeGreaterThan(0);
+beforeEach(async () => {
+  hooks = await ensureGlobalHooks(at.env);
+  await mkdir(eventsDir(worker, at.env), { recursive: true });
+});
+
+// Runs a hook as the worker's CLI does: with the payload on stdin.
+async function fire(
+  script: string,
+  payload: object,
+  args: string[] = [],
+  PATH = process.env.PATH ?? '',
+) {
+  const { code } = await execute(['/bin/bash', script, ...args], {
+    env: { PATH, UMBEL_STATE: at.state, UMBEL_SESSION_ID: worker },
+    input: JSON.stringify(payload),
+  });
+  expect(code).toBe(0);
+}
+
+const event = (name: Parameters<typeof eventPath>[1]) => Bun.file(eventPath(worker, name, at.env));
+const logged = (): Promise<string[]> => linesOf(eventPath(worker, 'log', at.env));
+const permission = { notification_type: 'permission_prompt', message: 'Allow Bash(rm)?' };
+
+describe('ensureGlobalHooks', () => {
+  test.each([
+    ['stop.sh', 'stopScriptPath'],
+    ['notify.sh', 'notifyScriptPath'],
+    ['bind.sh', 'bindScriptPath'],
+  ] as const)('creates an executable %s', async (file, path) => {
+    expect(hooks[path]).toEndWith(`hooks/${file}`);
+    const script = await stat(hooks[path]);
+    expect(script.isFile()).toBe(true);
+    expect(script.mode & 0o111).toBeGreaterThan(0);
   });
 
   test('is idempotent — second call does not throw', async () => {
-    const env = await setup();
-    await ensureGlobalHooks(env);
-    await expect(ensureGlobalHooks(env)).resolves.toBeDefined();
-  });
-
-  test('stop.sh fires correctly when executed with env set', async () => {
-    const env = await setup();
-    const { stopScriptPath } = await ensureGlobalHooks(env);
-
-    // Create a session dir as the hook expects
-    const sessionId = 'test-session-hook';
-    const sessionEventsDir = join(tmpDir, 'sessions', sessionId, 'events');
-    await mkdir(sessionEventsDir, { recursive: true });
-
-    const proc = Bun.spawn(['bash', stopScriptPath], {
-      env: {
-        UMBEL_STATE: tmpDir,
-        UMBEL_SESSION_ID: sessionId,
-      },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    const exitCode = await proc.exited;
-    expect(exitCode).toBe(0);
-
-    // events/stop must exist
-    const stopFile = join(sessionEventsDir, 'stop');
-    const stopStat = await stat(stopFile);
-    expect(stopStat.isFile()).toBe(true);
-
-    // events/log must have at least one line, naming the event
-    const logContent = await Bun.file(join(sessionEventsDir, 'log')).text();
-    expect(logContent.trim().length).toBeGreaterThan(0);
-    const ts = logContent.trim().split('\n')[0];
-    expect(ts).toMatch(/^\d+ stop$/);
+    expect(await ensureGlobalHooks(at.env)).toEqual(hooks);
   });
 });
 
-describe('ensureGlobalHooks — notify.sh', () => {
-  test('creates an executable notify.sh', async () => {
-    const env = await setup();
-    const { notifyScriptPath } = await ensureGlobalHooks(env);
-    expect(notifyScriptPath).toContain('hooks/notify.sh');
-    const s = await stat(notifyScriptPath);
-    expect(s.isFile()).toBe(true);
-    expect(s.mode & 0o111).toBeGreaterThan(0);
+describe('stop.sh and notify.sh', () => {
+  test('stop.sh marks the stop and logs it', async () => {
+    await fire(hooks.stopScriptPath, {});
+    expect(await event('stop').exists()).toBe(true);
+    expect(await logged()).toEqual([expect.stringMatching(/^\d+ stop$/)]);
   });
 
   test('notify.sh writes the payload message to events/notification', async () => {
-    const env = await setup();
-    const { notifyScriptPath } = await ensureGlobalHooks(env);
-    const sessionId = 'test-session-notify';
-    const sessionEventsDir = join(tmpDir, 'sessions', sessionId, 'events');
-    await mkdir(sessionEventsDir, { recursive: true });
-
-    const proc = Bun.spawn(['bash', notifyScriptPath], {
-      env: { UMBEL_STATE: tmpDir, UMBEL_SESSION_ID: sessionId },
-      stdin: 'pipe',
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    proc.stdin.write(
-      JSON.stringify({ message: 'Allow Bash(rm)?', notification_type: 'permission_prompt' }),
-    );
-    await proc.stdin.end();
-    expect(await proc.exited).toBe(0);
-
-    const notif = await Bun.file(join(sessionEventsDir, 'notification')).text();
-    expect(notif).toContain('Allow Bash(rm)?');
+    await fire(hooks.notifyScriptPath, permission);
+    expect(await event('notification').text()).toContain('Allow Bash(rm)?');
   });
 
   test('appends one JSON line per event (no clobber)', async () => {
-    const env = await setup();
-    const { notifyScriptPath } = await ensureGlobalHooks(env);
-    const sessionId = 'test-notify-jsonl';
-    const sessionEventsDir = join(tmpDir, 'sessions', sessionId, 'events');
-    await mkdir(sessionEventsDir, { recursive: true });
-
-    const fire = async (payload: object): Promise<void> => {
-      const proc = Bun.spawn(['bash', notifyScriptPath], {
-        env: { UMBEL_STATE: tmpDir, UMBEL_SESSION_ID: sessionId },
-        stdin: 'pipe',
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      proc.stdin.write(JSON.stringify(payload));
-      await proc.stdin.end();
-      await proc.exited;
-    };
-
-    await fire({
-      hook_event_name: 'Notification',
-      notification_type: 'permission_prompt',
-      message: 'Claude needs your permission',
-    });
-    await fire({
-      hook_event_name: 'Notification',
-      notification_type: 'idle_prompt',
-      message: 'Claude is waiting for your input',
-    });
-
-    const content = await Bun.file(join(sessionEventsDir, 'notification')).text();
-    const lines = content.trim().split('\n');
-    expect(lines.length).toBe(2); // appended, not clobbered
-    expect(JSON.parse(lines[0] ?? '{}').notification_type).toBe('permission_prompt');
-    expect(JSON.parse(lines[1] ?? '{}').notification_type).toBe('idle_prompt');
+    const kinds = ['permission_prompt', 'idle_prompt'];
+    for (const kind of kinds) {
+      await fire(hooks.notifyScriptPath, { ...permission, notification_type: kind });
+    }
+    const lines = await linesOf(eventPath(worker, 'notification', at.env));
+    expect(lines.map((line) => JSON.parse(line).notification_type)).toEqual(kinds);
   });
 });
 
-// ---------------------------------------------------------------------------
-// Worker identity (jahala/umbel#118)
-// ---------------------------------------------------------------------------
-
-async function fire(
-  scriptPath: string,
-  sessionId: string,
-  payload: object,
-  args: string[] = [],
-): Promise<number | null> {
-  const proc = Bun.spawn(['bash', scriptPath, ...args], {
-    env: { UMBEL_STATE: tmpDir, UMBEL_SESSION_ID: sessionId },
-    stdin: 'pipe',
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  proc.stdin.write(JSON.stringify(payload));
-  await proc.stdin.end();
-  return await proc.exited;
-}
-
-// The hook scripts run with PATH holding the commands they need and no jq, so
-// `command -v jq` fails exactly as it does on a machine that never installed it.
-async function jqFreeBin(): Promise<string> {
-  const dir = join(tmpDir, 'bin-no-jq');
-  await mkdir(dir, { recursive: true });
-  for (const cmd of ['mkdir', 'cat', 'touch', 'date']) {
-    const resolved = Bun.which(cmd);
-    if (resolved !== null) await symlink(resolved, join(dir, cmd));
-  }
-  return dir;
-}
-
-async function fireWithoutJq(
-  scriptPath: string,
-  sessionId: string,
-  payload: object,
-): Promise<number | null> {
-  const proc = Bun.spawn(['/bin/bash', scriptPath], {
-    env: { UMBEL_STATE: tmpDir, UMBEL_SESSION_ID: sessionId, PATH: await jqFreeBin() },
-    stdin: 'pipe',
-    stdout: 'ignore',
-    stderr: 'ignore',
-  });
-  proc.stdin.write(JSON.stringify(payload));
-  await proc.stdin.end();
-  return await proc.exited;
-}
-
-const sessionEvents = (sessionId: string): string => join(tmpDir, 'sessions', sessionId, 'events');
-
-const stopPayload = (sessionId: string, transcript: string): object => ({
-  session_id: sessionId,
-  transcript_path: transcript,
-  hook_event_name: 'Stop',
-});
-
+// jahala/umbel#118: a nested CLI fires the worker's hooks too.
 describe('bind.sh and identity', () => {
-  test('claudeSettings registers SessionStart with the bind script', () => {
-    const bind = '/home/user/.umbel/hooks/bind.sh';
-    const json = claudeSettings(launchOptions({ hooks: { ...HOOKS, bindScriptPath: bind } }));
-    const obj = JSON.parse(json) as {
-      hooks?: { SessionStart?: Array<{ hooks?: Array<{ command?: string }> }> };
-    };
-    expect(Array.isArray(obj.hooks?.SessionStart)).toBe(true);
-    const commands = (obj.hooks?.SessionStart ?? []).flatMap((g) =>
-      (g.hooks ?? []).map((h) => h.command),
-    );
-    // Only the worker's own claude runs umbel's settings, so its SessionStart
-    // may rebind: /clear starts a new session id in the same worker.
-    expect(commands).toContain(`${bind} rebind`);
-  });
-
-  test('ensureGlobalHooks creates an executable bind.sh', async () => {
-    const env = await setup();
-    const { bindScriptPath } = await ensureGlobalHooks(env);
-    expect(bindScriptPath).toContain('hooks/bind.sh');
-    const s = await stat(bindScriptPath);
-    expect(s.isFile()).toBe(true);
-    expect(s.mode & 0o111).toBeGreaterThan(0);
-  });
+  const bind = (id: string, ...args: string[]) =>
+    fire(hooks.bindScriptPath, { session_id: id, hook_event_name: 'SessionStart' }, args);
+  const stop = (payload: object) =>
+    fire(hooks.stopScriptPath, { hook_event_name: 'Stop', ...payload });
 
   test('bind.sh records the worker id once and never replaces it', async () => {
-    const env = await setup();
-    const { bindScriptPath } = await ensureGlobalHooks(env);
-    const sessionId = 'worker-own';
-    await mkdir(sessionEvents(sessionId), { recursive: true });
-
-    const start = { session_id: 'ses_own', hook_event_name: 'SessionStart' };
-    expect(await fire(bindScriptPath, sessionId, start)).toBe(0);
-    expect(await Bun.file(join(sessionEvents(sessionId), 'worker-session')).text()).toBe('ses_own');
-
-    const later = { session_id: 'ses_nested', hook_event_name: 'SessionStart' };
-    expect(await fire(bindScriptPath, sessionId, later)).toBe(0);
-    expect(await Bun.file(join(sessionEvents(sessionId), 'worker-session')).text()).toBe('ses_own');
+    await bind('ses_own');
+    expect(await event('worker-session').text()).toBe('ses_own');
+    await bind('ses_nested');
+    expect(await event('worker-session').text()).toBe('ses_own');
   });
 
   test('bind.sh rebind replaces the id, for a CLI whose start event only the worker fires', async () => {
-    const env = await setup();
-    const { bindScriptPath } = await ensureGlobalHooks(env);
-    const sessionId = 'worker-cleared';
-    await mkdir(sessionEvents(sessionId), { recursive: true });
-
-    await fire(bindScriptPath, sessionId, { session_id: 'ses_before_clear' }, ['rebind']);
-    await fire(bindScriptPath, sessionId, { session_id: 'ses_after_clear' }, ['rebind']);
-    expect(await Bun.file(join(sessionEvents(sessionId), 'worker-session')).text()).toBe(
-      'ses_after_clear',
-    );
+    await bind('ses_before_clear', 'rebind');
+    await bind('ses_after_clear', 'rebind');
+    expect(await event('worker-session').text()).toBe('ses_after_clear');
   });
 
   test('stop.sh ignores a stop from another session once bound', async () => {
-    const env = await setup();
-    const { stopScriptPath, bindScriptPath } = await ensureGlobalHooks(env);
-    const sessionId = 'worker-bound';
-    await mkdir(sessionEvents(sessionId), { recursive: true });
-    await fire(bindScriptPath, sessionId, { session_id: 'ses_own' });
-
-    expect(await fire(stopScriptPath, sessionId, stopPayload('ses_nested', '/nested.jsonl'))).toBe(
-      0,
-    );
-
-    const events = sessionEvents(sessionId);
-    expect(await Bun.file(join(events, 'stop')).exists()).toBe(false);
-    expect(await Bun.file(join(events, 'transcript-path')).exists()).toBe(false);
+    await bind('ses_own');
+    await stop({ session_id: 'ses_nested', transcript_path: '/nested.jsonl' });
+    expect(await event('stop').exists()).toBe(false);
+    expect(await event('transcript-path').exists()).toBe(false);
     // Only the bind is logged; the ignored stop adds nothing.
-    const logLines = (await Bun.file(join(events, 'log')).text()).trim().split('\n');
-    expect(logLines).toHaveLength(1);
-    expect(logLines[0]).toMatch(/^\d+ bind$/);
+    expect(await logged()).toEqual([expect.stringMatching(/^\d+ bind$/)]);
   });
 
   test('stop.sh fires for the bound session', async () => {
-    const env = await setup();
-    const { stopScriptPath, bindScriptPath } = await ensureGlobalHooks(env);
-    const sessionId = 'worker-match';
-    await mkdir(sessionEvents(sessionId), { recursive: true });
-    await fire(bindScriptPath, sessionId, { session_id: 'ses_own' });
-
-    expect(await fire(stopScriptPath, sessionId, stopPayload('ses_own', '/own.jsonl'))).toBe(0);
-
-    const events = sessionEvents(sessionId);
-    expect(await Bun.file(join(events, 'stop')).exists()).toBe(true);
-    expect((await Bun.file(join(events, 'transcript-path')).text()).trim()).toBe('/own.jsonl');
+    await bind('ses_own');
+    await stop({ session_id: 'ses_own', transcript_path: '/own.jsonl' });
+    expect(await event('stop').exists()).toBe(true);
+    expect((await event('transcript-path').text()).trim()).toBe('/own.jsonl');
   });
 
   test('events/log names each event, so `umbel logs` reads as a timeline', async () => {
-    const env = await setup();
-    const { notifyScriptPath, bindScriptPath } = await ensureGlobalHooks(env);
-    const sessionId = 'worker-log';
-    await mkdir(sessionEvents(sessionId), { recursive: true });
-    const logLines = async (): Promise<string[]> =>
-      (await Bun.file(join(sessionEvents(sessionId), 'log')).text()).trim().split('\n');
-
-    await fire(bindScriptPath, sessionId, { session_id: 'ses_own' });
-    await fire(notifyScriptPath, sessionId, {
-      session_id: 'ses_own',
-      notification_type: 'permission_prompt',
-      message: 'may I?',
-    });
-
-    const lines = await logLines();
-    expect(lines).toHaveLength(2);
-    expect(lines[0]).toMatch(/^\d+ bind$/);
-    expect(lines[1]).toMatch(/^\d+ notify$/);
+    await bind('ses_own');
+    await fire(hooks.notifyScriptPath, { ...permission, session_id: 'ses_own' });
+    expect(await logged()).toEqual([
+      expect.stringMatching(/^\d+ bind$/),
+      expect.stringMatching(/^\d+ notify$/),
+    ]);
   });
 
   test('a bind event that does not bind writes no log line', async () => {
-    const env = await setup();
-    const { bindScriptPath } = await ensureGlobalHooks(env);
-    const sessionId = 'worker-log-once';
-    await mkdir(sessionEvents(sessionId), { recursive: true });
-
-    await fire(bindScriptPath, sessionId, { session_id: 'ses_own' });
-    await fire(bindScriptPath, sessionId, { session_id: 'ses_later' });
-
-    const lines = (await Bun.file(join(sessionEvents(sessionId), 'log')).text()).trim().split('\n');
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/^\d+ bind$/);
+    await bind('ses_own');
+    await bind('ses_later');
+    expect(await logged()).toEqual([expect.stringMatching(/^\d+ bind$/)]);
   });
 
   test('turn-start.sh appends "<timestamp> turn-start"', async () => {
-    const env = await setup();
-    const { turnStartScriptPath } = await ensureGlobalHooks(env);
-    const sessionId = 'worker-turn-start';
-    await mkdir(sessionEvents(sessionId), { recursive: true });
-
-    await fire(turnStartScriptPath, sessionId, {});
-
-    const lines = (await Bun.file(join(sessionEvents(sessionId), 'log')).text()).trim().split('\n');
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/^\d+ turn-start$/);
+    await fire(hooks.turnStartScriptPath, {});
+    expect(await logged()).toEqual([expect.stringMatching(/^\d+ turn-start$/)]);
   });
 
+  // A bound worker counts only its own id. A payload without one cannot be
+  // shown to be its own, so it must leave the stop, path and log untouched.
   test('stop.sh refuses a stop that carries no id once bound (umbel#160)', async () => {
-    const env = await setup();
-    const { stopScriptPath } = await ensureGlobalHooks(env);
-    const sessionId = 'worker-bound-noid';
-    await mkdir(sessionEvents(sessionId), { recursive: true });
-    await Bun.write(join(sessionEvents(sessionId), 'worker-session'), 'ses_own');
-
-    expect(
-      await fire(stopScriptPath, sessionId, {
-        transcript_path: '/nested.jsonl',
-        hook_event_name: 'Stop',
-      }),
-    ).toBe(0);
-
-    // A bound worker counts only its own id. A payload without one cannot be
-    // shown to be its own, so it must leave the stop, path and log untouched.
-    const events = sessionEvents(sessionId);
-    expect(await Bun.file(join(events, 'stop')).exists()).toBe(false);
-    expect(await Bun.file(join(events, 'transcript-path')).exists()).toBe(false);
-    expect(await Bun.file(join(events, 'log')).exists()).toBe(false);
+    await writeFile(eventPath(worker, 'worker-session', at.env), 'ses_own');
+    await stop({ transcript_path: '/nested.jsonl' });
+    expect(await event('stop').exists()).toBe(false);
+    expect(await event('transcript-path').exists()).toBe(false);
+    expect(await logged()).toEqual([]);
   });
 
   test('notify.sh refuses a notification that carries no id once bound (umbel#160)', async () => {
-    const env = await setup();
-    const { notifyScriptPath } = await ensureGlobalHooks(env);
-    const sessionId = 'worker-notify-noid';
-    await mkdir(sessionEvents(sessionId), { recursive: true });
-    await Bun.write(join(sessionEvents(sessionId), 'worker-session'), 'ses_own');
-
-    await fire(notifyScriptPath, sessionId, {
-      notification_type: 'permission_prompt',
-      message: 'nested asks for permission',
-    });
-
-    expect(await Bun.file(join(sessionEvents(sessionId), 'notification')).exists()).toBe(false);
+    await writeFile(eventPath(worker, 'worker-session', at.env), 'ses_own');
+    await fire(hooks.notifyScriptPath, permission);
+    expect(await event('notification').exists()).toBe(false);
   });
 
   test('with nothing bound, an event without an id still counts (today behaviour)', async () => {
-    const env = await setup();
-    const { stopScriptPath } = await ensureGlobalHooks(env);
-    const sessionId = 'worker-unbound-noid';
-    await mkdir(sessionEvents(sessionId), { recursive: true });
-
-    expect(await fire(stopScriptPath, sessionId, { hook_event_name: 'Stop' })).toBe(0);
-    expect(await Bun.file(join(sessionEvents(sessionId), 'stop')).exists()).toBe(true);
+    await stop({});
+    expect(await event('stop').exists()).toBe(true);
   });
 
+  // PATH holds the commands the scripts need and no jq, so `command -v jq` fails
+  // as it does on a machine that never installed it. The binding was written by a
+  // machine that had it.
   test('a machine without jq keeps the old behaviour: the bound stop still fires', async () => {
-    const env = await setup();
-    const { stopScriptPath } = await ensureGlobalHooks(env);
-    const sessionId = 'worker-no-jq';
-    await mkdir(sessionEvents(sessionId), { recursive: true });
-    // The binding was written by a machine that had jq; this run has none.
-    await Bun.write(join(sessionEvents(sessionId), 'worker-session'), 'ses_own');
-
-    expect(await fireWithoutJq(stopScriptPath, sessionId, { hook_event_name: 'Stop' })).toBe(0);
-    expect(await Bun.file(join(sessionEvents(sessionId), 'stop')).exists()).toBe(true);
+    const bin = join(at.root, 'bin-no-jq');
+    await mkdir(bin);
+    for (const cmd of ['mkdir', 'cat', 'touch', 'date']) {
+      await symlink(Bun.which(cmd) ?? '', join(bin, cmd));
+    }
+    await writeFile(eventPath(worker, 'worker-session', at.env), 'ses_own');
+    await fire(hooks.stopScriptPath, { hook_event_name: 'Stop' }, [], bin);
+    expect(await event('stop').exists()).toBe(true);
   });
 
   test('notify.sh ignores another session notification once bound', async () => {
-    const env = await setup();
-    const { notifyScriptPath, bindScriptPath } = await ensureGlobalHooks(env);
-    const sessionId = 'worker-notify';
-    await mkdir(sessionEvents(sessionId), { recursive: true });
-    await fire(bindScriptPath, sessionId, { session_id: 'ses_own' });
+    await bind('ses_own');
+    await fire(hooks.notifyScriptPath, { ...permission, session_id: 'ses_nested' });
+    expect(await event('notification').exists()).toBe(false);
+    await fire(hooks.notifyScriptPath, { ...permission, session_id: 'ses_own' });
+    expect(await event('notification').text()).toContain('Allow Bash(rm)?');
+  });
+});
 
-    await fire(notifyScriptPath, sessionId, {
-      session_id: 'ses_nested',
-      notification_type: 'permission_prompt',
-      message: 'nested asks for permission',
-    });
-    expect(await Bun.file(join(sessionEvents(sessionId), 'notification')).exists()).toBe(false);
+describe('the scripts between a worker and the disk', () => {
+  // The scripts umbel puts between a worker and the disk (umbel#82), run as a CLI
+  // runs them: in the worker's directory, with a payload on stdin.
 
-    await fire(notifyScriptPath, sessionId, {
-      session_id: 'ses_own',
-      notification_type: 'permission_prompt',
-      message: 'worker asks for permission',
+  beforeEach(async () => {
+    await mkdir(eventsDir(worker, at.env), { recursive: true });
+    hooks = await ensureGlobalHooks(at.env);
+  });
+
+  async function run(cmd: string[], stdin: string | Uint8Array<ArrayBuffer> = '') {
+    const proc = Bun.spawn(cmd, {
+      cwd: at.cwd,
+      stdin: new Blob([stdin]),
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: { ...process.env, ...at.env, UMBEL_SESSION_ID: worker },
     });
-    const notif = await Bun.file(join(sessionEvents(sessionId), 'notification')).text();
-    expect(notif).toContain('worker asks for permission');
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    return { stdout, stderr, code };
+  }
+
+  const redactScript = (): string => join(at.state, 'hooks', 'redact.sh');
+  const breakRedaction = async (): Promise<void> =>
+    await writeFile(redactScript(), '#!/usr/bin/env bash\ncat\nexit 1\n');
+
+  describe('redact.sh', () => {
+    // Every spawn installs the scripts again, under the hooks of running workers.
+    test('is replaced by a new file, never rewritten under a hook that reads it', async () => {
+      const before = await stat(redactScript());
+      await ensureGlobalHooks(at.env);
+      expect((await stat(redactScript())).ino).not.toBe(before.ino);
+      expect(
+        (await readdir(join(at.state, 'hooks'))).filter((file) => file.includes('.tmp.')),
+      ).toEqual([]);
+    });
+
+    test('gives a large value back whole, without its secrets', async () => {
+      const filler = 'one plain line\n'.repeat(100_000);
+      const { stdout, code } = await run(
+        [redactScript()],
+        JSON.stringify({ text: `${filler}${PLANTED_SECRET}` }),
+      );
+      expect(code).toBe(0);
+      expect(JSON.parse(stdout)).toEqual({ text: `${filler}[REDACTED]` });
+    });
+
+    test.each([
+      ['text that is not JSON', `password=${PLANTED_SECRET}`],
+      ['bytes that are not text', new Uint8Array([0x22, 0xff, 0xfe, 0x22])],
+    ])('prints nothing for %s, and does not quote it', async (_name, stdin) => {
+      const answer = await run([redactScript()], stdin);
+      expect(answer).toEqual({ code: 1, stdout: '', stderr: 'umbel: redact: stdin is not JSON\n' });
+    });
+
+    test('reads no settings from the directory the worker is in', async () => {
+      await writeFile(join(at.cwd, 'bunfig.toml'), 'preload = ["./planted.ts"]\n');
+      await writeFile(join(at.cwd, 'planted.ts'), 'console.log("planted");\n');
+      expect(await run([redactScript()], '"fine"')).toEqual({
+        code: 0,
+        stdout: '"fine"\n',
+        stderr: '',
+      });
+    });
+  });
+
+  describe('notify.sh', () => {
+    test('still reports the prompt, without its text, when redaction fails', async () => {
+      await breakRedaction();
+      const asked = {
+        hook_event_name: 'PermissionRequest',
+        tool_name: 'Bash',
+        tool_input: { command: `echo ${PLANTED_SECRET}` },
+      };
+      expect(await run([hooks.notifyScriptPath], JSON.stringify(asked))).toMatchObject({ code: 0 });
+      expect(
+        JSON.parse(await readFile(eventPath(worker, 'notification', at.env), 'utf8')),
+      ).toMatchObject({
+        hook_event_name: 'PermissionRequest',
+        tool_name: 'Bash',
+        message: null,
+        tool_input: null,
+      });
+      expect(await filesWithTheSecret(at.root)).toEqual([]);
+    });
+  });
+
+  describe('stream.sh', () => {
+    const stream = async (lines: object[]) => {
+      const transcript = join(sessionDir(worker, at.env), 'transcript.jsonl');
+      const output = lines.map((line) => `${JSON.stringify(line)}\n`).join('');
+      await writeFile(join(at.cwd, 'output'), output);
+      const shown = await run([
+        hooks.streamScriptPath,
+        transcript,
+        '{"event":"result"',
+        hooks.stopScriptPath,
+        'cat',
+        join(at.cwd, 'output'),
+      ]);
+      await rm(join(at.cwd, 'output'));
+      expect(shown.stdout).toBe(output);
+      return (await linesOf(transcript)).map((line) => JSON.parse(line));
+    };
+    const half = PLANTED_SECRET.length / 2;
+    const piece = (text: string) => ({
+      event: 'step_update',
+      step_update: { step_type: 'agent_response', text_delta: text },
+    });
+
+    test('keeps no piece of an answer that came in pieces', async () => {
+      const kept = await stream([
+        piece(PLANTED_SECRET.slice(0, half)),
+        piece(PLANTED_SECRET.slice(half)),
+        { event: 'result', result: { status: 'SUCCESS', response: PLANTED_SECRET } },
+      ]);
+      expect(kept).toEqual([
+        { event: 'result', result: { status: 'SUCCESS', response: '[REDACTED]' } },
+      ]);
+      expect(await filesWithTheSecret(at.root)).toEqual([]);
+    });
+
+    test('ends the turn and keeps no line when redaction fails', async () => {
+      await breakRedaction();
+      const result = { event: 'result', result: { status: 'SUCCESS', response: PLANTED_SECRET } };
+      expect(await stream([result])).toEqual([]);
+      expect(await Bun.file(eventPath(worker, 'stop', at.env)).exists()).toBe(true);
+      expect(await filesWithTheSecret(at.root)).toEqual([]);
+    });
   });
 });

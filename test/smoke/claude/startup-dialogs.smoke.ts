@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
+import { run } from '../../../src/adapters/exec.ts';
 import { capturePane } from '../../../src/adapters/tmux.ts';
 import { ClaudeProvider } from '../../../src/core/providers/claude.ts';
 import { hasSession } from '../../support/tmux.ts';
-import { bench, smokeDescribe } from '../helpers.ts';
+import { smokeBench, smokeDescribe } from '../helpers.ts';
 
 // ---------------------------------------------------------------------------
 // Startup-dialog dismissal against the installed Claude Code.
@@ -21,23 +22,13 @@ import { bench, smokeDescribe } from '../helpers.ts';
 // the real dialog.
 // ---------------------------------------------------------------------------
 
-async function untrustedClone(dir: string): Promise<void> {
-  const repoRoot = new URL('../../../', import.meta.url).pathname;
-  const proc = Bun.spawn(['git', 'clone', '--quiet', '--no-hardlinks', repoRoot, dir], {
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  if ((await proc.exited) !== 0) {
-    throw new Error(`clone failed: ${await new Response(proc.stderr).text()}`);
-  }
-}
-
 smokeDescribe('claude', 'claude startup dialogs', () => {
-  const b = bench();
+  const b = smokeBench();
 
   test('a worker spawned into an untrusted repo survives and reaches the main UI', async () => {
     const cwd = join(b.cwd, 'repo');
-    await untrustedClone(cwd);
+    const repository = join(import.meta.dir, '../../..');
+    await run(['git', 'clone', '--quiet', '--no-hardlinks', repository, cwd]);
     const r = await b.umbel(['spawn', '--name', 'trust', '--cwd', cwd, '--unattended']);
     expect(r).toMatchObject({ code: 0 });
 

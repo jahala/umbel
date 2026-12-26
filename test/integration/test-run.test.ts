@@ -4,17 +4,12 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession, newSession, paneState } from '../../src/adapters/tmux.ts';
+import { endedPid } from '../support/procs.ts';
 import { clearDeadRuns, folderOf, socketOf } from '../support/test-run.ts';
-
-async function killedRun(): Promise<number> {
-  const killed = Bun.spawn(['true']);
-  await killed.exited;
-  return killed.pid;
-}
 
 test('a run ends the tmux servers of runs that were killed, and no others', async () => {
   const session = { name: 'left', cwd: '/tmp', cmd: ['sleep', '600'] };
-  const gone = { UMBEL_TMUX_SOCKET: `${socketOf(await killedRun())}-x` };
+  const gone = { UMBEL_TMUX_SOCKET: `${socketOf(await endedPid())}-x` };
   const own = { UMBEL_TMUX_SOCKET: `${socketOf(process.pid)}-x` };
   await Promise.all([newSession(session, gone), newSession(session, own)]);
 
@@ -26,7 +21,7 @@ test('a run ends the tmux servers of runs that were killed, and no others', asyn
 });
 
 test('a run clears the temp folders of runs that were killed, and keeps its own', async () => {
-  const gone = folderOf(await killedRun());
+  const gone = folderOf(await endedPid());
   await mkdir(gone);
   await writeFile(join(gone, 'left.txt'), 'left');
   const own = await mkdtemp(join(tmpdir(), 'umbel-own-'));
@@ -37,14 +32,25 @@ test('a run clears the temp folders of runs that were killed, and keeps its own'
   expect(existsSync(own)).toBe(true);
 });
 
+const testsWith = async (pattern: RegExp): Promise<string[]> => {
+  const root = join(import.meta.dir, '..');
+  const found: string[] = [];
+  for await (const file of new Bun.Glob('**/*.ts').scan(root)) {
+    if (pattern.test(await Bun.file(join(root, file)).text())) found.push(file);
+  }
+  return found;
+};
+
 // homedir() names the person's own home folder in a test process: see useOwnHome.
 test('no test builds a path on the real home folder', async () => {
-  const root = join(import.meta.dir, '..');
-  const joins: string[] = [];
-  for await (const file of new Bun.Glob('**/*.ts').scan(root)) {
-    if (/join\(\s*homedir\(\)/.test(await Bun.file(join(root, file)).text())) joins.push(file);
-  }
-  expect(joins).toEqual([]);
+  expect(await testsWith(/join\(\s*homedir\(\)/)).toEqual([]);
+});
+
+// Without the pin, a call that names no state root goes to the server that holds the
+// person's own workers.
+test('nothing but the set-up of a run changes the tmux socket it is pinned to', async () => {
+  const changes = /process\.env\.UMBEL_TMUX_SOCKET\s*(\?\?)?=[^=]|delete process\.env\.UMBEL_TMUX/;
+  expect(await testsWith(changes)).toEqual(['setup.ts']);
 });
 
 // The inner run starts workers that keep their transcripts in the home folder.
@@ -54,7 +60,8 @@ test('a run that ends leaves nothing in the home folder, no temp folder and no t
   // tmux takes a socket path of about a hundred characters, no more.
   const sockets = await mkdtemp('/tmp/umbel-test-sockets-');
   try {
-    const proc = Bun.spawn(['bun', 'test', './test/integration/spawn-reused-name.test.ts'], {
+    const workers = './test/integration/spawn.reused-name.test.ts';
+    const proc = Bun.spawn(['bun', 'test', '--timeout', '60000', workers], {
       cwd: join(import.meta.dir, '../..'),
       env: {
         ...process.env,

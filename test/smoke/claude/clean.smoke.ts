@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Server } from 'bun';
-import { bench, smokeDescribe } from '../helpers.ts';
+import { smokeBench, smokeDescribe } from '../helpers.ts';
 
 // What a clean worker knows is what its CLI sends to the model, so the model here
 // is a server that keeps every request (umbel#210). It costs nobody a subscription,
@@ -29,7 +29,7 @@ const described = (name: string): string =>
   `---\nname: ${name.toLowerCase()}\ndescription: ${name}\n---\n`;
 
 smokeDescribe('claude', 'claude: a clean worker', () => {
-  const b = bench(['CLAUDE_CONFIG_DIR']);
+  const b = smokeBench(['CLAUDE_CONFIG_DIR']);
   let model: Server<undefined>;
   let sent = '';
 

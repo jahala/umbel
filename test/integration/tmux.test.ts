@@ -1,237 +1,133 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { randomBytes } from 'node:crypto';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { execute } from '../../src/adapters/exec.ts';
 import {
   capturePane,
   killSession,
   newSession,
   paneState,
   sendText,
+  socketFor,
 } from '../../src/adapters/tmux.ts';
+import type { Env } from '../../src/core/env.ts';
 import { TmuxError } from '../../src/core/errors.ts';
-import { hasSession, listSessions } from '../support/tmux.ts';
+import { bench } from '../support/bench.ts';
+import { withEnv } from '../support/cli.ts';
+import { linesOf } from '../support/fakes.ts';
+import { socketOf } from '../support/test-run.ts';
+import { hasSession, listSessions, pathWithTmux } from '../support/tmux.ts';
+import { until } from '../support/until.ts';
 
-// Each test run uses a unique run-id so parallel runs don't collide.
-const RUN_ID = randomBytes(4).toString('hex');
-function sessionName(suffix: string): string {
-  return `test-${RUN_ID}-${suffix}`;
-}
+const at = bench();
+const name = 'worker';
+const start = (session = name, cmd = ['bash']): Promise<void> =>
+  newSession({ name: session, cwd: at.cwd, cmd });
 
-const CREATED: string[] = [];
-
-async function safeKill(name: string): Promise<void> {
-  try {
-    await killSession(name);
-  } catch {
-    // ignore — idempotent cleanup
-  }
-}
-
-// The pane once it shows the text, or as it stands after ten seconds without.
-async function paneShowing(name: string, ...texts: string[]): Promise<string> {
-  for (let i = 0; i < 200; i++) {
-    const pane = await capturePane(name);
-    if (texts.every((text) => pane.includes(text))) return pane;
-    await Bun.sleep(50);
-  }
-  return await capturePane(name);
-}
-
-afterAll(async () => {
-  await Promise.all(CREATED.map(safeKill));
-});
-
-describe('newSession + hasSession', () => {
-  test('creates a session that hasSession detects', async () => {
-    const name = sessionName('create');
-    CREATED.push(name);
-    await newSession({ name, cwd: '/tmp', cmd: ['bash'] });
-    expect(await hasSession(name)).toBe(true);
+const paneShowing = (session: string, ...texts: string[]): Promise<string> =>
+  until(`${session} shows ${texts.join(' and ')}`, async () => {
+    const pane = await capturePane(session);
+    return texts.every((text) => pane.includes(text)) ? pane : undefined;
   });
 
-  test('hasSession returns false for non-existent session', async () => {
-    expect(await hasSession(`no-such-session-${RUN_ID}`)).toBe(false);
+describe('newSession, hasSession and listSessions', () => {
+  test('a session that was made is found, under its bare name, and no other', async () => {
+    for (const each of ['one', 'two']) await start(each);
+    expect((await listSessions()).sort()).toEqual(['one', 'two']);
+    expect(await hasSession('one')).toBe(true);
+    expect(await hasSession('three')).toBe(false);
   });
-});
 
-describe('listSessions', () => {
-  test('returns only umbel-prefixed sessions we created', async () => {
-    const name1 = sessionName('list1');
-    const name2 = sessionName('list2');
-    CREATED.push(name1, name2);
-    await newSession({ name: name1, cwd: '/tmp', cmd: ['bash'] });
-    await newSession({ name: name2, cwd: '/tmp', cmd: ['bash'] });
-
-    const sessions = await listSessions();
-    // All returned names must be bare (no umbel- prefix)
-    for (const s of sessions) {
-      expect(s.startsWith('umbel-')).toBe(false);
-    }
-    expect(sessions).toContain(name1);
-    expect(sessions).toContain(name2);
+  test('a worker argument ending in ; stays one argument', async () => {
+    await start(name, ['printf', '<%s>', 'one;', ';', 'two']);
+    expect((await paneShowing(name, 'two')).trim()).toStartWith('<one;><;><two>');
   });
 });
 
 describe('sendText + capturePane', () => {
-  let sessionForSend: string;
-
-  beforeAll(async () => {
-    sessionForSend = sessionName('send');
-    CREATED.push(sessionForSend);
-    await newSession({ name: sessionForSend, cwd: '/tmp', cmd: ['bash'] });
-  });
-
   test('single-line send appears in capturePane', async () => {
-    const marker = `UMBEL_SINGLE_${RUN_ID}`;
-    await sendText(sessionForSend, `echo ${marker}`);
-    expect(await paneShowing(sessionForSend, marker)).toContain(marker);
+    await start();
+    await sendText(name, 'echo ONE-LINE');
+    await paneShowing(name, 'ONE-LINE');
   });
 
   // tmux reads a leading dash as its own option and a closing `;` as the end of
   // its command.
   test('text that looks like tmux syntax arrives as typed', async () => {
-    const name = sessionName('syntax');
-    CREATED.push(name);
-    await newSession({ name, cwd: '/tmp', cmd: ['cat'] });
+    await start(name, ['cat']);
     for (const text of ['-l is a flag', 'rm the file;', 'a \\; b;;', '--']) {
       await sendText(name, text);
-      const echoed = async (): Promise<number> =>
-        (await capturePane(name)).split('\n').filter((line) => line === text).length;
-      for (let i = 0; i < 100 && (await echoed()) < 2; i++) await Bun.sleep(50);
-      expect(`${text} x${await echoed()}`).toBe(`${text} x2`);
+      // The terminal shows what is typed, and cat says it again.
+      await until(`${text} twice on the pane`, async () => {
+        const lines = (await capturePane(name)).split('\n');
+        return lines.filter((line) => line === text).length === 2;
+      });
     }
   });
 
   // Every process on the machine can read another's command line.
   test('no text is on a command line, however short', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'umbel-tmux-argv-'));
-    const path = process.env.PATH ?? '';
-    const shim = join(dir, 'tmux');
-    await writeFile(
-      shim,
-      `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${dir}/argv"\nPATH="${path}" exec tmux "$@"\n`,
-    );
-    await chmod(shim, 0o755);
-    process.env.PATH = `${dir}:${path}`;
-    try {
-      await sendText(sessionForSend, `: my-secret-${RUN_ID}`);
-    } finally {
-      process.env.PATH = path;
-    }
-    const argv = await readFile(join(dir, 'argv'), 'utf8');
-    await rm(dir, { recursive: true, force: true });
+    await start();
+    const log = join(at.root, 'argv');
+    const PATH = await pathWithTmux(at, `printf '%s\\n' "$*" >> '${log}'\nreal "$@"`);
+    await withEnv({ PATH }, () => sendText(name, ': my-secret'));
+    const argv = (await linesOf(log)).join('\n');
     expect(argv).toContain('Enter');
     expect(argv).not.toContain('my-secret');
-    const typed = `my-secret-${RUN_ID}`;
-    expect(await paneShowing(sessionForSend, typed)).toContain(typed);
-  });
-
-  test('a worker argument ending in ; stays one argument', async () => {
-    const name = sessionName('arg');
-    CREATED.push(name);
-    await newSession({ name, cwd: '/tmp', cmd: ['printf', '<%s>', 'one;', ';', 'two'] });
-    expect((await paneShowing(name, 'two')).trim()).toStartWith('<one;><;><two>');
+    await paneShowing(name, 'my-secret');
   });
 
   test('multi-line send all lines appear in capturePane', async () => {
-    const markerA = `UMBEL_MULTI_A_${RUN_ID}`;
-    const markerB = `UMBEL_MULTI_B_${RUN_ID}`;
-    await sendText(sessionForSend, `echo ${markerA}\necho ${markerB}`);
-    const output = await paneShowing(sessionForSend, markerA, markerB);
-    expect(output).toContain(markerA);
-    expect(output).toContain(markerB);
+    await start();
+    await sendText(name, 'echo FIRST-LINE\necho SECOND-LINE');
+    await paneShowing(name, 'FIRST-LINE', 'SECOND-LINE');
   });
 
   test('long text (>1000 chars) uses load-buffer path', async () => {
-    const longText = `echo UMBEL_LONG_${RUN_ID}_${'x'.repeat(1010)}`;
-    await sendText(sessionForSend, longText);
-    const marker = `UMBEL_LONG_${RUN_ID}`;
-    expect(await paneShowing(sessionForSend, marker)).toContain(marker);
+    await start();
+    await sendText(name, `echo LONG-LINE-${'x'.repeat(1010)}`);
+    await paneShowing(name, 'LONG-LINE-');
+  });
+
+  test('sends to two sessions at once do not collide', async () => {
+    for (const each of ['one', 'two']) await start(each);
+    await Promise.all([sendText('one', 'echo FOR-ONE'), sendText('two', 'echo FOR-TWO')]);
+    expect(await paneShowing('one', 'FOR-ONE')).not.toContain('FOR-TWO');
+    expect(await paneShowing('two', 'FOR-TWO')).not.toContain('FOR-ONE');
+  });
+
+  test('capturePane on non-existent session throws TmuxError', async () => {
+    await expect(capturePane(name, 10)).rejects.toBeInstanceOf(TmuxError);
   });
 });
 
 describe('killSession', () => {
   test('kill is idempotent — no error if session already gone', async () => {
-    const name = sessionName('kill');
-    CREATED.push(name);
-    await newSession({ name, cwd: '/tmp', cmd: ['bash'] });
+    await start();
     await killSession(name);
     expect(await hasSession(name)).toBe(false);
-    // Second kill must not throw
-    await expect(killSession(name)).resolves.toBeUndefined();
+    await killSession(name);
   });
 });
 
-describe('concurrent sends to different sessions', () => {
-  test('sends do not collide', async () => {
-    const nameA = sessionName('concA');
-    const nameB = sessionName('concB');
-    CREATED.push(nameA, nameB);
-    await newSession({ name: nameA, cwd: '/tmp', cmd: ['bash'] });
-    await newSession({ name: nameB, cwd: '/tmp', cmd: ['bash'] });
-
-    const markerA = `CONC_A_${RUN_ID}`;
-    const markerB = `CONC_B_${RUN_ID}`;
-    await Promise.all([sendText(nameA, `echo ${markerA}`), sendText(nameB, `echo ${markerB}`)]);
-
-    const [outA, outB] = await Promise.all([
-      paneShowing(nameA, markerA),
-      paneShowing(nameB, markerB),
-    ]);
-    expect(outA).toContain(markerA);
-    expect(outB).toContain(markerB);
-    // Markers must not cross-contaminate
-    expect(outA).not.toContain(markerB);
-    expect(outB).not.toContain(markerA);
-  });
-});
-
-describe('TmuxError on invalid operations', () => {
-  test('capturePane on non-existent session throws TmuxError', async () => {
-    await expect(capturePane(`no-such-session-${RUN_ID}`, 10)).rejects.toBeInstanceOf(TmuxError);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// listSessions catch path — no server running
-//
-// This used to run `tmux kill-server`, which is not scoped to anything: it
-// destroys every session on the default socket, so a test run would reap live
-// workers belonging to other agents (and anyone else's tmux) on the same
-// machine. It did exactly that, repeatedly, and cost three agents four runs to
-// find. There is no safe way to kill a shared server, so this no longer kills
-// anything: TMUX_TMPDIR points tmux at an empty socket dir where no server has
-// ever run, which reaches the identical catch path with no blast radius.
-// ---------------------------------------------------------------------------
-
+// `tmux kill-server` is not scoped to anything: a test run that used it reaped live
+// workers of other agents on the same machine. TMUX_TMPDIR points tmux at an empty
+// socket dir where no server has ever run, which reaches the identical catch path
+// with no blast radius.
 describe('paneStates with no server', () => {
   test('returns [] when tmux server is not running', async () => {
-    await Promise.all(CREATED.splice(0).map(safeKill));
-
     // Run the real adapter in a child, because Bun.spawn snapshots the
     // environment at startup: mutating process.env.TMUX_TMPDIR here would not
     // reach the tmux it shells out to, and the assertion would silently read
     // the machine's actual sessions instead of an empty socket.
-    const isolated = await mkdtemp(join(tmpdir(), 'umbel-tmux-empty-'));
-    const adapter = join(import.meta.dir, '../../src/adapters/tmux.ts');
-    const proc = Bun.spawn(
-      [
-        'bun',
-        '-e',
-        `console.log(JSON.stringify([...await (await import(${JSON.stringify(adapter)})).paneStates()]))`,
-      ],
-      {
-        env: { ...process.env, TMUX_TMPDIR: isolated },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      },
-    );
-    const out = await new Response(proc.stdout).text();
-    await proc.exited;
-
-    expect(JSON.parse(out.trim())).toEqual([]);
+    const nowhere = join(at.root, 'sockets');
+    await mkdir(nowhere);
+    const adapter = JSON.stringify(join(import.meta.dir, '../../src/adapters/tmux.ts'));
+    const script = `console.log(JSON.stringify([...await (await import(${adapter})).paneStates()]))`;
+    const { stdout } = await execute(['bun', '-e', script], {
+      env: { ...(process.env as Record<string, string>), TMUX_TMPDIR: nowhere },
+    });
+    expect(JSON.parse(stdout)).toEqual([]);
   });
 });
 
@@ -239,16 +135,154 @@ describe('paneStates with no server', () => {
 // a lookup of a dead worker found a live one whose name it starts (umbel#154).
 describe('a session target names exactly one session', () => {
   test('with only <name>b alive, <name> is found by nothing and killing it spares <name>b', async () => {
-    const base = sessionName('pfx');
-    const longer = `${base}b`;
-    CREATED.push(longer);
-    await newSession({ name: longer, cwd: '/tmp', cmd: ['bash'] });
+    const longer = `${name}b`;
+    await start(longer);
 
-    expect(await hasSession(base)).toBe(false);
-    expect((await paneState(base)).exists).toBe(false);
-    await expect(capturePane(base)).rejects.toThrow();
-    await safeKill(base);
+    expect(await hasSession(name)).toBe(false);
+    expect((await paneState(name)).exists).toBe(false);
+    await expect(capturePane(name)).rejects.toThrow();
+    await killSession(name);
 
     expect(await hasSession(longer)).toBe(true);
+  });
+});
+
+/**
+ * Socket isolation.
+ *
+ * umbel used to put every worker on the default tmux socket, alongside the
+ * user's own sessions and every other agent's. Anything that reaps that server
+ * — a stray `tmux kill-server`, a user tidying up, another agent's cleanup —
+ * takes the whole fleet with it, silently: a vanished session leaves no pane
+ * and no log, and is indistinguishable from a worker that died on its own.
+ *
+ * The socket is derived from the state root, so a worker set is only visible to
+ * umbel invocations sharing that root. Tests, which use a temp UMBEL_STATE, are
+ * therefore isolated from real workers by construction rather than by care.
+ */
+describe('one socket for each state root', () => {
+  const name = 'isolated';
+  const live = (env: Env): Promise<void> =>
+    newSession({ name, cwd: at.cwd, cmd: ['sleep', '600'] }, env);
+  // A server of this run, which the run ends with the rest of its own.
+  const socket = (suffix: string): Env => ({
+    UMBEL_TMUX_SOCKET: `${socketOf(process.pid)}-${suffix}`,
+  });
+
+  // Socket NAMING is a pure function and is unit-tested below. These exercise the
+  // runtime consequence — that a session on one socket genuinely cannot be seen
+  // from another — with explicit socket names, because the whole test run is
+  // pinned to a single socket by test/setup.ts and would otherwise agree with
+  // itself no matter what the derivation did.
+  describe('tmux socket isolation', () => {
+    test('a session on one socket is invisible from another', async () => {
+      const [a, b] = [socket('iso-a'), socket('iso-b')];
+      await live(a);
+      expect(await hasSession(name, a)).toBe(true);
+      expect(await hasSession(name, b)).toBe(false);
+      expect(await listSessions(b)).not.toContain(name);
+    });
+
+    describe('socketFor — derivation', () => {
+      // An empty name is no override. The pinned one would short-circuit derivation by
+      // design, and make every assertion below vacuously true.
+      const socketOn = (UMBEL_STATE?: string): string =>
+        socketFor({ UMBEL_STATE, UMBEL_TMUX_SOCKET: '' });
+      test('different state roots derive different sockets, and one root the same', () => {
+        expect(socketOn('/tmp/root-a')).toBe(socketOn('/tmp/root-a'));
+        expect(socketOn('/tmp/root-a')).not.toBe(socketOn('/tmp/root-b'));
+      });
+
+      test('never the default socket, whatever the root', () => {
+        for (const root of ['/tmp/a', undefined]) expect(socketOn(root)).toMatch(/^umbel-/);
+      });
+
+      test('an explicit socket overrides derivation', () => {
+        const env = { UMBEL_STATE: '/tmp/root-a', UMBEL_TMUX_SOCKET: 'chosen' };
+        expect(socketFor(env)).toBe('chosen');
+      });
+    });
+
+    // The guarantee that actually matters: a `tmux kill-server` by the user, or
+    // by anything else on the default socket, cannot reach an umbel worker.
+    test('umbel workers do not appear on the default tmux socket', async () => {
+      await live(at.env);
+      expect(await hasSession(name)).toBe(true);
+      // Read the default socket directly, not through the adapter.
+      const { stdout } = await execute(['tmux', 'list-sessions', '-F', '#{session_name}']);
+      expect(stdout).not.toContain(name);
+    });
+
+    test('two roots sharing an explicit socket can see each other', async () => {
+      await live({ UMBEL_STATE: '/tmp/root-a', ...socket('shared') });
+      expect(await hasSession(name, { UMBEL_STATE: '/tmp/root-b', ...socket('shared') })).toBe(
+        true,
+      );
+    });
+  });
+});
+
+describe('the end of a server', () => {
+  // A tmux server ends with its last session, and answers a client that reaches
+  // it on its way out with an error. Killing the only worker and starting the
+  // next one is ordinary use, so none of those answers may reach a caller.
+
+  const ENV = { UMBEL_TMUX_SOCKET: `${socketOf(process.pid)}-exit` };
+  const cmd = ['sleep', '60'];
+  const cwd = process.cwd();
+
+  afterAll(async () => {
+    await killSession('last', ENV);
+    await killSession('next', ENV);
+  });
+
+  describe('a server whose last session is ending', () => {
+    test('takes the next worker, every time', async () => {
+      for (let i = 0; i < 40; i++) {
+        await newSession({ name: 'last', cwd, cmd }, ENV);
+        await Promise.all([
+          killSession('last', ENV),
+          Bun.sleep(i % 8).then(() => newSession({ name: 'next', cwd, cmd }, ENV)),
+        ]);
+        expect((await paneState('next', ENV)).exists).toBe(true);
+        await killSession('next', ENV);
+      }
+    });
+
+    test('says the worker is gone, every time', async () => {
+      for (let i = 0; i < 40; i++) {
+        await newSession({ name: 'last', cwd, cmd }, ENV);
+        const looks = [0, 1, 2, 3, 4, 5].map(async (ms) => {
+          await Bun.sleep(ms);
+          return await paneState('last', ENV);
+        });
+        await killSession('last', ENV);
+        await Promise.all(looks);
+        expect((await paneState('last', ENV)).exists).toBe(false);
+      }
+    });
+  });
+});
+
+// umbel#98: every deadline umbel keeps is evaluated between tmux calls, and a
+// tmux call had no bound of its own. A client that never answers held a wait
+// past its timeout, and the poll behind it kept starting more. A call that goes
+// unanswered is ended and reported.
+describe('a tmux call that goes unanswered', () => {
+  const unanswered = async (call: () => Promise<unknown>): Promise<unknown> =>
+    await withEnv({ PATH: await pathWithTmux(at, 'exec sleep 600') }, () =>
+      call().catch((err: unknown) => err),
+    );
+
+  test('ends at its bound and says so', async () => {
+    const err = await unanswered(() => capturePane('nobody', 5));
+    expect(err).toBeInstanceOf(TmuxError);
+    expect((err as TmuxError).message).toContain('did not answer');
+  });
+
+  // A silent tmux says nothing about the session. Reporting "no such session"
+  // here would turn an unresponsive server into a worker declared gone.
+  test('is not read as a session that does not exist', async () => {
+    expect(await unanswered(() => hasSession('nobody'))).toBeInstanceOf(TmuxError);
   });
 });

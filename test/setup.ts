@@ -4,6 +4,7 @@ import {
   clearThisRun,
   socketOf,
   useOwnHome,
+  useOwnState,
   useOwnTempFolder,
 } from './support/test-run.ts';
 
@@ -29,6 +30,7 @@ process.env.UMBEL_TMUX_SOCKET ??= socketOf(process.pid);
 
 // Every temp folder a test makes goes into one that the run clears.
 useOwnTempFolder();
+useOwnState();
 
 // The smoke suite runs the real CLIs, which are signed in through the real home.
 if (process.env.UMBEL_SMOKE !== '1') useOwnHome();

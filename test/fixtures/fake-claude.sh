@@ -10,6 +10,8 @@
 #                         one line every 300 ms to <transcript>/subagents/agent-fake.jsonl,
 #                         and keeps writing until the turn's stop fires
 #   FAKE_CLAUDE_HANG_MS   optional, ms to hang mid-turn: nothing on the pane, nothing written
+#   FAKE_CLAUDE_HOLD      optional, a path: every turn stays open, as still as with
+#                         HANG_MS, until a file is there
 #   FAKE_CLAUDE_INFLIGHT_MS optional, ms a model request stays in flight: writes the
 #                         api-request entry real claude writes as it sends, then
 #                         nothing until the answer lands
@@ -42,6 +44,7 @@
 #                         FAKE_CLAUDE_ENV_PROBE_NAMES, NAME=<sha256 of its value> or NAME=-
 #                         when unset, so a test can see what reached the worker without
 #                         the value itself landing in a file or on an argv
+#   FAKE_CLAUDE_ARGV      optional, a path: the launch argv is written there, one per line
 #   FAKE_CLAUDE_LATE_NO_TOOL optional, with FAKE_CLAUDE_LATE_FINAL_MS: answer without
 #                         a tool, so the hook fires with only the prompt on disk
 #   FAKE_CLAUDE_DIE_SIGNAL optional, signal the FAKE_CLAUDE_DIE_MS death dies by
@@ -102,6 +105,8 @@ sleep_ms() {
 json_str() {
   printf '%s' "$1" | jq -Rs .
 }
+
+if [[ -n "${FAKE_CLAUDE_ARGV:-}" ]]; then printf '%s\n' "$@" > "$FAKE_CLAUDE_ARGV"; fi
 
 # Dies before the main UI, like a real binary refused by its own startup (bad
 # flag, missing auth). Nothing is printed and nothing is written, so the pane
@@ -301,6 +306,7 @@ write_turn() {
     sleep 1
     printf '{"session_id":"%s","hook_event_name":"Notification","notification_type":"idle_prompt","message":"Claude is waiting for your input"}' \
       "${SESSION_ID}" | bash -c "${IDLE_HOOK:-cat >/dev/null}"
+    echo reminded
     exec sleep 600
   fi
   if [[ -n "${FAKE_CLAUDE_HELPER_REFUSED:-}" ]]; then
@@ -313,7 +319,7 @@ write_turn() {
   # dialog acts on a single key, as 2.1.358's does: a digit picks that option, an
   # Enter takes the highlighted one. PermissionRequest names the tool and what it
   # wants as the dialog opens. The Notification follows when nobody has answered
-  # (6 s later on the real one), and names neither.
+  # (6 s later on the real one), and names neither. The fake says when it has gone.
   if [[ -n "$ASK_TOOL" ]]; then
     local tool answer reminder
     for tool in ${ASK_TOOL//,/ }; do
@@ -326,6 +332,7 @@ write_turn() {
         sleep 1
         printf '{"session_id":"%s","hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission"}' \
           "${SESSION_ID}" | bash "$NOTIFY_HOOK"
+        echo reminded
       } </dev/null &
       reminder=$!
       IFS= read -rsn1 answer
@@ -370,6 +377,9 @@ write_turn() {
 
   if [[ "$HANG_MS" -gt 0 ]]; then
     sleep_ms "$HANG_MS"
+  fi
+  if [[ -n "${FAKE_CLAUDE_HOLD:-}" ]]; then
+    while [[ ! -e "$FAKE_CLAUDE_HOLD" ]]; do sleep 0.05; done
   fi
 
   if [[ "$PANE_MS" -gt 0 ]]; then

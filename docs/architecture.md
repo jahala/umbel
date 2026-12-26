@@ -46,7 +46,7 @@ core/         session  wait  errors …  providers/      pure functions and data
 ```
 
 An import may only point down, and core and operations never touch a file, a process
-or the network themselves. `test/unit/layers.test.ts` holds both. Operations get their
+or the network themselves. `test/unit/repo/layers.test.ts` holds both. Operations get their
 adapters as a parameter (`operations/deps.ts`), which is what lets a test pass its
 own.
 
@@ -184,7 +184,7 @@ the evidence.
 **A private tmux server.** The user's own tmux and every other agent share the
 default socket, and one stray `kill-server` there takes a whole fleet with it.
 `adapters/tmux.ts` derives a socket from the state root and passes `-L` on every
-call, and every call has a time limit. `test/unit/no-bare-tmux.test.ts` refuses a
+call, and every call has a time limit. `test/unit/repo/no-bare-tmux.test.ts` refuses a
 tmux call anywhere else. Only a missing server means that a worker is gone. A server
 that refuses umbel, or does not answer, is an error, or a prune would take the records
 of live workers.

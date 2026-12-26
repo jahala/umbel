@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { bench, smokeDescribe } from './helpers.ts';
+import { smokeBench, smokeDescribe } from './helpers.ts';
 
 // ---------------------------------------------------------------------------
 // What every provider must do, against its real CLI
@@ -22,7 +22,7 @@ export function workerSmoke({ provider, model, ownDirs }: SmokeSpec): void {
   const flags = ['--provider', provider, ...(model === undefined ? [] : ['--model', model])];
 
   smokeDescribe(provider, `${provider}: a worker on the real CLI`, () => {
-    const b = bench(ownDirs);
+    const b = smokeBench(ownDirs);
 
     test(
       'spawn, send, wait, read and kill',

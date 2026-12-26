@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { execute } from '../../src/adapters/exec.ts';
 import { type ConfineFacts, confineScript, mayWrite, writeRules } from '../../src/core/confine.ts';
 
 // Where a read-only worker may write (umbel#92). What the operating system makes
-// of the script is tested on a real one, in test/integration/read-only.test.ts.
+// of the script is tested on a real one, in test/integration/spawn.read-only.test.ts.
 
 const HOME = '/home/ada';
 const entry = (name: string, path = `${HOME}/${name}`): { name: string; path: string } => ({
@@ -71,8 +72,8 @@ describe('confineScript', () => {
     const script = confineScript(platform, [{ path: `/a'b "c"`, writable: false }]) ?? '';
     // The shell itself says how it splits the script: exec becomes a print.
     const printed = script.replace(/^exec (\S+)/m, "printf '%s\\n'");
-    const proc = Bun.spawn(['/bin/sh', '-c', printed, 'sh', 'run', 'me'], { stdout: 'pipe' });
-    const lines = (await new Response(proc.stdout).text()).trimEnd().split('\n');
+    const { stdout } = await execute(['/bin/sh', '-c', printed, 'sh', 'run', 'me']);
+    const lines = stdout.trimEnd().split('\n');
     const path = platform === 'darwin' ? `(deny file-write* (subpath "/a'b \\"c\\""))` : `/a'b "c"`;
     expect(lines).toContain(path);
     expect(lines.slice(-2)).toEqual(['run', 'me']);
