@@ -36,6 +36,17 @@ describe('umbel spawn exit codes', () => {
     ['an unknown provider', ['--provider', 'nope'], 'nope'],
     ['--allowed-tools for codex', ['--provider', 'codex', '--allowed-tools', 'Read'], 'codex'],
     ['--allowed-tools for gemini', ['--provider', 'gemini', '--allowed-tools', 'Read'], 'gemini'],
+    [
+      '--permission-mode for gemini',
+      ['--provider', 'gemini', '--permission-mode', 'bypassPermissions'],
+      'gemini',
+    ],
+    // codex has the one mode that asks nobody, and none of claude's others.
+    [
+      'a --permission-mode codex has not got',
+      ['--provider', 'codex', '--permission-mode', 'acceptEdits'],
+      'codex',
+    ],
   ])('%s: 2, and nothing is made', async (_, flags, named) => {
     const { code, stderr } = await umbelHere(['spawn', name, '--cwd', at.cwd, ...flags], at.env);
     expect(code).toBe(2);
