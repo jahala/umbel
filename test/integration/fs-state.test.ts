@@ -44,6 +44,7 @@ function makeSession(name: string): Session {
     baseUrl: null,
     scratch: null,
     clean: false,
+    unattended: false,
   };
 }
 

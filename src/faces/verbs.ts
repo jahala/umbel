@@ -159,6 +159,9 @@ export const PModeSchema = VerbSchemas.spawn
   .extend({
     prompt: z.string().optional(),
     resume: SessionNameSchema.optional(),
+    // Compared with the session's own when it continues one, so "not given" must
+    // stay apart from ".".
+    cwd: z.string().optional(),
     outputFormat: z.enum(['text', 'json']).default('text'),
     timeout: z.string().optional(),
   })
@@ -185,8 +188,8 @@ export function pModeRequest(
   args: z.infer<typeof PModeSchema>,
   prompt: string,
 ): Omit<PModeOpts, 'env' | 'bin'> {
-  const { outputFormat: _, timeout, host, resume, prompt: __, ...worker } = args;
-  return { ...spawnRequest(worker), prompt, resume, host, timeoutMs: duration(timeout) };
+  const { outputFormat: _, timeout, env, prompt: __, ...rest } = args;
+  return { ...rest, prompt, workerEnv: env, timeoutMs: duration(timeout) };
 }
 
 export interface WaitRequest {
@@ -206,6 +209,14 @@ export function waitRequest(args: VerbArgs<'wait'>): WaitRequest {
 }
 
 function waitedCondition({ until, file, pattern }: VerbArgs<'wait'>): WaitCondition {
+  for (const [kind, given] of Object.entries({ file, pattern })) {
+    if (given !== undefined && until !== kind) {
+      throw new UmbelUsageError(
+        `wait: a ${kind} was given, but until=${until} does not watch it. ` +
+          `Add --until ${kind} on the CLI, until: "${kind}" over MCP.`,
+      );
+    }
+  }
   if (until === 'stop') return 'stop';
   if (until === 'file') {
     if (file !== undefined) return { file };

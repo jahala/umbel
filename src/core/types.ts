@@ -29,6 +29,11 @@ export const SessionSchema = z.object({
   // cannot constrain to a Claude-only enum here.
   model: z.string().optional(),
   provider: ProviderNameSchema.default('claude'),
+  // As asked for at the spawn, so `-p` can tell whether a session is the one its
+  // caller describes.
+  allowedTools: z.string().optional(),
+  permissionMode: z.string().optional(),
+  unattended: z.boolean().default(false),
   anonymous: z.boolean(),
   createdAt: z.number().int().nonnegative(),
   // The repository the worker runs in, as the top-level of its MAIN working

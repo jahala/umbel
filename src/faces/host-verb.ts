@@ -13,10 +13,34 @@ export async function hostVerb(
   switches: ReadonlySet<string>,
   env: Env,
 ): Promise<number> {
+  refuseUnused(args, switches);
   if (args.action === 'ls') await list(switches.has('json'), env);
   else if (args.action === 'add') await add(args, env);
   else await remove(args.name, switches.has('force'), env);
   return 0;
+}
+
+// What each action takes. The rest would be dropped, and a caller would not know.
+const TAKES: Record<VerbArgs<'host'>['action'], readonly string[]> = {
+  add: ['NAME', '--command'],
+  ls: ['--json'],
+  rm: ['NAME', '--force'],
+};
+
+function refuseUnused(
+  { action, name, command }: VerbArgs<'host'>,
+  switches: ReadonlySet<string>,
+): void {
+  const given = [
+    ...(name !== undefined ? ['NAME'] : []),
+    ...(command !== undefined ? ['--command'] : []),
+    ...[...switches].map((name) => `--${name}`),
+  ];
+  const unused = given.filter((one) => !TAKES[action].includes(one));
+  if (unused.length === 0) return;
+  throw new UmbelUsageError(
+    `host ${action} takes ${TAKES[action].join(' and ')}, not ${unused.join(' or ')}.`,
+  );
 }
 
 async function list(json: boolean, env: Env): Promise<void> {

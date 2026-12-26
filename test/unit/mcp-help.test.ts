@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { WAIT_REASONS } from '../../src/core/wait-reasons.ts';
 import { HELP_TOPICS, helpForTopic } from '../../src/faces/mcp-help.ts';
 
 describe('helpForTopic', () => {
@@ -18,6 +19,11 @@ describe('helpForTopic', () => {
     expect(text).toContain('umbel_wait');
     expect(text).toContain('umbel_read');
     expect(text).toContain('Pair every umbel_send with a umbel_wait');
+  });
+
+  test('lifecycle topic says what to do for every reason a wait ends with', () => {
+    const text = helpForTopic('lifecycle');
+    for (const reason of WAIT_REASONS) expect(text).toContain(`- ${reason}: `);
   });
 
   test('workflow topic contains the YAML schema markers', () => {

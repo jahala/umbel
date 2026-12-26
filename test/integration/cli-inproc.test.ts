@@ -540,7 +540,7 @@ describe('cli — run', () => {
     expect(stderr).toContain('run:');
   });
 
-  test('run exits 0 when every step finished, and 1 with the reason when one did not', async () => {
+  test('run exits 0 when every step finished, and with the code of the failure when one did not', async () => {
     const file = join(tmpDir, 'one-step.yaml');
     const prompt = (text: string): Promise<void> =>
       writeFile(
@@ -552,7 +552,7 @@ describe('cli — run', () => {
       expect((await runWithCapture(() => runCli(['run', file]))).code).toBe(0);
       await prompt('{{ env.UMBEL_TEST_UNSET }}');
       const failed = await runWithCapture(() => runCli(['run', file]));
-      expect(failed.code).toBe(1);
+      expect(failed.code).toBe(2);
       expect(failed.stderr).toContain('UMBEL_TEST_UNSET is not set');
     });
   });

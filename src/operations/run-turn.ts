@@ -20,6 +20,8 @@ export interface RunTurnOpts {
 // nobody is there to answer the worker.
 export async function runTurn(verbs: SessionVerbs, opts: RunTurnOpts): Promise<void> {
   const { name, prompt, condition, timeoutMs, signal, env, deps } = opts;
+  // It may have been cancelled while its worker was starting.
+  if (signal?.aborted === true) throw new TurnFailedError(name, 'aborted');
   const { sinceMtime } = await verbs.send({ name, prompt, env, deps });
   const result = await verbs.wait({
     name,

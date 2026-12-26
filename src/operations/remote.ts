@@ -404,6 +404,9 @@ export async function statusEverywhere(opts: StatusOpts): Promise<Listing> {
   const env = opts.env ?? {};
   const d = depsOf(opts.deps);
   if (opts.name !== undefined) {
+    if (opts.repo !== undefined) {
+      throw new UmbelUsageError('status takes a session name or a repository, not both.');
+    }
     const v = await verbsFor(opts.name, env, opts.deps);
     const entries = (await v.status(opts)).map((e) => ({ ...e, host: v.host }));
     return { entries, unreachable: [] };
@@ -473,11 +476,18 @@ async function splitByHost(
   return { local, remote };
 }
 
+// What became of each session asked for, and the hosts that did not answer.
+export interface KillReport {
+  results: KillResult[];
+  unreachable: HostUnreachableError[];
+}
+
 // kill by name reaches every host; a selector picks local sessions only. A
-// purge takes the session's record with it, as it takes a local directory.
-export async function killEverywhere(opts: KillManyOpts): Promise<KillResult[]> {
+// purge takes the session's record with it, as it takes a local directory. A host
+// that does not answer fails its own sessions and no others.
+export async function killEverywhere(opts: KillManyOpts): Promise<KillReport> {
   const names = opts.names ?? [];
-  if (names.length === 0) return await killMany(opts);
+  if (names.length === 0) return { results: await killMany(opts), unreachable: [] };
   checkSelection('kill', opts);
   const env = opts.env ?? {};
   const d = depsOf(opts.deps);
@@ -486,20 +496,31 @@ export async function killEverywhere(opts: KillManyOpts): Promise<KillResult[]> 
   if (local.length > 0) {
     for (const r of await killMany({ ...opts, names: local })) results.set(r.name, r);
   }
+  const unreachable: HostUnreachableError[] = [];
   for (const targets of remote.values()) {
     const host = targets[0]?.[1].host;
     if (host === undefined) continue;
-    const answer = (await call(
-      d,
-      host,
-      [
-        'kill',
-        ...targets.map(([, t]) => t.session),
-        ...(opts.purge === true ? ['--purge'] : []),
-        ...(opts.dryRun === true ? ['--dry-run'] : []),
-      ],
-      KillAnswer,
-    )) as KillResult[];
+    let answer: z.infer<typeof KillAnswer>;
+    try {
+      answer = await call(
+        d,
+        host,
+        [
+          'kill',
+          ...targets.map(([, t]) => t.session),
+          ...(opts.purge === true ? ['--purge'] : []),
+          ...(opts.dryRun === true ? ['--dry-run'] : []),
+        ],
+        KillAnswer,
+      );
+    } catch (err) {
+      if (!(err instanceof HostUnreachableError)) throw err;
+      unreachable.push(err);
+      for (const [name] of targets) {
+        results.set(name, { name, outcome: 'failed', error: err.message });
+      }
+      continue;
+    }
     for (const [name, t] of targets) {
       const r = answer.find((a) => a.name === t.session) ?? {
         name: t.session,
@@ -513,10 +534,10 @@ export async function killEverywhere(opts: KillManyOpts): Promise<KillResult[]> 
       }
     }
   }
-  return [...new Set(names)].flatMap((n) => {
-    const r = results.get(n);
-    return r === undefined ? [] : [r];
-  });
+  return {
+    results: [...new Set(names)].flatMap((name) => results.get(name) ?? []),
+    unreachable,
+  };
 }
 
 // What a prune across hosts took, and the hosts that did not answer. Their

@@ -136,7 +136,7 @@ function createMcpTools(opts: McpServerOpts): McpToolHandlers {
     },
 
     umbel_kill: async (args) =>
-      jsonResult(await killEverywhere({ ...killRequest(args), env, deps })),
+      jsonResult((await killEverywhere({ ...killRequest(args), env, deps })).results),
 
     umbel_read: async ({ view, ...given }) => {
       const at = { name: given.name, env, deps };

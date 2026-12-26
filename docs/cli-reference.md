@@ -31,7 +31,7 @@ umbel --version                  Show version
 
 The mapping lives in `errorExitCode` (`src/faces/cli.ts`), `WAIT_EXIT_CODES` (`src/core/wait-reasons.ts`), `SPAWN_EXIT_CODES` (`src/core/spawn-refusals.ts`) and `HOST_UNREACHABLE_EXIT_CODE` (`src/core/errors.ts`).
 
-With `--json`, a verb that fails prints one line on stderr instead of `umbel: <message>`: `{"error": "<class>", "message": "..."}`, where `<class>` is the error's name, such as `SessionNotFoundError`. The exit code is the same. This is how umbel reads a failure back from a host: exit code 1 is shared by most error classes, so the name says which one it was. `WAIT_EXIT_CODES` is tested against the runner contract in jahala/plotplot; the wait section says how its pin is updated.
+With `--json`, or `--output-format json` for `-p`, a verb that fails prints one line on stderr instead of `umbel: <message>`: `{"error": "<class>", "message": "..."}`, where `<class>` is the error's name, such as `SessionNotFoundError`. The exit code is the same. This is how umbel reads a failure back from a host: exit code 1 is shared by most error classes, so the name says which one it was. `WAIT_EXIT_CODES` is tested against the runner contract in jahala/plotplot; the wait section says how its pin is updated.
 
 ## Lifecycle
 
@@ -238,8 +238,8 @@ umbel wait [--json] [--since N] <name> [--until stop|file|pattern] [--file PATH]
 | `--json` | off | Emit one JSON object to stdout instead of the human-readable stderr output. The exit code is the same as without `--json`. `reason` is always present. `message` comes with `input` (the prompt), `idle` (the still sources), `provider-error` (the error line) and `stop` (a handback that had not landed within 5 s); `inputReason` comes with `input` (`permission`, `idle`, `question`, or `sign-in`); `exitCode` and `paneSnapshot` come with `dead`; `paneSnapshot` comes with `timeout`; `runningCommands` and `usage` come with `stop`. When the provider refused the turn, `message` holds the CLI's own words for it. |
 | `--since N` | the open turn | Stop-mtime baseline in milliseconds (the `sinceMtime` value from `umbel send --json`): `wait` resolves only on a stop newer than N, and 0 takes any stop. Without it, `wait` after a `send` waits for that prompt's turn, and with no turn open it resolves at once. Pass it when someone else may prompt the same worker in between. |
 | `--until stop\|file\|pattern` | `stop` | Condition kind. |
-| `--file PATH` | — | Required when `--until=file`. Path to watch for existence. |
-| `--pattern REGEX` | — | Required when `--until=pattern`. Regex matched against tmux pane output. |
+| `--file PATH` | — | Required with `--until file`, refused without it. Path to watch for existence. |
+| `--pattern REGEX` | — | Required with `--until pattern`, refused without it. Regex matched against tmux pane output. |
 | `--timeout DURATION` | 30 minutes | Maximum wait time. Format: `5m`, `30s`, `1h`, `500ms`. Exit code 124 on expiry. |
 | `--idle-timeout DURATION` | off | Idle net: settle `idle` when nothing the worker touches has moved for this long. Stillness is measured across the pane, the events directory and the transcript tree (for claude, the subagent transcripts too), so a silent pane over a working subagent is not idle. A model request the worker is still waiting on also holds the net: claude writes an `api-request` entry as it sends and the answer as following `assistant` entries, so a slow model with a large context is not read as idle. The hard `--timeout` still bounds a request that never answers. Off by default (a worker may run a long silent tool call). |
 
@@ -412,7 +412,7 @@ There is no `--all`: killing every session on a machine is the accident `--prefi
 
 **Report and exit code**
 
-Each session prints one line: `killed`, `already dead`, `not found`, or `failed` with the reason. One bad name does not stop the others. Exit code 0 means every session was killed or was already dead; 1 means some name was not found or some kill failed; 2 is a usage error (no names and no selector, or names mixed with a selector). `--json` prints the same report as one array of `{name, outcome, error?}`, with the same exit code.
+Each session prints one line: `killed`, `already dead`, `not found`, or `failed` with the reason. One bad name does not stop the others, and neither does a host that does not answer: its sessions are reported `failed` with why. Exit code 0 means every session was killed or was already dead; 1 means some name was not found or some kill failed; 69 means a host did not answer; 2 is a usage error (no names and no selector, or names mixed with a selector). `--json` prints the same report as one array of `{name, outcome, error?}`, with the same exit code.
 
 A name reaches a session on any host; `--purge` there also removes the session's record in `~/.umbel/remote/`. A selector picks local sessions only.
 
@@ -694,7 +694,7 @@ umbel run <file>
 |----------|-------------|
 | `<file>` | Path to workflow YAML file. |
 
-**Output:** `workflow completed: runId=<id>` on success. On failure, the failing step name and reason are written to stderr and exit code 1 is returned.
+**Output:** `workflow completed: runId=<id>` on success. On failure, the failing step name and reason are written to stderr, and the exit code is the failure's own: a wait's code for a turn that did not finish, 2 for a step refused as asked, 1 otherwise. Ctrl-C ends the workers it started and then the run (exit 130).
 
 The file, status and outputs of each run are kept in `$UMBEL_STATE/workflows/<run-id>/`. Relative paths in the file are read from the file's own directory. The format is in [workflows.md](workflows.md).
 
@@ -767,7 +767,7 @@ umbel host ls [--json]
 umbel host rm NAME [--force]
 ```
 
-Everything after `--command` is the host's command, kept as given; its own flags are not umbel's. Hosts live in `$UMBEL_STATE/hosts.json`. The name `local` is this machine and cannot be added. `host rm` refuses a host that still holds sessions; remove them first with `kill --purge` or `prune`. For a host that is gone for good, `host rm --force` drops those sessions' records here and leaves the host alone, since it cannot be reached.
+Everything after `--command` is the host's command, kept as given; its own flags are not umbel's. Hosts live in `$UMBEL_STATE/hosts.json`. The name `local` is this machine and cannot be added. `host rm` refuses a host that still holds sessions; remove them first with `kill --purge` or `prune`. An action refuses what it does not take. For a host that is gone for good, `host rm --force` drops those sessions' records here and leaves the host alone, since it cannot be reached.
 
 `ls` and `status` with no name list every host that answers. A host that does not is named on stderr (with `--json`, as an error line), its sessions are left out, and the exit code is 69; the rest of the listing still prints. Over MCP, the listing's second content item names it.
 
@@ -808,7 +808,7 @@ If `PROMPT` is omitted and stdin is not a TTY, the prompt is read from stdin.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--name NAME` | auto | Continue this session, or start it when it does not exist. It stays alive afterwards. |
+| `--name NAME` | auto | Continue this session, or start it when it does not exist. It stays alive afterwards. Not with `--resume`. |
 | `--resume NAME` | — | Continue this session, which must exist. It stays alive afterwards. |
 | `--cwd PATH` | `$PWD` | Working directory. |
 | `--provider claude\|codex\|gemini\|opencode\|agy` | `claude` | Which CLI to launch. Unknown values → exit 2 with a message listing valid providers. |
@@ -818,7 +818,9 @@ If `PROMPT` is omitted and stdin is not a TTY, the prompt is read from stdin.
 | `--output-format text\|json` | `text` | `json` emits `{"text": "...", "sessionName": "..."}`. |
 | `--timeout DURATION` | unset (30m default from wait layer) | Maximum wait time. Exit 124 on expiry. |
 
-A session you do not name is removed once it has answered. When the turn fails, its record stays, so `umbel status --all` and `umbel capture` can say why. The exit code is the one `wait` would give.
+A session you do not name is removed once it has answered. When the turn fails, its record stays, so `umbel status --all` and `umbel capture` can say why. The exit code is the one `wait` would give. Ctrl-C, or a time limit of the caller's own, ends a worker you did not name too, and then the command (exit 130).
+
+A session that exists answers as it was started. Ask for another `--provider`, `--model`, `--cwd`, `--host`, `--allowed-tools` or `--permission-mode`, or for `--unattended`, `--read-only` or `--clean` when it was started without, and `-p` refuses (exit 2). `--env` is read only when the session starts: umbel keeps no values to compare it with.
 
 **Examples**
 

@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import type { Env } from '../core/env.ts';
 import { SessionNotFoundError, UmbelUsageError } from '../core/errors.ts';
 import { LOCAL_HOST, resolveHost } from '../core/host.ts';
@@ -14,7 +15,8 @@ export interface PModeOpts {
   name?: string;
   // Continue this session, which must exist.
   resume?: string;
-  cwd: string;
+  // Where a new session starts. Default: the current directory.
+  cwd?: string;
   provider?: string;
   model?: string;
   allowedTools?: string;
@@ -46,6 +48,9 @@ export async function runP(opts: PModeOpts): Promise<PModeResult> {
   const wanted = opts.resume ?? opts.name;
   const name = wanted ?? generateSessionName('anon');
   const anonymous = wanted === undefined;
+  if (opts.resume !== undefined && opts.name !== undefined) {
+    throw new UmbelUsageError('-p: --name and --resume both name the session. Give one of them.');
+  }
 
   if (opts.resume !== undefined || (!anonymous && (await exists(name, env, deps)))) {
     await assertStartedAs(name, opts, env, deps);
@@ -53,7 +58,7 @@ export async function runP(opts: PModeOpts): Promise<PModeResult> {
     const host = resolveHost(opts.host, await d.hostState.readHosts(env));
     await spawnOn(host, {
       name,
-      cwd: opts.cwd,
+      cwd: opts.cwd ?? process.cwd(),
       anonymous,
       env,
       provider: opts.provider,
@@ -84,27 +89,41 @@ export async function runP(opts: PModeOpts): Promise<PModeResult> {
   }
 }
 
-// --read-only and --clean are promises about the worker that answers, and one
-// started without them was never held to them.
+// A session that exists answers as it was started. A caller that asks for another
+// provider, directory or promise is told so: the answer would look like the one it
+// asked for. Its variables cannot be compared, since their values are never kept.
 async function assertStartedAs(
   name: string,
-  wanted: Pick<PModeOpts, 'readOnly' | 'clean'>,
+  wanted: PModeOpts,
   env: Env,
   deps?: Partial<Deps>,
 ): Promise<void> {
-  if (wanted.readOnly !== true && wanted.clean !== true) return;
   const verbs = await verbsFor(name, env, deps);
   const [entry] = await verbs.status({ name, env, deps });
-  if (wanted.readOnly === true && typeof entry?.scratch !== 'string') {
+  if (entry === undefined) throw new SessionNotFoundError(name);
+  const refuse = (how: string): never => {
     throw new UmbelUsageError(
-      `Session ${name} is not read-only: it was started without --read-only. Use another name.`,
+      `Session ${name} was started ${how}. Use another name, or end it first with umbel kill ${name}.`,
     );
+  };
+  const values = [
+    ['--host', wanted.host, verbs.host],
+    ['--provider', wanted.provider, entry.provider],
+    ['--model', wanted.model, entry.model],
+    ['--cwd', wanted.cwd === undefined ? undefined : resolve(wanted.cwd), entry.cwd],
+    ['--allowed-tools', wanted.allowedTools, entry.allowedTools],
+    ['--permission-mode', wanted.permissionMode, entry.permissionMode],
+  ] as const;
+  for (const [flag, asked, had] of values) {
+    if (asked === undefined || asked === had) continue;
+    refuse(had === undefined ? `without ${flag}` : `with ${flag} ${had}, not ${asked}`);
   }
-  if (wanted.clean === true && entry?.clean !== true) {
-    throw new UmbelUsageError(
-      `Session ${name} is not clean: it was started without --clean. Use another name.`,
-    );
-  }
+  const promises = [
+    ['--unattended', wanted.unattended, entry.unattended],
+    ['--read-only', wanted.readOnly, entry.scratch !== null],
+    ['--clean', wanted.clean, entry.clean],
+  ] as const;
+  for (const [flag, asked, had] of promises) if (asked && !had) refuse(`without ${flag}`);
 }
 
 async function exists(name: string, env: Env, deps?: Partial<Deps>): Promise<boolean> {
