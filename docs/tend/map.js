@@ -3,14 +3,207 @@ window.tendMap = {
   "map": "docs/tend",
   "pages": [
     {
+      "id": "cli-face",
+      "kind": "loop",
+      "title": "The same verbs from a shell",
+      "dek": "A person or a script runs every verb from a shell, with an answer on stdout, everything else on stderr and an exit code that says what happened.",
+      "narrative": [
+        {
+          "heading": "Why it exists",
+          "text": "A script has no MCP client. `umbel -p` stands in for `claude -p`, and works for every provider.",
+          "blocks": []
+        },
+        {
+          "heading": "How",
+          "text": "docs/cli-reference.md. One zod schema per verb in `src/faces/verbs.ts` serves the CLI and MCP.",
+          "blocks": []
+        }
+      ],
+      "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
+      "flow": null,
+      "capability": null,
+      "view": null,
+      "devices": [],
+      "jobs": [],
+      "signals": [],
+      "checks": [
+        {
+          "id": "c1",
+          "claim": "Every verb runs, refuses what it does not know, and returns its exit code",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/cli-inproc.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "314139c00723d5",
+          "principal": "cli"
+        },
+        {
+          "id": "c2",
+          "claim": "Every flag is in its verb's help, and the other way round",
+          "method": "code",
+          "who": null,
+          "evidence": "test/unit/verb-help.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "31f3c3f3db26dc",
+          "principal": "cli"
+        },
+        {
+          "id": "c3",
+          "claim": "`umbel -p` answers on stdout and leaves no worker it was not asked to keep",
+          "method": "code",
+          "who": null,
+          "evidence": "test/e2e/p-mode.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "4b52172561e198",
+          "principal": "cli"
+        }
+      ],
+      "needs": [
+        "worker-lifecycle",
+        "send-and-read",
+        "wait-verdict"
+      ],
+      "children": [],
+      "for": [
+        "supervisor"
+      ],
+      "jobEdges": [
+        {
+          "person": "supervisor",
+          "job": "leave-it-running"
+        }
+      ],
+      "solvedBy": [],
+      "tried": [
+        "2026-12-24 rewritten from the page of June 2026, which described an umbel that has since changed. The older page is in git, in docs/tend/features/."
+      ],
+      "releases": null,
+      "release": null,
+      "state": "done",
+      "proof": {
+        "from": [
+          "cli-face"
+        ],
+        "pass": 3,
+        "claimed": 0,
+        "fail": 0,
+        "human": 0,
+        "open": 0
+      },
+      "capture": null
+    },
+    {
+      "id": "context-bloat",
+      "kind": "opportunity",
+      "title": "Doing the work yourself eats the context you think with",
+      "dek": "An agent that runs every step itself fills its context with output, and one that reads a worker's whole session has gained nothing by handing the work over.",
+      "narrative": [],
+      "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
+      "flow": null,
+      "capability": null,
+      "view": null,
+      "devices": [],
+      "jobs": [],
+      "signals": [
+        "metric: the tokens umbel's tools and answers cost the caller, beside what the worker used",
+        "risk: a cut answer hides the part that mattered"
+      ],
+      "checks": [],
+      "needs": [],
+      "children": [],
+      "for": [
+        "host-agent"
+      ],
+      "jobEdges": [],
+      "solvedBy": [
+        "send-and-read",
+        "mcp-face"
+      ],
+      "tried": [],
+      "releases": null,
+      "release": null,
+      "state": "desc",
+      "proof": {
+        "from": [],
+        "pass": 0,
+        "claimed": 0,
+        "fail": 0,
+        "human": 0,
+        "open": 0
+      },
+      "capture": null
+    },
+    {
+      "id": "cross-provider-gap",
+      "kind": "opportunity",
+      "title": "An agent cannot start another company's agent",
+      "dek": "Each agent CLI is made for a person at a keyboard, so work that needs two of them needs a person to carry text between them.",
+      "narrative": [],
+      "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
+      "flow": null,
+      "capability": null,
+      "view": null,
+      "devices": [],
+      "jobs": [],
+      "signals": [
+        "metric: a host agent runs workers on two other providers in one piece of work, with nobody at the keyboard",
+        "risk: the CLIs change their screens and hooks often, and each change can stop a worker"
+      ],
+      "checks": [],
+      "needs": [],
+      "children": [],
+      "for": [
+        "host-agent"
+      ],
+      "jobEdges": [],
+      "solvedBy": [
+        "worker-lifecycle",
+        "read-only-worker",
+        "send-and-read",
+        "provider-contract",
+        "mcp-face",
+        "cli-face",
+        "workflow-file",
+        "worker-on-a-host"
+      ],
+      "tried": [],
+      "releases": null,
+      "release": null,
+      "state": "desc",
+      "proof": {
+        "from": [],
+        "pass": 0,
+        "claimed": 0,
+        "fail": 0,
+        "human": 0,
+        "open": 0
+      },
+      "capture": null
+    },
+    {
       "id": "dead-worker-evidence",
       "kind": "loop",
       "title": "A dead worker leaves its evidence",
-      "dek": "A worker that dies leaves what a post-mortem needs, without anyone spawning another to watch. Its tmux pane outlives its process, so umbel reads the exact last screen and the exit status from the pane itself; `wait` settles `dead` with both and writes them into the session directory; `capture`, `logs`, `actions` and `read` keep answering for a dead session; `kill` leaves the directory as a tombstone unless told to purge, and `prune` sweeps tombstones. A conductor that kills on failure no longer erases the only record of why.",
+      "dek": "A worker that dies leaves its last screen and how it ended, so a post-mortem needs no second worker to watch.",
       "narrative": [
         {
-          "heading": null,
-          "text": "jahala/umbel#73. On 2026-09-05 a worker died and `capture` said no server was running, `read` said the transcript path was unresolved, `logs` was empty; the only way to learn the cause was a second spawn watched by hand. On 2026-09-08 two codex workers were killed by another agent mid-`apply_patch`; pleach settled the node dead and terminated the sessions, and afterwards their `~/.umbel/sessions/<name>/` directories were gone, `logs` and `actions` had nothing and `ls` no longer listed them. #63 gave `wait` a periodic pane snapshot from while the worker was alive, at most a couple of seconds behind the death; the exit status, the exact final screen and anything after `kill` are still lost.",
+          "heading": "Why it exists",
+          "text": "A worker that dies leaves what a post-mortem needs, without anyone spawning another to watch. Its tmux pane outlives its process, so umbel reads the exact last screen and the exit status from the pane itself; `wait` settles `dead` with both and writes them into the session directory; `capture`, `logs`, `actions` and `read` keep answering for a dead session; `kill` leaves the directory as a tombstone unless told to purge, and `prune` sweeps tombstones. A conductor that kills on failure no longer erases the only record of why.\n\njahala/umbel#73. On 2026-09-05 a worker died and `capture` said no server was running, `read` said the transcript path was unresolved, `logs` was empty; the only way to learn the cause was a second spawn watched by hand. On 2026-09-08 two codex workers were killed by another agent mid-`apply_patch`; pleach settled the node dead and terminated the sessions, and afterwards their `~/.umbel/sessions/<name>/` directories were gone, `logs` and `actions` had nothing and `ls` no longer listed them. #63 gave `wait` a periodic pane snapshot from while the worker was alive, at most a couple of seconds behind the death; the exit status, the exact final screen and anything after `kill` are still lost.",
           "blocks": []
         },
         {
@@ -20,6 +213,10 @@ window.tendMap = {
         }
       ],
       "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
       "flow": null,
       "capability": null,
       "view": null,
@@ -68,7 +265,7 @@ window.tendMap = {
           "evidence": "test/integration/prune.test.ts",
           "reads": [],
           "state": "pass",
-          "stamp": "0e20e7bdf0e5a7",
+          "stamp": "0e20e7bb5a8367",
           "principal": "cli"
         },
         {
@@ -96,8 +293,15 @@ window.tendMap = {
       ],
       "needs": [],
       "children": [],
-      "for": [],
-      "jobEdges": [],
+      "for": [
+        "host-agent"
+      ],
+      "jobEdges": [
+        {
+          "person": "host-agent",
+          "job": "quiet-worker"
+        }
+      ],
       "solvedBy": [],
       "tried": [
         "2026-09-11 shaped from jahala/umbel#73 and its comment as the last loop of the tier-one order. Decided: `remain-on-exit` on the tmux session rather than a faster capture poll — the pane at the moment of death is exact and the exit status comes from tmux for free, and no poll can be exact. Decided: `kill` keeps the directory by default (a tombstone is small: meta, events, a capture) and `--purge` opts out, because the callers that kill on failure — pleach among them — are precisely the ones that need the record afterwards; `prune` is the sweep. Scoped out: keeping the provider's own log (codex's sqlite journals) — outside umbel's state.",
@@ -125,14 +329,185 @@ window.tendMap = {
       "capture": null
     },
     {
+      "id": "host-agent",
+      "kind": "persona",
+      "title": "The host agent",
+      "dek": "An agent in the middle of real work that needs another agent, often from another company, and has little context to spare for running it.",
+      "narrative": [],
+      "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
+      "flow": null,
+      "capability": null,
+      "view": null,
+      "devices": [],
+      "jobs": [
+        {
+          "text": "When my work needs what another company's model is good at, I want to start its CLI as a worker and steer it, so I can use both without a person carrying text between terminals.",
+          "source": "pleach's builds on this repository, September to December 2026",
+          "id": "second-model"
+        },
+        {
+          "text": "When a worker goes quiet, I want one answer about whether it is done, asking, stuck or dead, so I can act instead of waiting out a timeout.",
+          "source": "issues 67, 105, 117 and 166",
+          "id": "quiet-worker"
+        },
+        {
+          "text": "When a worker is done, I want its answer and a short account of what it did, so I can judge it without reading its whole session.",
+          "source": "issues 97 and 115",
+          "id": "its-answer"
+        },
+        {
+          "text": "When I send a worker to judge something, I want it unable to change it, so I can trust that the tree is as I left it.",
+          "source": "issue 92",
+          "id": "trust-the-tree"
+        },
+        {
+          "text": "When I have not used umbel before, I want to learn it from what my tools already show, so I can start without paying for a manual in every session.",
+          "source": "issue 85",
+          "id": "learn-it"
+        }
+      ],
+      "signals": [],
+      "checks": [],
+      "needs": [],
+      "children": [],
+      "for": [],
+      "jobEdges": [],
+      "solvedBy": [],
+      "tried": [],
+      "releases": null,
+      "release": null,
+      "state": "desc",
+      "proof": {
+        "from": [],
+        "pass": 0,
+        "claimed": 0,
+        "fail": 0,
+        "human": 0,
+        "open": 0
+      },
+      "capture": null
+    },
+    {
+      "id": "mcp-face",
+      "kind": "loop",
+      "title": "Seven tools an agent can hold in its head",
+      "dek": "An agent that mounts umbel gets seven tools for under 900 tokens, and the rest of the reference when it asks for it.",
+      "narrative": [
+        {
+          "heading": "Why it exists",
+          "text": "Tool descriptions are paid for in every session, used or not. Thirteen tools cost 2,227 tokens (D-13).",
+          "blocks": []
+        },
+        {
+          "heading": "How",
+          "text": "`src/faces/mcp.ts` holds the tools and `src/faces/mcp-help.ts` what `umbel_help` answers.",
+          "blocks": []
+        }
+      ],
+      "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
+      "flow": null,
+      "capability": null,
+      "view": null,
+      "devices": [],
+      "jobs": [],
+      "signals": [],
+      "checks": [
+        {
+          "id": "c1",
+          "claim": "The tools cost what garden.json says, within 900 tokens",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/garden.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "e8b024ea5a6d46",
+          "principal": "cli"
+        },
+        {
+          "id": "c2",
+          "claim": "The server lists its tools, answers calls, and exits when its client goes",
+          "method": "code",
+          "who": null,
+          "evidence": "test/e2e/mcp-smoke.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "09ab8e63ec9fd2",
+          "principal": "cli"
+        },
+        {
+          "id": "c3",
+          "claim": "Every field a tool declares reaches the operation, and an unknown one is refused",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/mcp-inproc.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "5a207b8e241634",
+          "principal": "cli"
+        },
+        {
+          "id": "c4",
+          "claim": "`umbel_help` covers the lifecycle, workflows and every provider",
+          "method": "code",
+          "who": null,
+          "evidence": "test/unit/mcp-help.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "a66036523963a4",
+          "principal": "cli"
+        }
+      ],
+      "needs": [
+        "worker-lifecycle",
+        "send-and-read",
+        "wait-verdict"
+      ],
+      "children": [],
+      "for": [
+        "host-agent"
+      ],
+      "jobEdges": [
+        {
+          "person": "host-agent",
+          "job": "learn-it"
+        }
+      ],
+      "solvedBy": [],
+      "tried": [
+        "2026-12-24 rewritten from the page of June 2026, which described an umbel that has since changed. The older page is in git, in docs/tend/features/."
+      ],
+      "releases": null,
+      "release": null,
+      "state": "done",
+      "proof": {
+        "from": [
+          "mcp-face"
+        ],
+        "pass": 4,
+        "claimed": 0,
+        "fail": 0,
+        "human": 0,
+        "open": 0
+      },
+      "capture": null
+    },
+    {
       "id": "opencode-config-survives",
       "kind": "loop",
       "title": "The user's opencode config survives a spawn",
-      "dek": "A spawn with the opencode provider leaves the user's `opencode.jsonc` alone: umbel never reads or writes it, so no comment, provider block or syntax error in it can be lost or stop a worker. umbel's plugin lives in opencode's own plugin directory. A `--model` that opencode does not list refuses the spawn before a worker exists, so a request for a free local model can never silently become a paid remote one.",
+      "dek": "A spawn with the opencode provider never reads or writes the user's `opencode.jsonc`, so nothing in it can be lost or stop a worker.",
       "narrative": [
         {
-          "heading": null,
-          "text": "jahala/umbel#53. umbel once registered its plugin inside `opencode.jsonc` and parsed the file with `JSON.parse`; a single `//` comment turned the config into `{}`, and the file was rewritten without the user's providers, models or settings. The worker then bound to whatever provider opencode falls back to, with whatever credential the environment carried.",
+          "heading": "Why it exists",
+          "text": "A spawn with the opencode provider leaves the user's `opencode.jsonc` alone: umbel never reads or writes it, so no comment, provider block or syntax error in it can be lost or stop a worker. umbel's plugin lives in opencode's own plugin directory. A `--model` that opencode does not list refuses the spawn before a worker exists, so a request for a free local model can never silently become a paid remote one.\n\njahala/umbel#53. umbel once registered its plugin inside `opencode.jsonc` and parsed the file with `JSON.parse`; a single `//` comment turned the config into `{}`, and the file was rewritten without the user's providers, models or settings. The worker then bound to whatever provider opencode falls back to, with whatever credential the environment carried.",
           "blocks": []
         },
         {
@@ -142,6 +517,10 @@ window.tendMap = {
         }
       ],
       "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
       "flow": null,
       "capability": null,
       "view": null,
@@ -168,7 +547,7 @@ window.tendMap = {
           "evidence": "test/integration/opencode-plugin.test.ts",
           "reads": [],
           "state": "pass",
-          "stamp": "79c5bca5bf51fe",
+          "stamp": "79c5bca4c9c32b",
           "principal": "cli"
         },
         {
@@ -178,8 +557,8 @@ window.tendMap = {
           "who": null,
           "evidence": "test/integration/opencode-model-check.test.ts",
           "reads": [],
-          "state": "claimed",
-          "stamp": "7b000b763ed2b2",
+          "state": "pass",
+          "stamp": "7b000b7262a4ba",
           "principal": "cli"
         },
         {
@@ -201,14 +580,21 @@ window.tendMap = {
           "evidence": "test/e2e/opencode-config.test.ts",
           "reads": [],
           "state": "pass",
-          "stamp": "fc28a85a2de39f",
+          "stamp": "fc28a85dd07929",
           "principal": "cli"
         }
       ],
       "needs": [],
       "children": [],
-      "for": [],
-      "jobEdges": [],
+      "for": [
+        "host-agent"
+      ],
+      "jobEdges": [
+        {
+          "person": "host-agent",
+          "job": "second-model"
+        }
+      ],
       "solvedBy": [],
       "tried": [
         "2026-09-11 shaped from jahala/umbel#53 as the first loop of the umbrella's tier-one order; the issue's five suggested fixes become six checks (parse and preserve, refuse, idempotence, model check, docs, e2e); its sixth (document the hazard) is the docs check. Decided: `jsonc-parser` as a dependency rather than a hand-rolled JSONC editor — the issue's own suggestion, pure JS, and the only way to preserve comments on write without inventing a parser. Decided: the model probe is a spawn-time `opencode models` call on the same binary the launch uses (half a second on the real binary), so a wrong model costs a probe, never a worker. Scoped out: the issue's side note that `umbel read` reports a live session dead before its first session id — its own issue.",
@@ -223,13 +609,13 @@ window.tendMap = {
       ],
       "releases": null,
       "release": null,
-      "state": "open",
+      "state": "done",
       "proof": {
         "from": [
           "opencode-config-survives"
         ],
-        "pass": 4,
-        "claimed": 1,
+        "pass": 5,
+        "claimed": 0,
         "fail": 0,
         "human": 0,
         "open": 0
@@ -240,11 +626,11 @@ window.tendMap = {
       "id": "prompt-lands",
       "kind": "loop",
       "title": "The prompt lands, or the send fails",
-      "dek": "A worker is ready when its input line is idle and nothing is still arriving, and a prompt is sent when the worker has taken it. `spawn` declares codex ready only once the idle prompt line is on the pane, no startup dialog is pending and the pane has settled; dialogs that appear late are still dismissed. `send` confirms the turn started — while the pasted prompt still sits in the input box after the submitting Enter, Enter is sent again, a bounded number of times — and fails with a typed error carrying the pane when it never lands, so no conductor waits thirty minutes on a turn that never began.",
+      "dek": "A worker is ready when its input line is idle and nothing is still arriving, and a prompt is sent when the worker has taken it.",
       "narrative": [
         {
-          "heading": null,
-          "text": "jahala/umbel#77. On 2026-09-10 a codex 0.154.0 auditor under pleach received its prompt as a paste and never ran it: ten minutes later the pane still showed `› [Pasted Content 1125 chars]`, no turn, no stop hook. Recorded through umbel on 2026-09-11 (`.loop-scratch` captures, to become the fixture): `spawn` returns 1.1 s after launch, on the first banner frame with `model: loading`; the banner re-renders twice more over the next three seconds, the usage-limit line (`You have 3 usage limit resets available`) arrives two seconds in, and on one launch the workspace-trust dialog (`Do you trust the contents of this directory? › 1. Yes, continue`) appeared after the banner — after `readyMatch` had fired and the dialog loop had returned — and stayed on the pane. A prompt pasted into that window is typed onto a screen that is still being built.",
+          "heading": "Why it exists",
+          "text": "A worker is ready when its input line is idle and nothing is still arriving, and a prompt is sent when the worker has taken it. `spawn` declares codex ready only once the idle prompt line is on the pane, no startup dialog is pending and the pane has settled; dialogs that appear late are still dismissed. `send` confirms the turn started — while the pasted prompt still sits in the input box after the submitting Enter, Enter is sent again, a bounded number of times — and fails with a typed error carrying the pane when it never lands, so no conductor waits thirty minutes on a turn that never began.\n\njahala/umbel#77. On 2026-09-10 a codex 0.154.0 auditor under pleach received its prompt as a paste and never ran it: ten minutes later the pane still showed `› [Pasted Content 1125 chars]`, no turn, no stop hook. Recorded through umbel on 2026-09-11 (`.loop-scratch` captures, to become the fixture): `spawn` returns 1.1 s after launch, on the first banner frame with `model: loading`; the banner re-renders twice more over the next three seconds, the usage-limit line (`You have 3 usage limit resets available`) arrives two seconds in, and on one launch the workspace-trust dialog (`Do you trust the contents of this directory? › 1. Yes, continue`) appeared after the banner — after `readyMatch` had fired and the dialog loop had returned — and stayed on the pane. A prompt pasted into that window is typed onto a screen that is still being built.",
           "blocks": []
         },
         {
@@ -254,6 +640,10 @@ window.tendMap = {
         }
       ],
       "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
       "flow": null,
       "capability": null,
       "view": null,
@@ -304,12 +694,30 @@ window.tendMap = {
           "state": "pass",
           "stamp": "73eb001f06c9c2",
           "principal": "cli"
+        },
+        {
+          "id": "c5",
+          "claim": "A notice claude opens over a prompt is closed without a choice, and a prompt that still does not start fails with the screen quoted",
+          "method": "code",
+          "who": null,
+          "evidence": "test/e2e/send-past-notice.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "d8f18956c5b451",
+          "principal": "cli"
         }
       ],
       "needs": [],
       "children": [],
-      "for": [],
-      "jobEdges": [],
+      "for": [
+        "host-agent"
+      ],
+      "jobEdges": [
+        {
+          "person": "host-agent",
+          "job": "second-model"
+        }
+      ],
       "solvedBy": [],
       "tried": [
         "2026-09-11 shaped from jahala/umbel#77 as the third loop of the tier-one order, after recording codex 0.154.0's startup through umbel twice: readiness fires on the first banner frame, the screen keeps building for three seconds, and the trust dialog can arrive after the loop has returned. Decided: readiness is idle-and-settled rather than a longer `submitDelayMs` — a delay guesses, a settled pane knows. Decided: the fakes print their ready line and go through the real dialog loop, so the e2e path stops bypassing startup. Scoped out: reading codex's provider errors from its log (0.154.0 moved it to sqlite journals; the pane carries them, see the wedged-worker loop) and a non-TUI `codex exec -` door.",
@@ -327,7 +735,550 @@ window.tendMap = {
         "from": [
           "prompt-lands"
         ],
-        "pass": 4,
+        "pass": 5,
+        "claimed": 0,
+        "fail": 0,
+        "human": 0,
+        "open": 0
+      },
+      "capture": null
+    },
+    {
+      "id": "provider-contract",
+      "kind": "loop",
+      "title": "Five CLIs behind one contract",
+      "dek": "claude, codex, gemini, opencode and agy are driven by the same verbs, and what differs between them lives in one file for each.",
+      "narrative": [
+        {
+          "heading": "Why it exists",
+          "text": "The CLIs change often. When one does, the repair should be in one place, and an option a CLI would ignore should be refused.",
+          "blocks": []
+        },
+        {
+          "heading": "How",
+          "text": "docs/providers.md says what each CLI does and when it was last checked. The contract is `src/core/providers/types.ts`.",
+          "blocks": []
+        }
+      ],
+      "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
+      "flow": null,
+      "capability": null,
+      "view": null,
+      "devices": [],
+      "jobs": [],
+      "signals": [],
+      "checks": [
+        {
+          "id": "c1",
+          "claim": "A name nobody knows is refused with the list of those umbel does",
+          "method": "code",
+          "who": null,
+          "evidence": "test/unit/providers/registry.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "603ed008019e09",
+          "principal": "cli"
+        },
+        {
+          "id": "c2",
+          "claim": "Each provider says how it runs with no person there, and none opens a dialog of questions",
+          "method": "code",
+          "who": null,
+          "evidence": "test/unit/unattended.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "6b166a01e300c1",
+          "principal": "cli"
+        },
+        {
+          "id": "c3",
+          "claim": "A startup dialog is answered on the option the cursor is on, for a bounded number of tries",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/dismiss-dialogs.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "2adc49263d2936",
+          "principal": "cli"
+        },
+        {
+          "id": "c4",
+          "claim": "Imports point one way, from the faces down to the core",
+          "method": "code",
+          "who": null,
+          "evidence": "test/unit/layers.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "0e5975365abe6d",
+          "principal": "cli"
+        },
+        {
+          "id": "c5",
+          "claim": "agy runs through its streaming mode and ends its turns like the others",
+          "method": "code",
+          "who": null,
+          "evidence": "test/e2e/agy-provider.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "f63ce756eaa321",
+          "principal": "cli"
+        },
+        {
+          "id": "c6",
+          "claim": "gemini answers turn after turn, reports a refused one, and leaves the project's own settings alone",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/gemini-provider.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "d4f76df05222a3",
+          "principal": "cli"
+        }
+      ],
+      "needs": [],
+      "children": [],
+      "for": [
+        "host-agent"
+      ],
+      "jobEdges": [
+        {
+          "person": "host-agent",
+          "job": "second-model"
+        }
+      ],
+      "solvedBy": [],
+      "tried": [
+        "2026-12-24 rewritten from the page of June 2026, which described an umbel that has since changed. The older page is in git, in docs/tend/features/.",
+        "2026-12-24 gemini: Google refuses this account, so the real 0.46.0 was run against a local server that played the model. No gemini worker could have worked before: its hooks never ran, its first prompt was lost, and its transcript was misread. All three are fixed on recordings of that run. Google's own service is still unseen."
+      ],
+      "releases": null,
+      "release": null,
+      "state": "done",
+      "proof": {
+        "from": [
+          "provider-contract"
+        ],
+        "pass": 6,
+        "claimed": 0,
+        "fail": 0,
+        "human": 0,
+        "open": 0
+      },
+      "capture": null
+    },
+    {
+      "id": "read-only-worker",
+      "kind": "loop",
+      "title": "A worker that can look but not touch",
+      "dek": "A worker started with `--read-only` cannot change the repository it looks at, whatever its prompt, its CLI or a command it starts tries to do.",
+      "narrative": [
+        {
+          "heading": "Why it exists",
+          "text": "An audit worker told to change nothing ran a checkout in the conductor's own copy (#92). The next commit landed on a detached HEAD, and its push pushed nothing.",
+          "blocks": []
+        },
+        {
+          "heading": "How",
+          "text": "The operating system refuses the write: seatbelt on a Mac, bubblewrap on Linux. `src/core/confine.ts` holds the rules. D-14 in docs/decisions.md says why.",
+          "blocks": []
+        }
+      ],
+      "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
+      "flow": null,
+      "capability": null,
+      "view": null,
+      "devices": [],
+      "jobs": [],
+      "signals": [],
+      "checks": [
+        {
+          "id": "c1",
+          "claim": "Every write to the repository is refused, git state included, while reads, scratch and temporary files work",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/read-only.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "0625305aed0030",
+          "principal": "cli"
+        },
+        {
+          "id": "c2",
+          "claim": "The rules close other projects, and stay right when the repository or umbel's state sits inside an open directory",
+          "method": "code",
+          "who": null,
+          "evidence": "test/unit/confine.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "69896932885e20",
+          "principal": "cli"
+        }
+      ],
+      "needs": [
+        "worker-lifecycle"
+      ],
+      "children": [],
+      "for": [
+        "host-agent"
+      ],
+      "jobEdges": [
+        {
+          "person": "host-agent",
+          "job": "trust-the-tree"
+        }
+      ],
+      "solvedBy": [],
+      "tried": [
+        "2026-12-24 rewritten from the page of June 2026, which described an umbel that has since changed. The older page is in git, in docs/tend/features/.",
+        "2026-12-24 Tried on the real claude, codex, opencode and agy: each finished its turn with every write to the repository refused. gemini joined them the same day, once its hooks no longer went in the directory it works in."
+      ],
+      "releases": null,
+      "release": null,
+      "state": "done",
+      "proof": {
+        "from": [
+          "read-only-worker"
+        ],
+        "pass": 2,
+        "claimed": 0,
+        "fail": 0,
+        "human": 0,
+        "open": 0
+      },
+      "capture": null
+    },
+    {
+      "id": "run-any-agent",
+      "kind": "loop",
+      "title": "Run any agent",
+      "dek": "An agent or a script starts a worker from any of five coding agents, here or on another machine, and ends it without leaving anything behind.",
+      "narrative": [],
+      "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
+      "flow": null,
+      "capability": {
+        "purpose": "An agent or a script starts a worker from any of five coding agents, here or on another machine, and ends it without leaving anything behind."
+      },
+      "view": null,
+      "devices": [],
+      "jobs": [],
+      "signals": [],
+      "checks": [],
+      "needs": [],
+      "children": [
+        "provider-contract",
+        "worker-lifecycle",
+        "read-only-worker",
+        "worker-on-a-host",
+        "opencode-config-survives"
+      ],
+      "for": [],
+      "jobEdges": [],
+      "solvedBy": [],
+      "tried": [],
+      "releases": null,
+      "release": null,
+      "state": "desc",
+      "proof": {
+        "from": [
+          "provider-contract",
+          "worker-lifecycle",
+          "read-only-worker",
+          "worker-on-a-host",
+          "opencode-config-survives"
+        ],
+        "pass": 30,
+        "claimed": 0,
+        "fail": 0,
+        "human": 0,
+        "open": 0
+      },
+      "capture": null
+    },
+    {
+      "id": "send-and-read",
+      "kind": "loop",
+      "title": "Give a worker a prompt and get its answer",
+      "dek": "A prompt sent to a worker is taken or the send fails, and a read returns what that worker answered, cut to the size the caller asked for.",
+      "narrative": [
+        {
+          "heading": "Why it exists",
+          "text": "Each CLI takes a paste in its own way and can lose one. The answer is written a moment after the turn ends, so a read that does not wait for it returns the one before.",
+          "blocks": []
+        },
+        {
+          "heading": "How",
+          "text": "docs/architecture.md, \"A worker's life\". The transcript is the file the worker's own hook named (D-12).",
+          "blocks": []
+        }
+      ],
+      "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
+      "flow": null,
+      "capability": null,
+      "view": null,
+      "devices": [],
+      "jobs": [],
+      "signals": [],
+      "checks": [
+        {
+          "id": "c1",
+          "claim": "A send returns the mark a later wait measures from, taken before the prompt is typed",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/send.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "99a5e6b3e12fa8",
+          "principal": "cli"
+        },
+        {
+          "id": "c2",
+          "claim": "A read at the moment of the stop returns that turn's final message",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/read-at-stop.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "351b89e6ecaed8",
+          "principal": "cli"
+        },
+        {
+          "id": "c3",
+          "claim": "A read never returns another worker's answer",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/read-own-transcript.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "c7c1c2e5715a42",
+          "principal": "cli"
+        },
+        {
+          "id": "c4",
+          "claim": "A long answer is cut in the middle, and `--section` or `--full` returns the rest",
+          "method": "code",
+          "who": null,
+          "evidence": "test/unit/truncate.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "b1b843ed5a5f92",
+          "principal": "cli"
+        },
+        {
+          "id": "c5",
+          "claim": "`actions` lists the tools, files, commands and errors of a session",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/actions.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "147569929e2548",
+          "principal": "cli"
+        },
+        {
+          "id": "c6",
+          "claim": "`diff` shows what changed between two turns",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/diff.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "184665f03abde5",
+          "principal": "cli"
+        }
+      ],
+      "needs": [
+        "worker-lifecycle",
+        "provider-contract"
+      ],
+      "children": [],
+      "for": [
+        "host-agent"
+      ],
+      "jobEdges": [
+        {
+          "person": "host-agent",
+          "job": "its-answer"
+        }
+      ],
+      "solvedBy": [],
+      "tried": [
+        "2026-12-24 rewritten from the page of June 2026, which described an umbel that has since changed. The older page is in git, in docs/tend/features/."
+      ],
+      "releases": null,
+      "release": null,
+      "state": "done",
+      "proof": {
+        "from": [
+          "send-and-read"
+        ],
+        "pass": 6,
+        "claimed": 0,
+        "fail": 0,
+        "human": 0,
+        "open": 0
+      },
+      "capture": null
+    },
+    {
+      "id": "silent-workers",
+      "kind": "opportunity",
+      "title": "A quiet worker could be done, thinking, asking or dead",
+      "dek": "An agent CLI does not say when its turn is over, and from outside, a permission prompt, a slow model and a crash all look the same.",
+      "narrative": [],
+      "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
+      "flow": null,
+      "capability": null,
+      "view": null,
+      "devices": [],
+      "jobs": [],
+      "signals": [
+        "metric: how many waits run to their deadline when the worker had already stopped, asked or died",
+        "risk: work is thrown away because a busy worker was taken for a stuck one"
+      ],
+      "checks": [],
+      "needs": [],
+      "children": [],
+      "for": [
+        "host-agent",
+        "supervisor"
+      ],
+      "jobEdges": [],
+      "solvedBy": [
+        "wait-verdict",
+        "wedged-worker",
+        "dead-worker-evidence"
+      ],
+      "tried": [],
+      "releases": null,
+      "release": null,
+      "state": "desc",
+      "proof": {
+        "from": [],
+        "pass": 0,
+        "claimed": 0,
+        "fail": 0,
+        "human": 0,
+        "open": 0
+      },
+      "capture": null
+    },
+    {
+      "id": "steer-and-read",
+      "kind": "loop",
+      "title": "Steer it and read what it did",
+      "dek": "A caller gives a worker its next prompt, learns why it stopped, and reads its answer from its own transcript.",
+      "narrative": [],
+      "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
+      "flow": null,
+      "capability": {
+        "purpose": "A caller gives a worker its next prompt, learns why it stopped, and reads its answer from its own transcript."
+      },
+      "view": null,
+      "devices": [],
+      "jobs": [],
+      "signals": [],
+      "checks": [],
+      "needs": [],
+      "children": [
+        "send-and-read",
+        "wait-verdict",
+        "prompt-lands",
+        "wedged-worker",
+        "dead-worker-evidence"
+      ],
+      "for": [],
+      "jobEdges": [],
+      "solvedBy": [],
+      "tried": [],
+      "releases": null,
+      "release": null,
+      "state": "desc",
+      "proof": {
+        "from": [
+          "send-and-read",
+          "wait-verdict",
+          "prompt-lands",
+          "wedged-worker",
+          "dead-worker-evidence"
+        ],
+        "pass": 30,
+        "claimed": 0,
+        "fail": 0,
+        "human": 0,
+        "open": 0
+      },
+      "capture": null
+    },
+    {
+      "id": "supervisor",
+      "kind": "persona",
+      "title": "The developer who starts agents and leaves",
+      "dek": "A developer who starts agents from a shell, a script or cron, closes the lid, and reads the results later.",
+      "narrative": [],
+      "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
+      "flow": null,
+      "capability": null,
+      "view": null,
+      "devices": [],
+      "jobs": [
+        {
+          "text": "When I start agents from a script, I want each command to end with a code I can branch on, so I can leave them alone.",
+          "source": "guessed",
+          "id": "leave-it-running"
+        },
+        {
+          "text": "When many workers have run, I want to see which are alive and clear the rest, so nothing is left running or filling the disk.",
+          "source": "issues 73, 94, 153 and 170",
+          "id": "tidy-fleet"
+        },
+        {
+          "text": "When the same steps run again and again, I want them in a file, so no agent has to be told them each time.",
+          "source": "guessed",
+          "id": "same-again"
+        }
+      ],
+      "signals": [],
+      "checks": [],
+      "needs": [],
+      "children": [],
+      "for": [],
+      "jobEdges": [],
+      "solvedBy": [],
+      "tried": [],
+      "releases": null,
+      "release": null,
+      "state": "desc",
+      "proof": {
+        "from": [],
+        "pass": 0,
         "claimed": 0,
         "fail": 0,
         "human": 0,
@@ -348,6 +1299,10 @@ window.tendMap = {
         }
       ],
       "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
       "flow": null,
       "capability": null,
       "view": null,
@@ -368,9 +1323,20 @@ window.tendMap = {
         }
       ],
       "needs": [],
-      "children": [],
-      "for": [],
-      "jobEdges": [],
+      "children": [
+        "run-any-agent",
+        "steer-and-read",
+        "ways-in"
+      ],
+      "for": [
+        "host-agent"
+      ],
+      "jobEdges": [
+        {
+          "person": "host-agent",
+          "job": "second-model"
+        }
+      ],
       "solvedBy": [],
       "tried": [
         "2026-09-11 map initialized by tend2 init",
@@ -397,23 +1363,240 @@ window.tendMap = {
       "capture": null
     },
     {
-      "id": "wedged-worker",
+      "id": "wait-verdict",
       "kind": "loop",
-      "title": "A wedged worker is a failure, and a busy one is not",
-      "dek": "`umbel wait` tells a worker that has stopped from one that is quietly working. Idleness is measured across every source of activity umbel can see — the tmux pane, the session's events directory and the transcript tree, including a claude worker's subagent transcripts — so a worker whose pane is silent while a subagent works is not idle, and one whose every source is still past the threshold is, with a message naming what stayed still and for how long. A provider error on the pane followed by stillness is reported at once as `provider-error` with the error line, long before the idle threshold. The exit code and the JSON carry both, so a conductor can fail the attempt without a human watching the pane.",
+      "title": "One answer about a quiet worker",
+      "dek": "`wait` ends with one reason a caller can branch on: stop, input, provider-error, idle, dead or timeout.",
       "narrative": [
         {
-          "heading": null,
-          "text": "jahala/umbel#67. On 2026-09-09 a codex worker printed `unexpected status 404 Not Found: The model gpt-5.5 does not exist or you do not have access to it` and sat at its prompt with a live session; `wait` rode to the conductor's timeout. On 2026-09-12 the opposite: a claude worker launched a subagent and waited on it; the pane did not change for ten minutes while the subagent's transcript kept arriving under `<session-id>/subagents/`, `wait --idle-timeout 10m` answered `idle` with no message, and the conductor settled the node blocked — twenty-five minutes and the subagent's work invisible to the pane. Pane-based idleness cannot see a subagent; the transcript can.",
+          "heading": "Why it exists",
+          "text": "Guessing from a still screen cannot tell a slow model from a stuck one. Runs have been lost both ways.",
           "blocks": []
         },
         {
           "heading": "How",
-          "text": "Stillness has three sources. The idle net already polls the pane; it now also reads the newest mtime under the session's events directory (`log`, `notification`, `stop`, `quota`) and under the transcript tree — the transcript file `resolveJsonlPath` resolves (meta, `events/transcript-path`, or the provider's discovery) and, for claude, the `<transcript dir>/<session-id>/subagents/` directory beside it. A source that cannot be resolved contributes nothing (opencode has no transcript file). The timer resets when any source moves; `idle` settles only when all of them have been still for `--idle-timeout`, and the result's `message` says so: which sources were watched and how long each has been still.\n\nA provider error is read from the pane. Each provider declares `errorMatch` patterns (`codex`: `unexpected status \\d{3}` and `does not exist or you do not have access`; `claude`: `API Error`); when the idle poll sees the last lines of the pane match one and the pane then stays still for a short grace (a few polls, never more than the idle threshold), `wait` settles `provider-error` with the matched line as `message` and the pane as `paneSnapshot`. An error line followed by further output is a retry in progress and does not settle. The CLI maps `provider-error` to exit 122; `idle` keeps 123 and now carries its message the way `input` carries the prompt.\n\nThe fakes grow the shapes. `fake-claude.sh` takes `FAKE_CLAUDE_SUBAGENT_MS` (print nothing, append a line to `<session-id>/subagents/agent-fake.jsonl` every 300 ms for that long, then finish the turn) and `FAKE_CLAUDE_HANG_MS` (print nothing, write nothing, then finish); `fake-codex.sh` takes `FAKE_CODEX_ERROR` (print the line, then sit forever) and `FAKE_CODEX_ERROR_THEN_CONTINUE` (print it, then finish the turn).",
+          "text": "docs/architecture.md, \"A worker's life\". The CLIs' own hooks answer first, and the screen only backs them up. The reasons are a contract with plotplot (D-5).",
           "blocks": []
         }
       ],
       "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
+      "flow": null,
+      "capability": null,
+      "view": null,
+      "devices": [],
+      "jobs": [],
+      "signals": [],
+      "checks": [
+        {
+          "id": "c1",
+          "claim": "A wait settles stop, input, idle, dead or timeout by what happened to the worker",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/wait.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "b15b68e1647ae9",
+          "principal": "cli"
+        },
+        {
+          "id": "c2",
+          "claim": "A turn claude's provider refused ends the wait at once in claude's own words: `input` when a person has to act (a usage limit, an empty account, a sign-in), `provider-error` when trying again may work, and a refused subagent ends nothing",
+          "method": "code",
+          "who": null,
+          "evidence": "test/e2e/refused-turn.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "b3c8fa2d69debf",
+          "principal": "cli"
+        },
+        {
+          "id": "c3",
+          "claim": "A turn that codex's provider refused settles `provider-error` at once with its reason, and the next turn is judged on its own",
+          "method": "code",
+          "who": null,
+          "evidence": "test/e2e/wait-failed-turn.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "6a207c7bcdb999",
+          "principal": "cli"
+        },
+        {
+          "id": "c4",
+          "claim": "opencode's stop for a turn its provider refused settles `provider-error`, not `stop`",
+          "method": "code",
+          "who": null,
+          "evidence": "test/e2e/opencode-turn-end.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "ff251073264a29",
+          "principal": "cli"
+        },
+        {
+          "id": "c5",
+          "claim": "Each reason has its own exit code, the one the contract names",
+          "method": "code",
+          "who": null,
+          "evidence": "test/unit/runner-contract.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "e254f2c18d8cd3",
+          "principal": "cli"
+        },
+        {
+          "id": "c6",
+          "claim": "The deadline ends a wait even when tmux does not answer",
+          "method": "code",
+          "who": null,
+          "evidence": "test/unit/wait-deadline.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "8174a9a2ad445a",
+          "principal": "cli"
+        },
+        {
+          "id": "c7",
+          "claim": "A worker that sits on a sign-in screen settles `input`",
+          "method": "code",
+          "who": null,
+          "evidence": "test/e2e/wait-sign-in.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "a836a74ca2057f",
+          "principal": "cli"
+        },
+        {
+          "id": "c8",
+          "claim": "A permission prompt settles `input` as it opens, says what it would do, and one answer answers one dialog",
+          "method": "code",
+          "who": null,
+          "evidence": "test/e2e/answer-permission.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "4d4a85c711ccfe",
+          "principal": "cli"
+        },
+        {
+          "id": "c9",
+          "claim": "A stop says which commands the worker left running",
+          "method": "code",
+          "who": null,
+          "evidence": "test/e2e/background-commands.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "b8d7bd8d5f3a8e",
+          "principal": "cli"
+        }
+      ],
+      "needs": [
+        "send-and-read"
+      ],
+      "children": [],
+      "for": [
+        "host-agent",
+        "supervisor"
+      ],
+      "jobEdges": [
+        {
+          "person": "host-agent",
+          "job": "quiet-worker"
+        },
+        {
+          "person": "supervisor",
+          "job": "leave-it-running"
+        }
+      ],
+      "solvedBy": [],
+      "tried": [
+        "2026-12-24 rewritten from the page of June 2026, which described an umbel that has since changed. The older page is in git, in docs/tend/features/."
+      ],
+      "releases": null,
+      "release": null,
+      "state": "done",
+      "proof": {
+        "from": [
+          "wait-verdict"
+        ],
+        "pass": 9,
+        "claimed": 0,
+        "fail": 0,
+        "human": 0,
+        "open": 0
+      },
+      "capture": null
+    },
+    {
+      "id": "ways-in",
+      "kind": "loop",
+      "title": "Reach it from anywhere",
+      "dek": "The same verbs work from a shell, from an agent that speaks MCP, and from a file that lists the steps.",
+      "narrative": [],
+      "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
+      "flow": null,
+      "capability": {
+        "purpose": "The same verbs work from a shell, from an agent that speaks MCP, and from a file that lists the steps."
+      },
+      "view": null,
+      "devices": [],
+      "jobs": [],
+      "signals": [],
+      "checks": [],
+      "needs": [],
+      "children": [
+        "cli-face",
+        "mcp-face",
+        "workflow-file"
+      ],
+      "for": [],
+      "jobEdges": [],
+      "solvedBy": [],
+      "tried": [],
+      "releases": null,
+      "release": null,
+      "state": "desc",
+      "proof": {
+        "from": [
+          "cli-face",
+          "mcp-face",
+          "workflow-file"
+        ],
+        "pass": 10,
+        "claimed": 0,
+        "fail": 0,
+        "human": 0,
+        "open": 0
+      },
+      "capture": null
+    },
+    {
+      "id": "wedged-worker",
+      "kind": "loop",
+      "title": "A wedged worker is a failure, and a busy one is not",
+      "dek": "`umbel wait` tells a worker that has stopped from one that is quietly working.",
+      "narrative": [
+        {
+          "heading": "Why it exists",
+          "text": "`umbel wait` tells a worker that has stopped from one that is quietly working. Idleness is measured across every source of activity umbel can see — the tmux pane, the session's events directory and the transcript tree, including a claude worker's subagent transcripts — so a worker whose pane is silent while a subagent works is not idle, and one whose every source is still past the threshold is, with a message naming what stayed still and for how long. A turn the provider refused is reported at once as `provider-error` with the CLI's own words, long before the idle threshold. The exit code and the JSON carry both, so a conductor can fail the attempt without a human watching the pane.\n\njahala/umbel#67. On 2026-09-09 a codex worker printed `unexpected status 404 Not Found: The model gpt-5.5 does not exist or you do not have access to it` and sat at its prompt with a live session; `wait` rode to the conductor's timeout. On 2026-09-12 the opposite: a claude worker launched a subagent and waited on it; the pane did not change for ten minutes while the subagent's transcript kept arriving under `<session-id>/subagents/`, `wait --idle-timeout 10m` answered `idle` with no message, and the conductor settled the node blocked — twenty-five minutes and the subagent's work invisible to the pane. Pane-based idleness cannot see a subagent; the transcript can.",
+          "blocks": []
+        },
+        {
+          "heading": "How",
+          "text": "Stillness has three sources. The idle net already polls the pane; it now also reads the newest mtime under the session's events directory (`log`, `notification`, `stop`, `quota`) and under the transcript tree — the transcript file `resolveJsonlPath` resolves (meta, `events/transcript-path`, or the provider's discovery) and, for claude, the `<transcript dir>/<session-id>/subagents/` directory beside it. A source that cannot be resolved contributes nothing (opencode has no transcript file). The timer resets when any source moves; `idle` settles only when all of them have been still for `--idle-timeout`, and the result's `message` says so: which sources were watched and how long each has been still.\n\nA turn the provider refused is reported as such, at once and with no idle net: each CLI says so in a hook or in its transcript (see the wait-verdict page). An error line on the pane decides nothing, since the CLI may be trying again. The CLI maps `provider-error` to exit 122; `idle` keeps 123 and now carries its message the way `input` carries the prompt.\n\nThe fakes grow the shapes. `fake-claude.sh` takes `FAKE_CLAUDE_SUBAGENT_MS` (print nothing, append a line to `<session-id>/subagents/agent-fake.jsonl` every 300 ms for that long, then finish the turn) and `FAKE_CLAUDE_HANG_MS` (print nothing, write nothing, then finish); `fake-codex.sh` takes `FAKE_CODEX_RETRY_LINE` (print an error, stay still as between two tries, then finish the turn).",
+          "blocks": []
+        }
+      ],
+      "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
       "flow": null,
       "capability": null,
       "view": null,
@@ -445,38 +1628,46 @@ window.tendMap = {
         },
         {
           "id": "c3",
-          "claim": "A pane whose last lines match the provider's `errorMatch` and then stay still for the grace settles `provider-error` with the matched line as `message` and the pane as `paneSnapshot`, well before the idle threshold; an error line followed by further output does not settle; codex and claude declare their patterns",
+          "claim": "An error line on the pane does not end the wait: neither one claude goes on after, nor one codex is still retrying",
           "method": "code",
           "who": null,
           "evidence": "test/integration/wait-provider-error.test.ts",
           "reads": [],
           "state": "pass",
-          "stamp": "2571451f0a3709",
+          "stamp": "3b106b030962f6",
           "principal": "cli"
         },
         {
           "id": "c4",
-          "claim": "Through the CLI: `umbel wait --json --idle-timeout` exits 122 with `{\"reason\":\"provider-error\",\"message\":…}` on the fake codex's 404 pane, 123 with the sources message on a hung fake, and 0 with `stop` on a silent-subagent fake; docs/cli-reference.md's exit-code table, `umbel --help` and `wait`'s reference list 122 and the idle message",
+          "claim": "Through the CLI: `umbel wait --json --idle-timeout` exits 122 with `{\"reason\":\"provider-error\",\"message\":…}` for a turn the fake claude's provider refused, 123 with the sources message on a hung fake, and 0 with `stop` on a silent-subagent fake; docs/cli-reference.md's exit-code table, `umbel --help` and `wait`'s reference list 122 and the idle message",
           "method": "code",
           "who": null,
           "evidence": "test/e2e/wait-wedged.test.ts",
           "reads": [],
           "state": "pass",
-          "stamp": "9e4aed5528f816",
+          "stamp": "96feb8ae16d36f",
           "principal": "cli"
         }
       ],
       "needs": [],
       "children": [],
-      "for": [],
-      "jobEdges": [],
+      "for": [
+        "host-agent"
+      ],
+      "jobEdges": [
+        {
+          "person": "host-agent",
+          "job": "quiet-worker"
+        }
+      ],
       "solvedBy": [],
       "tried": [
         "2026-09-11 shaped from jahala/umbel#67 and its three comments as the second loop of the tier-one order; the 2026-09-12 false idle (a claude worker waiting on a subagent) is the counter-case that makes the first check. Decided: `provider-error` is a new reason with its own exit code (122) rather than a flavour of `idle`, because a conductor should fail it at once and retry or recast, while `idle` past a threshold is a judgement it may want to make differently. Decided: detection stays inside the opt-in idle net (no pane polling without `--idle-timeout`) — the default stays off, as a long silent tool call is legitimate. Scoped out: a `status`/`ls` marker for a wedged live session, and pleach's classification of the new reason (pleach treats unknown reasons as terminal today; its own issue).",
         "2026-09-15 (c1 ww.sources, transcribed from the handback pleach kept beside the receipt) GREEN gate on the IMPLEMENT diff: bun run check exit 0 (825 pass, 0 fail) and weeder check --strict exit 0 with no results, no edits needed; the idle net compares a fingerprint of pane text plus the newest mtimes of the events dir, the transcript and claude's subagent dir, which it gets from the optional pure `AgentProvider.subagentTranscriptDir`; next worker (idle message, c2): the fingerprint parts are already separate values in `activityFingerprint` in src/operations/wait.ts, so keep a last-change time for each one to report which source stayed still and for how long; while `discoveredTranscript` is undefined (before the scan finds the file, and for opencode always) the",
         "2026-09-15 (c2 ww.message, transcribed from the worker's transcript — umbel read returned nothing at Stop, umbel#86; the first attempt settled blocked on the machine, umbel#81, and the node resumed from its quarantine) GREEN phase: re-ran `bun run check` (exit 0, 831 pass / 0 fail) and previewed `weeder check --strict` (exit 0, no findings); no code changes needed since c2's formatter (`src/core/idle.ts`) and idle wiring (`src/operations/wait.ts`) are already in HEAD 83ab0fd; the working-tree diff is only the out-of-date BLOCKED.md deletion; the 7 biome warnings are in files c2 never touched and were left alone to keep the diff inside the work.",
         "2026-09-15 (c3 ww.provider-error, transcribed from the handback pleach kept beside the receipt) GREEN: ran `bun run check` and it exited 0 (typecheck, biome, 840 tests across 67 files, 0 fail) with no further changes; the working diff is `idle.ts` matchProviderError, errorMatch on the provider contract plus claude and codex, the provider-error settle in the `waitFor` idle poll, and `test/unit/provider-error.test.ts`. The RED test and fixture changes are no longer in the working tree diff, apparently already committed. Next check: map provider-error to exit 122 in `src/faces/cli.ts`, in the help text and in `docs/cli-reference.md`.",
-        "2026-09-15 (c4 ww.e2e, transcribed from the handback pleach kept beside the receipt) GREEN for c4: re-ran `bun run check` on the tree as the implement phase left it (the WAIT_EXIT_CODES table in src/faces/cli.ts, so `--json` exits with the reason's code and provider-error is 122; help text and docs/cli-reference.md list 122 and describe the idle message and the three stillness sources); it exits 0 with 845 pass and 0 fail, and every sibling check's test passes, so nothing needed fixing. The only working-tree changes are src/faces/cli.ts and docs/cli-reference.md; scratch logs are in the git-ignored .loop-scratch/. Watch for external callers (pleach) that expect `wait --json` to exit 0: they now get the reason's non-zero code."
+        "2026-09-15 (c4 ww.e2e, transcribed from the handback pleach kept beside the receipt) GREEN for c4: re-ran `bun run check` on the tree as the implement phase left it (the WAIT_EXIT_CODES table in src/faces/cli.ts, so `--json` exits with the reason's code and provider-error is 122; help text and docs/cli-reference.md list 122 and describe the idle message and the three stillness sources); it exits 0 with 845 pass and 0 fail, and every sibling check's test passes, so nothing needed fixing. The only working-tree changes are src/faces/cli.ts and docs/cli-reference.md; scratch logs are in the git-ignored .loop-scratch/. Watch for external callers (pleach) that expect `wait --json` to exit 0: they now get the reason's non-zero code.",
+        "2026-12-24 codex's screen patterns removed: codex shows an error for each try it repeats, so a pause between two tries read as a failed turn. Its transcript says when it has given up (#196)."
       ],
       "releases": null,
       "release": null,
@@ -492,6 +1683,425 @@ window.tendMap = {
         "open": 0
       },
       "capture": null
+    },
+    {
+      "id": "worker-lifecycle",
+      "kind": "loop",
+      "title": "Start a worker, see it, end it",
+      "dek": "A caller starts a named worker in a directory, sees what it is doing and what it changed, and ends it, with nothing left behind that nobody asked for.",
+      "narrative": [
+        {
+          "heading": "Why it exists",
+          "text": "An agent nobody can find is a subscription running for no one. An agent that inherits a whole shell carries every key in it.",
+          "blocks": []
+        },
+        {
+          "heading": "How",
+          "text": "docs/architecture.md, \"A worker's life\" and \"What is on disk\".",
+          "blocks": []
+        }
+      ],
+      "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
+      "flow": null,
+      "capability": null,
+      "view": null,
+      "devices": [],
+      "jobs": [],
+      "signals": [],
+      "checks": [
+        {
+          "id": "c1",
+          "claim": "`spawn` returns once the worker is there: a live tmux session and a record of it",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/spawn.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "ed6049be6c89a7",
+          "principal": "cli"
+        },
+        {
+          "id": "c2",
+          "claim": "A failed start leaves no session, files or record",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/spawn-exit-codes.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "6283ec5f78414e",
+          "principal": "cli"
+        },
+        {
+          "id": "c3",
+          "claim": "A worker inherits a short named list of variables, and no value reaches a command line or the disk",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/spawn-env.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "2cbc7eeac9e769",
+          "principal": "cli"
+        },
+        {
+          "id": "c4",
+          "claim": "A secret a worker shows reaches no file umbel writes: its last screen, a permission prompt, agy's transcript, a workflow's outputs",
+          "method": "code",
+          "who": null,
+          "evidence": "test/e2e/secret-never-on-disk.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "128c1f1f8133fa",
+          "principal": "cli"
+        },
+        {
+          "id": "c5",
+          "claim": "Redaction gives the answer the shared contract's table asks for, row by row",
+          "method": "code",
+          "who": null,
+          "evidence": "test/unit/redact.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "9348020af06d59",
+          "principal": "cli"
+        },
+        {
+          "id": "c6",
+          "claim": "No worker runs on the default tmux socket",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/tmux-isolation.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "7eebf0467833fe",
+          "principal": "cli"
+        },
+        {
+          "id": "c7",
+          "claim": "A CLI that needs a person to sign in is refused at spawn, with exit 126",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/spawn-sign-in.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "f7c94bbd920a50",
+          "principal": "cli"
+        },
+        {
+          "id": "c8",
+          "claim": "A codex that lost the race for its own database is started again, and any other failed start says what the CLI printed",
+          "method": "code",
+          "who": null,
+          "evidence": "test/e2e/codex-start-race.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "8a5fcc796cd5e8",
+          "principal": "cli"
+        },
+        {
+          "id": "c9",
+          "claim": "A spawn that is killed halfway leaves a worker that `ls` shows as starting and `kill` ends",
+          "method": "code",
+          "who": null,
+          "evidence": "test/e2e/spawn-interrupted.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "f1de51c19fb070",
+          "principal": "cli"
+        },
+        {
+          "id": "c10",
+          "claim": "`--clean` starts claude without the person's own setup, says so on the record, and is refused for a CLI umbel cannot promise it for",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/clean.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "e7a42899c6a582",
+          "principal": "cli"
+        },
+        {
+          "id": "c11",
+          "claim": "`status` says whether a worker is busy, idle, asking or dead",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/status.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "0987e510b32e9e",
+          "principal": "cli"
+        },
+        {
+          "id": "c12",
+          "claim": "`kill` ends workers by name, by prefix or by repository, and ending one twice is no error",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/kill-many.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "7e7c8494901b16",
+          "principal": "cli"
+        },
+        {
+          "id": "c13",
+          "claim": "A worker that ignores the hangup, and the request to end, is gone when `kill` returns",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/kill.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "a3a542f9939f12",
+          "principal": "cli"
+        },
+        {
+          "id": "c14",
+          "claim": "`prune` clears finished workflow runs, and old codex transcripts only when asked, going on past one codex will not delete",
+          "method": "code",
+          "who": null,
+          "evidence": "test/integration/prune-stores.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "f54e384ebc69c6",
+          "principal": "cli"
+        }
+      ],
+      "needs": [
+        "provider-contract"
+      ],
+      "children": [],
+      "for": [
+        "host-agent",
+        "supervisor"
+      ],
+      "jobEdges": [
+        {
+          "person": "host-agent",
+          "job": "second-model"
+        },
+        {
+          "person": "supervisor",
+          "job": "tidy-fleet"
+        }
+      ],
+      "solvedBy": [],
+      "tried": [
+        "2026-12-24 rewritten from the page of June 2026, which described an umbel that has since changed. The older page is in git, in docs/tend/features/."
+      ],
+      "releases": null,
+      "release": null,
+      "state": "done",
+      "proof": {
+        "from": [
+          "worker-lifecycle"
+        ],
+        "pass": 14,
+        "claimed": 0,
+        "fail": 0,
+        "human": 0,
+        "open": 0
+      },
+      "capture": null
+    },
+    {
+      "id": "worker-on-a-host",
+      "kind": "loop",
+      "title": "A worker on another machine",
+      "dek": "A worker runs on another machine that has umbel, and every verb follows it there by its name.",
+      "narrative": [
+        {
+          "heading": "Why it exists",
+          "text": "A laptop sleeps, and runs out of room for workers. A host is a command that runs umbel somewhere else, so nothing new listens on a port (D-8).",
+          "blocks": []
+        },
+        {
+          "heading": "How",
+          "text": "docs/architecture.md, \"Hosts\". `src/operations/remote.ts` holds every verb with the local one's shape.",
+          "blocks": []
+        }
+      ],
+      "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
+      "flow": null,
+      "capability": null,
+      "view": null,
+      "devices": [],
+      "jobs": [],
+      "signals": [],
+      "checks": [
+        {
+          "id": "c1",
+          "claim": "A worker on a host answers every verb as a local one does",
+          "method": "code",
+          "who": null,
+          "evidence": "test/e2e/host-contract.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "ae117c0ebbbfb9",
+          "principal": "cli"
+        },
+        {
+          "id": "c2",
+          "claim": "A wait on a host keeps the caller's deadline and survives a dropped round",
+          "method": "code",
+          "who": null,
+          "evidence": "test/unit/remote-wait.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "6b8c7943e7dcfa",
+          "principal": "cli"
+        },
+        {
+          "id": "c3",
+          "claim": "A prompt reaches a host on its command's stdin and never as an argument",
+          "method": "code",
+          "who": null,
+          "evidence": "test/e2e/send-stdin.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "4152f9c995b747",
+          "principal": "cli"
+        }
+      ],
+      "needs": [
+        "worker-lifecycle",
+        "wait-verdict"
+      ],
+      "children": [],
+      "for": [
+        "host-agent",
+        "supervisor"
+      ],
+      "jobEdges": [
+        {
+          "person": "host-agent",
+          "job": "second-model"
+        },
+        {
+          "person": "supervisor",
+          "job": "leave-it-running"
+        }
+      ],
+      "solvedBy": [],
+      "tried": [
+        "2026-12-24 rewritten from the page of June 2026, which described an umbel that has since changed. The older page is in git, in docs/tend/features/."
+      ],
+      "releases": null,
+      "release": null,
+      "state": "done",
+      "proof": {
+        "from": [
+          "worker-on-a-host"
+        ],
+        "pass": 3,
+        "claimed": 0,
+        "fail": 0,
+        "human": 0,
+        "open": 0
+      },
+      "capture": null
+    },
+    {
+      "id": "workflow-file",
+      "kind": "loop",
+      "title": "The same steps again, from a file",
+      "dek": "`umbel run FILE` runs one prompt each for several workers in the order they need, and hands one's answer to the next.",
+      "narrative": [
+        {
+          "heading": "Why it exists",
+          "text": "Steps that repeat should not need an agent to remember them. The file stays small on purpose: retries and fan-out belong to the caller.",
+          "blocks": []
+        },
+        {
+          "heading": "How",
+          "text": "docs/workflows.md is the reference. `src/core/workflow.ts` reads the file and `src/faces/workflow.ts` runs it.",
+          "blocks": []
+        }
+      ],
+      "shape": null,
+      "pictures": {
+        "drawn": [],
+        "built": []
+      },
+      "flow": null,
+      "capability": null,
+      "view": null,
+      "devices": [],
+      "jobs": [],
+      "signals": [],
+      "checks": [
+        {
+          "id": "c1",
+          "claim": "A file that is wrong is refused before any worker starts",
+          "method": "code",
+          "who": null,
+          "evidence": "test/unit/workflow.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "aad8df8e873c91",
+          "principal": "cli"
+        },
+        {
+          "id": "c2",
+          "claim": "Steps that need nothing from each other run together, answers pass on, and the first failure stops the run",
+          "method": "code",
+          "who": null,
+          "evidence": "test/e2e/workflow.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "c7f1e546b56f4f",
+          "principal": "cli"
+        },
+        {
+          "id": "c3",
+          "claim": "The document and the schema list the same fields",
+          "method": "code",
+          "who": null,
+          "evidence": "test/unit/workflow-docs.test.ts",
+          "reads": [],
+          "state": "pass",
+          "stamp": "7252f1cbd95020",
+          "principal": "cli"
+        }
+      ],
+      "needs": [
+        "worker-lifecycle",
+        "send-and-read",
+        "wait-verdict"
+      ],
+      "children": [],
+      "for": [
+        "supervisor"
+      ],
+      "jobEdges": [
+        {
+          "person": "supervisor",
+          "job": "same-again"
+        }
+      ],
+      "solvedBy": [],
+      "tried": [
+        "2026-12-24 rewritten from the page of June 2026, which described an umbel that has since changed. The older page is in git, in docs/tend/features/."
+      ],
+      "releases": null,
+      "release": null,
+      "state": "done",
+      "proof": {
+        "from": [
+          "workflow-file"
+        ],
+        "pass": 3,
+        "claimed": 0,
+        "fail": 0,
+        "human": 0,
+        "open": 0
+      },
+      "capture": null
     }
   ],
   "gaps": [],
@@ -499,27 +2109,18 @@ window.tendMap = {
     "period": "Who and why",
     "question": {
       "gap": {
-        "rule": "persona-missing",
-        "page": null,
-        "line": null,
-        "message": "no page says who the product is for — the map has no person page"
+        "rule": "job-unsourced",
+        "page": "supervisor",
+        "line": 5,
+        "message": "#supervisor's job \"When I start agents from a script, I want each command to end with a code I can branch on, so I can leave them alone.\" is a guess"
       },
-      "recommend": "name the first person it is for: `tend new <person> docs/tend --kind persona`, then write their first job under `## Jobs` as `- When …, I want …, so I can … #<job-id> · from <where you heard it>`",
-      "why": "A person nobody names is a person nobody builds for.",
-      "ask": "Who is the first person this is for?",
-      "suggest": "Someone real, and the moment they are in when they reach for it."
+      "recommend": "end the job's line on docs/tend/supervisor.tend.html with ` · from <where you heard it>` (an interview, a ticket, a week of your own use) in place of ` · guessed`, once someone has said it; or, to leave it as it is, say why: `tend tried docs/tend/supervisor.tend.html \"job-unsourced: <why it waits>\"`",
+      "why": "A job with a source is evidence; a guess is a bet to check before building on it.",
+      "ask": "\"When I start agents from a script, I want each command to end with a code I can branch on\" is still a guess. How could we find out?",
+      "suggest": "Ask The developer who starts agents and leaves about the last time it happened, or watch them."
     },
-    "fix": {
-      "gap": {
-        "rule": "capability-missing",
-        "page": null,
-        "line": null,
-        "message": "the map holds 5 loops and no capability — nothing says what the product does, grouped"
-      },
-      "recommend": "group the features under what the product does: `tend new <capability> docs/tend --kind capability`, write what it does as its `**Capability.**` dek, then `tend link <capability> --child <feature> docs/tend` for each feature it groups",
-      "why": "Capabilities say what the product does, grouped, so a missing part shows as a gap."
-    },
-    "open": 2,
-    "fixes": 1
+    "fix": null,
+    "open": 3,
+    "fixes": 0
   }
 };
