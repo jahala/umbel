@@ -11,7 +11,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { runCli } from '../../src/faces/cli.ts';
@@ -118,18 +118,12 @@ async function runWithCapture(fn: () => Promise<number>): Promise<{ code: number
 // ---------------------------------------------------------------------------
 
 async function cliSpawnSession(name: string): Promise<void> {
-  // discoverSessionJsonl (default) looks in ~/.claude/projects/<encodedCwd>/
-  // fake-claude.sh writes to FAKE_CLAUDE_JSONL_DIR — point both to the same place.
-  const encodedCwd = tmpDir.replace(/[^a-zA-Z0-9]/g, '-');
-  const jsonlDir = join(homedir(), '.claude', 'projects', encodedCwd);
-  await mkdir(jsonlDir, { recursive: true });
-
   const savedBin = process.env.UMBEL_CLAUDE_BIN;
   const savedJsonlDir = process.env.FAKE_CLAUDE_JSONL_DIR;
   const savedHook = process.env.FAKE_CLAUDE_HOOK;
 
   process.env.UMBEL_CLAUDE_BIN = join(import.meta.dir, '../fixtures/fake-claude.sh');
-  process.env.FAKE_CLAUDE_JSONL_DIR = jsonlDir;
+  process.env.FAKE_CLAUDE_JSONL_DIR = projectsDir;
   process.env.FAKE_CLAUDE_HOOK = join(tmpDir, 'hooks', 'stop.sh');
 
   try {

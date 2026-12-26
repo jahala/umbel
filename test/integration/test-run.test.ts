@@ -37,15 +37,33 @@ test('a run clears the temp folders of runs that were killed, and keeps its own'
   expect(existsSync(own)).toBe(true);
 });
 
-test('a run that ends leaves no temp folder and no tmux socket', async () => {
+// homedir() names the person's own home folder in a test process: see useOwnHome.
+test('no test builds a path on the real home folder', async () => {
+  const root = join(import.meta.dir, '..');
+  const joins: string[] = [];
+  for await (const file of new Bun.Glob('**/*.ts').scan(root)) {
+    if (/join\(\s*homedir\(\)/.test(await Bun.file(join(root, file)).text())) joins.push(file);
+  }
+  expect(joins).toEqual([]);
+});
+
+// The inner run starts workers that keep their transcripts in the home folder.
+test('a run that ends leaves nothing in the home folder, no temp folder and no tmux socket', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'umbel-outer-home-'));
   const temp = await mkdtemp(join(tmpdir(), 'umbel-inner-'));
   // tmux takes a socket path of about a hundred characters, no more.
   const sockets = await mkdtemp('/tmp/umbel-test-sockets-');
   try {
-    const proc = Bun.spawn(['bun', 'test', './test/integration/tmux-isolation.test.ts'], {
+    const proc = Bun.spawn(['bun', 'test', './test/integration/spawn-reused-name.test.ts'], {
       cwd: join(import.meta.dir, '../..'),
       env: {
         ...process.env,
+        HOME: home,
+        XDG_CONFIG_HOME: undefined,
+        XDG_DATA_HOME: undefined,
+        CODEX_HOME: undefined,
+        // Bun's own cache, which this run is not about.
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0',
         TMPDIR: temp,
         TMUX_TMPDIR: sockets,
         UMBEL_TMUX_SOCKET: undefined,
@@ -57,6 +75,7 @@ test('a run that ends leaves no temp folder and no tmux socket', async () => {
 
     expect(said).toContain('\n 0 fail');
     expect(code).toBe(0);
+    expect(await readdir(home, { recursive: true })).toEqual([]);
     expect(await readdir(temp)).toEqual([]);
     const [socketDir] = await readdir(sockets);
     expect(await readdir(join(sockets, socketDir ?? ''))).toEqual([]);

@@ -9,8 +9,8 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AllowedToolsUnsupportedError } from '../../src/core/errors.ts';
 import { VerbSchemas } from '../../src/faces/verbs.ts';
@@ -106,14 +106,11 @@ describe('umbel send --json + wait --json integration', () => {
   test('send --json prints {"sinceMtime": N} and wait --json exits 0 with JSON reason', async () => {
     const tmpDir = await mkdtemp(join(tmpdir(), 'umbel-r1-sw-'));
     const name = `r1sw${randomBytes(4).toString('hex')}`;
-    const encodedCwd = tmpDir.replace(/[^a-zA-Z0-9]/g, '-');
-    const jsonlDir = join(homedir(), '.claude', 'projects', encodedCwd);
-    await mkdir(jsonlDir, { recursive: true });
 
     const baseEnv = {
       UMBEL_STATE: tmpDir,
       UMBEL_CLAUDE_BIN: FAKE_CLAUDE,
-      FAKE_CLAUDE_JSONL_DIR: jsonlDir,
+      FAKE_CLAUDE_JSONL_DIR: join(tmpDir, 'projects'),
       FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
     };
 
@@ -229,9 +226,6 @@ describe('D4: allowedTools with unsupported providers exits 2', () => {
 
   test('spawn claude --allowed-tools succeeds (still supported)', async () => {
     const tmpDir = await mkdtemp(join(tmpdir(), 'umbel-r1-atc-'));
-    const encodedCwd = tmpDir.replace(/[^a-zA-Z0-9]/g, '-');
-    const jsonlDir = join(homedir(), '.claude', 'projects', encodedCwd);
-    await mkdir(jsonlDir, { recursive: true });
     const name = `r1atc${randomBytes(4).toString('hex')}`;
     try {
       const r = await spawnCli(
@@ -253,7 +247,7 @@ describe('D4: allowedTools with unsupported providers exits 2', () => {
         {
           UMBEL_STATE: tmpDir,
           UMBEL_CLAUDE_BIN: FAKE_CLAUDE,
-          FAKE_CLAUDE_JSONL_DIR: jsonlDir,
+          FAKE_CLAUDE_JSONL_DIR: join(tmpDir, 'projects'),
           FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
         },
       );

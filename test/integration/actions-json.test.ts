@@ -7,8 +7,8 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const MAIN = join(import.meta.dir, '../../src/main.ts');
@@ -39,14 +39,11 @@ describe('actions --json', () => {
   test('emits the ActionManifest as a single JSON object on stdout', async () => {
     const tmpDir = await mkdtemp(join(tmpdir(), 'umbel-aj-'));
     const name = `aj${randomBytes(4).toString('hex')}`;
-    const encodedCwd = tmpDir.replace(/[^a-zA-Z0-9]/g, '-');
-    const jsonlDir = join(homedir(), '.claude', 'projects', encodedCwd);
-    await mkdir(jsonlDir, { recursive: true });
 
     const baseEnv = {
       UMBEL_STATE: tmpDir,
       UMBEL_CLAUDE_BIN: FAKE_CLAUDE,
-      FAKE_CLAUDE_JSONL_DIR: jsonlDir,
+      FAKE_CLAUDE_JSONL_DIR: join(tmpDir, 'projects'),
       FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
     };
 

@@ -157,16 +157,10 @@ describe('cli', () => {
     const name = sessionName('lc');
     CREATED.push(name);
 
-    // discoverSessionJsonl looks in ~/.claude/projects/<encodedCwd>/ by default.
-    // Point FAKE_CLAUDE_JSONL_DIR to that same path so fake-claude writes there.
-    const { homedir } = await import('node:os');
-    const encodedCwd = tmpDir.replace(/[^a-zA-Z0-9]/g, '-');
-    const jsonlDir = join(homedir(), '.claude', 'projects', encodedCwd);
-
     const baseEnv = {
       ...env,
       UMBEL_CLAUDE_BIN: join(import.meta.dir, '../fixtures/fake-claude.sh'),
-      FAKE_CLAUDE_JSONL_DIR: jsonlDir,
+      FAKE_CLAUDE_JSONL_DIR: projectsDir,
       FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
     };
 
