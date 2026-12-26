@@ -1,6 +1,6 @@
 {
   "name": "umbel",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Remote-control interactive Claude Code (and other agent CLIs) over tmux. Subscription-billed orchestration.",
   "type": "module",
   "packageManager": "bun@1.3.14",
