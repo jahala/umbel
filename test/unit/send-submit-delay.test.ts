@@ -2,11 +2,11 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { eventPath } from '../../src/adapters/fs-state.ts';
+import { eventPath } from '../../src/adapters/state/index.ts';
 import { ClaudeProvider } from '../../src/core/providers/claude.ts';
 import { CodexProvider } from '../../src/core/providers/codex.ts';
-import type { Session } from '../../src/core/types.ts';
-import { send } from '../../src/operations/send.ts';
+import type { Session } from '../../src/core/session.ts';
+import { send } from '../../src/operations/send/send.ts';
 import { recordedSession } from '../support/session.ts';
 
 // ---------------------------------------------------------------------------

@@ -13,9 +13,9 @@ import {
   stateDir,
   writeDead,
   writeMeta,
-} from '../../src/adapters/fs-state.ts';
+} from '../../src/adapters/state/index.ts';
 import { SessionNotFoundError } from '../../src/core/errors.ts';
-import type { Session } from '../../src/core/types.ts';
+import type { Session } from '../../src/core/session.ts';
 
 // Each test gets an isolated temp state dir
 let tmpDir: string;

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { eventPath } from '../../src/adapters/fs-state.ts';
+import { eventPath } from '../../src/adapters/state/index.ts';
 import { NoTranscriptError } from '../../src/core/errors.ts';
 import { defaultDeps } from '../../src/operations/deps.ts';
 import { readTranscript, TURN_END_SETTLE_MS } from '../../src/operations/transcript.ts';

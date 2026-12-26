@@ -3,8 +3,8 @@ import { realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { eventPath } from '../../src/adapters/fs-state.ts';
-import { actions, formatManifest } from '../../src/operations/actions.ts';
+import { eventPath } from '../../src/adapters/state/index.ts';
+import { actions, formatManifest } from '../../src/operations/views/actions.ts';
 import { hookedTranscript, recordedSession } from '../support/session.ts';
 
 // ---------------------------------------------------------------------------

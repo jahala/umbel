@@ -3,6 +3,7 @@
 // ---------------------------------------------------------------------------
 
 import type { StartupDialog } from '../startup-dialogs.ts';
+import type { WorkerOptions } from '../worker-options.ts';
 
 export interface ProviderLaunchSpec {
   bin: string; // 'claude' | 'codex' | 'gemini' | absolute path
@@ -76,7 +77,7 @@ export interface ActionManifest {
 // assistant text for that turn (matches what parseTranscript would return
 // if called against just that turn's slice of the JSONL).
 //
-// Index is zero-based, in chronological order. Used by operations/diff.ts
+// Index is zero-based, in chronological order. Used by `umbel diff`
 // to compute deltas between turns.
 
 export interface Turn {
@@ -103,7 +104,11 @@ export interface Usage {
 }
 
 // What spawn hands a provider to build its launch from.
-export interface LaunchOptions {
+export interface LaunchOptions
+  extends Pick<
+    WorkerOptions,
+    'model' | 'allowedTools' | 'permissionMode' | 'unattended' | 'clean'
+  > {
   cwd: string;
   // cwd with symlinks resolved, the path a CLI keys its directory trust on.
   realCwd: string;
@@ -112,16 +117,6 @@ export interface LaunchOptions {
   stateDir: string;
   // The user's own CODEX_HOME: the source of the worker's auth and config.
   userCodexHome: string;
-  model?: string;
-  allowedTools?: string;
-  permissionMode?: string;
-  // No human is present: suppress every prompt this provider would raise. Each
-  // adapter maps it to its own escape; safety is external (a disposable
-  // worktree, publishing through a gate), never the prompt.
-  unattended?: boolean;
-  // Load none of what the person or the project set up for this CLI:
-  // instructions, memory, settings, skills, plugins, MCP servers (umbel#210).
-  clean?: boolean;
 }
 
 // Absolute paths of the scripts umbel installs (adapters/hooks/).

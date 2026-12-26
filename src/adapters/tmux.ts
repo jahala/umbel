@@ -2,8 +2,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { Env } from '../core/env.ts';
 import { TmuxError } from '../core/errors.ts';
 import { type Executed, execute, NoAnswerError } from './exec.ts';
-import { stateDir } from './fs-state.ts';
 import { endGroup, groupsBelow } from './procs.ts';
+import { stateDir } from './state/index.ts';
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -70,7 +70,7 @@ const CLIENT_ENV_NAMES = [
   'COLORTERM',
 ];
 
-export function tmuxClientEnv(): Record<string, string> {
+function tmuxClientEnv(): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (v !== undefined && (CLIENT_ENV_NAMES.includes(k) || k.startsWith('LC_'))) out[k] = v;

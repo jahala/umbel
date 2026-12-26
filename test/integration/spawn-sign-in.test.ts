@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession, paneState } from '../../src/adapters/tmux.ts';
 import { ProviderNotSignedInError } from '../../src/core/errors.ts';
-import { spawn } from '../../src/operations/spawn.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
 
 // ---------------------------------------------------------------------------
 // umbel#105: a worker whose CLI opened on its sign-in screen was reported

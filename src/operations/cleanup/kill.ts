@@ -1,0 +1,202 @@
+import type { Env } from '../../core/env.ts';
+import type { DeadEvent } from '../../core/session.ts';
+import { readDeathCause } from '../death-record.ts';
+import type { Deps } from '../deps.ts';
+import { defaultDeps } from '../deps.ts';
+import { checkSelection, resolveWantedRepo, selectSessions } from '../select.ts';
+import { status } from '../views/status.ts';
+
+// ---------------------------------------------------------------------------
+// KillOpts
+// ---------------------------------------------------------------------------
+
+export interface KillOpts {
+  name: string;
+  // Remove the session directory too. Off by default: the callers that kill a
+  // worker on failure are the ones that need its record afterwards, so what is
+  // left behind is a tombstone. `prune` is the sweep.
+  purge?: boolean;
+  env?: Env;
+  deps?: Partial<Deps>;
+}
+
+// ---------------------------------------------------------------------------
+// kill
+// ---------------------------------------------------------------------------
+
+export async function kill(opts: KillOpts): Promise<void> {
+  const d = { ...defaultDeps, ...opts.deps };
+  const env = opts.env ?? {};
+
+  // A name with no meta.json is not an umbel session — a bare tmux session
+  // that happens to share it. It gets torn down, but no tombstone and no
+  // cleanup, because umbel wrote nothing for it.
+  let meta: Awaited<ReturnType<typeof d.fs.readMeta>> | undefined;
+  try {
+    meta = await d.fs.readMeta(opts.name, env);
+  } catch {
+    // session may already be gone or never persisted
+  }
+
+  // First, so a spawn that has no worker yet starts none after this.
+  await d.claims.dropClaim('spawning', opts.name, env);
+  if (meta !== undefined) await recordDeath(d, opts.name, env);
+  await d.tmux.killSession(opts.name, env);
+
+  // The worker has gone, and its wrapper has written the last record there is.
+  if (opts.purge === true) await d.fs.rmSession(opts.name, env);
+}
+
+// ---------------------------------------------------------------------------
+// killMany — the same kill, for one or more names or a selector
+// ---------------------------------------------------------------------------
+
+// `would-kill` is a dry run's answer for a live worker, so nobody reads a report
+// of what would happen as something that has (umbel#182).
+export const KILL_OUTCOMES = [
+  'killed',
+  'would-kill',
+  'already-dead',
+  'not-found',
+  'failed',
+] as const;
+type KillOutcome = (typeof KILL_OUTCOMES)[number];
+
+export interface KillResult {
+  name: string;
+  outcome: KillOutcome;
+  // Set for 'failed': what stopped the kill.
+  error?: string;
+}
+
+export interface KillManyOpts {
+  // Names kill exactly those sessions, in the order given.
+  names?: string[];
+  // A selector picks live sessions. With both, a session must match both.
+  prefix?: string;
+  repo?: string;
+  // Report the targets and kill nothing.
+  dryRun?: boolean;
+  purge?: boolean;
+  env?: Env;
+  deps?: Partial<Deps>;
+}
+
+// One failure does not stop the others, so a caller that kills a fleet gets a
+// report per session and the face decides the exit code. A selector is answered
+// by `status`, the one place liveness and a session's repository are decided;
+// every selected session is alive by construction (umbel#94).
+export async function killMany(opts: KillManyOpts): Promise<KillResult[]> {
+  const env = opts.env ?? {};
+  const names = opts.names ?? [];
+  checkSelection('kill', opts);
+  const wantedRepo =
+    opts.repo === undefined
+      ? undefined
+      : await resolveWantedRepo(opts.repo, { ...defaultDeps, ...opts.deps });
+
+  const candidates =
+    names.length > 0
+      ? []
+      : (
+          await status({
+            env,
+            repo: opts.repo,
+            deps: opts.deps,
+          })
+        ).map((entry) => ({ name: entry.name, repo: entry.repo }));
+  const targets = selectSessions(opts, candidates, wantedRepo);
+
+  const results: KillResult[] = [];
+  for (const name of targets) {
+    const state = await inspect(name, env, opts.deps);
+    if (opts.dryRun === true && state.outcome === 'killed') {
+      results.push({ name, outcome: 'would-kill' });
+      continue;
+    }
+    if (opts.dryRun === true || state.outcome === 'not-found') {
+      results.push(state);
+      continue;
+    }
+    try {
+      await kill({
+        name,
+        purge: opts.purge,
+        env,
+        deps: opts.deps,
+      });
+      results.push(state);
+    } catch (err) {
+      results.push({
+        name,
+        outcome: 'failed',
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  return results;
+}
+
+// What the kill will find, read before anything is torn down. A live pane is a
+// kill, a tombstone or a paneless directory is already dead, and neither means
+// the name was never a session. A spawn that has no worker yet is a kill too, and
+// so is a bare tmux session with no state directory.
+async function inspect(
+  name: string,
+  env: Env,
+  deps: Partial<Deps> | undefined,
+): Promise<KillResult> {
+  const d = { ...defaultDeps, ...deps };
+  let meta: Awaited<ReturnType<typeof d.fs.readMeta>> | undefined;
+  try {
+    meta = await d.fs.readMeta(name, env);
+  } catch {
+    // No state directory: a bare tmux session, or nothing at all.
+  }
+  const starting = (await d.claims.claimState('spawning', name, env)) === 'running';
+  if (starting) return { name, outcome: 'killed' };
+  const pane = await d.tmux.paneState(name, env);
+  if (meta === undefined && !pane.exists) return { name, outcome: 'not-found' };
+  return { name, outcome: pane.exists && !pane.dead ? 'killed' : 'already-dead' };
+}
+
+// ---------------------------------------------------------------------------
+// recordDeath — the last screen, read while there is still a pane to read
+// ---------------------------------------------------------------------------
+
+// The record stands in for the pane once the pane is gone, so it holds what
+// `capture` would have shown: its default depth.
+const TOMBSTONE_PANE_LINES = 100;
+
+// The pane outlives the worker's process but not its session, so the kill is
+// the last moment the final screen and the exit status can be had. What `wait`
+// already wrote is closer to the death than anything readable now, so it is
+// kept and only `by` is added on top. Best-effort throughout: a post-mortem is
+// worth having, never worth failing the kill for.
+async function recordDeath(d: Deps, name: string, env: Env): Promise<void> {
+  try {
+    const pane = await d.tmux.paneState(name, env);
+    if (!pane.exists) return;
+
+    const existing = await d.fs.readDead(name, env);
+    let paneSnapshot = existing?.paneSnapshot;
+    if (paneSnapshot === undefined || paneSnapshot === '') {
+      paneSnapshot = await d.tmux
+        .capturePane(name, TOMBSTONE_PANE_LINES, env)
+        .catch(() => undefined);
+    }
+    const exitCode =
+      existing?.exitCode ??
+      (pane.dead ? (await readDeathCause(d, name, pane, env)).exitCode : undefined);
+
+    const dead: DeadEvent = {
+      at: existing?.at ?? Date.now(),
+      by: 'kill',
+      exitCode,
+      ...(paneSnapshot !== undefined && paneSnapshot !== '' ? { paneSnapshot } : {}),
+    };
+    await d.fs.writeDead(name, dead, env);
+  } catch {
+    // Nothing left to read, or the state dir is unwritable — the kill stands.
+  }
+}

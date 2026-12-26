@@ -12,13 +12,9 @@ import { resolveHost } from '../core/host.ts';
 import { truncateAssistantText } from '../core/truncate.ts';
 import type { Deps } from '../operations/deps.ts';
 import { defaultDeps } from '../operations/deps.ts';
-import {
-  killEverywhere,
-  type SessionVerbs,
-  spawnOn,
-  statusEverywhere,
-  verbsFor,
-} from '../operations/remote.ts';
+import { killEverywhere, statusEverywhere } from '../operations/hosts/fleet.ts';
+import { spawnOn } from '../operations/hosts/spawn.ts';
+import { type SessionVerbs, verbsFor } from '../operations/hosts/verbs.ts';
 import { HELP_TOPICS, helpForTopic } from './mcp-help.ts';
 import {
   killRequest,

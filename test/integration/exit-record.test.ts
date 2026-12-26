@@ -17,12 +17,12 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as tmux from '../../src/adapters/tmux.ts';
-import { kill } from '../../src/operations/kill.ts';
-import { send } from '../../src/operations/send.ts';
-import { spawn } from '../../src/operations/spawn.ts';
-import { status } from '../../src/operations/status.ts';
-import { waitFor } from '../../src/operations/wait.ts';
-import type { WaitResult } from '../../src/operations/wait-result.ts';
+import { kill } from '../../src/operations/cleanup/kill.ts';
+import { send } from '../../src/operations/send/send.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
+import { status } from '../../src/operations/views/status.ts';
+import type { WaitResult } from '../../src/operations/wait/result.ts';
+import { waitFor } from '../../src/operations/wait/wait.ts';
 import { hasSession } from '../support/tmux.ts';
 
 const DIE_MS = 1000;

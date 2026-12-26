@@ -1,13 +1,13 @@
-import * as claims from '../adapters/claims.ts';
 import * as confine from '../adapters/confine.ts';
 import * as exec from '../adapters/exec.ts';
-import * as fsState from '../adapters/fs-state.ts';
 import * as git from '../adapters/git.ts';
 import * as hooks from '../adapters/hooks/install.ts';
 import * as hostExec from '../adapters/host-exec.ts';
-import * as hostState from '../adapters/host-state.ts';
 import * as launchFiles from '../adapters/launch-files.ts';
 import * as procs from '../adapters/procs.ts';
+import * as claims from '../adapters/state/claims.ts';
+import * as hostState from '../adapters/state/hosts.ts';
+import * as fsState from '../adapters/state/index.ts';
 import * as tmux from '../adapters/tmux.ts';
 
 // ---------------------------------------------------------------------------

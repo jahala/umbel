@@ -19,8 +19,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { capturePane, killSession, newSession, paneState } from '../../src/adapters/tmux.ts';
 import { SessionNotCreatedError } from '../../src/core/errors.ts';
-import { spawn } from '../../src/operations/spawn.ts';
-import { waitFor } from '../../src/operations/wait.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
+import { waitFor } from '../../src/operations/wait/wait.ts';
 import { bareSession } from '../support/session.ts';
 import { hasSession, listSessions } from '../support/tmux.ts';
 

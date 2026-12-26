@@ -16,10 +16,10 @@ import { ensureGlobalHooks } from '../../src/adapters/hooks/install.ts';
 import * as procs from '../../src/adapters/procs.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { SessionNotFoundError } from '../../src/core/errors.ts';
-import { kill } from '../../src/operations/kill.ts';
-import { send } from '../../src/operations/send.ts';
-import { spawn } from '../../src/operations/spawn.ts';
-import { status } from '../../src/operations/status.ts';
+import { kill } from '../../src/operations/cleanup/kill.ts';
+import { send } from '../../src/operations/send/send.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
+import { status } from '../../src/operations/views/status.ts';
 import { bareSession, hookedTranscript } from '../support/session.ts';
 
 // ---------------------------------------------------------------------------

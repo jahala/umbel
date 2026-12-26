@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { UmbelUsageError } from '../../src/core/errors.ts';
-import { WorkerSpecSchema } from '../../src/core/types.ts';
+import { WorkerSpecSchema } from '../../src/core/workflow.ts';
 import { parseEnvFlags } from '../../src/faces/argv.ts';
 import { VerbSchemas } from '../../src/faces/verbs.ts';
 

@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as tmuxAdapter from '../../src/adapters/tmux.ts';
 import { EnvRefUnresolvedError } from '../../src/core/errors.ts';
-import { spawn } from '../../src/operations/spawn.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
+import { CLAUDE_BOX } from '../support/claude-screen.ts';
 
 // ---------------------------------------------------------------------------
 // The environment spawn hands a worker.
@@ -76,6 +77,9 @@ function parseHandover(content: string): Record<string, string> {
   return out;
 }
 
+// What claude and codex each show once they can be typed at.
+const READY_SCREENS = `${CLAUDE_BOX}\nmodel: gpt-5.5\n› Ask Codex to do anything`;
+
 // Inject a fake tmux that captures the environment handed to newSession (no
 // real spawn).
 async function captureWorkerEnv(
@@ -89,10 +93,10 @@ async function captureWorkerEnv(
       captured = parseHandover(o.envBuffer.content);
       launched = true;
     },
-    // No real session is created here, so the pane must stand in for one: spawn
-    // verifies the worker is up before returning (umbel#54), and in this fake's
-    // world the newSession above succeeded.
+    // No real session is created here, so these stand in for one that is up:
+    // spawn waits for the CLI's ready screen and then looks for the worker.
     paneState: async () => ({ exists: launched, dead: false }),
+    capturePane: async () => READY_SCREENS,
   };
   await spawn({ ...opts, deps: { ...opts.deps, tmux: fakeTmux as never } });
   return captured;

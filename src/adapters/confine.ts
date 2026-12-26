@@ -2,7 +2,7 @@ import { chmod, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ConfineFacts } from '../core/confine.ts';
 import { execute } from './exec.ts';
-import { realPath } from './fs-state.ts';
+import { realPath } from './state/index.ts';
 
 // Which system's tool confines a worker here.
 export const platform: string = process.platform;

@@ -1,9 +1,9 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createSession, eventPath, sessionDir, writeMeta } from '../../src/adapters/fs-state.ts';
+import { createSession, eventPath, sessionDir, writeMeta } from '../../src/adapters/state/index.ts';
 import { newSession } from '../../src/adapters/tmux.ts';
 import type { Env } from '../../src/core/env.ts';
-import { type Session, SessionSchema } from '../../src/core/types.ts';
+import { type Session, SessionSchema } from '../../src/core/session.ts';
 
 // A session umbel knows, running any command: alive, with a record, and with no
 // hook that could ever end a turn. For tests that write its events themselves.

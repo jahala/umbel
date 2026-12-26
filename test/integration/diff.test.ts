@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UmbelUsageError } from '../../src/core/errors.ts';
-import { diff } from '../../src/operations/diff.ts';
+import { diff } from '../../src/operations/views/diff.ts';
 import { hookedTranscript, recordedSession } from '../support/session.ts';
 
 // ---------------------------------------------------------------------------

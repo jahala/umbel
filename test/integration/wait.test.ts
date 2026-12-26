@@ -3,14 +3,14 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { eventPath, eventsDir, fileExists, readDead } from '../../src/adapters/fs-state.ts';
+import { eventPath, eventsDir, fileExists, readDead } from '../../src/adapters/state/index.ts';
 import * as tmux from '../../src/adapters/tmux.ts';
 import { killSession, sendText } from '../../src/adapters/tmux.ts';
-import { kill } from '../../src/operations/kill.ts';
-import { read } from '../../src/operations/read.ts';
-import { send } from '../../src/operations/send.ts';
-import { spawn } from '../../src/operations/spawn.ts';
-import { waitFor } from '../../src/operations/wait.ts';
+import { kill } from '../../src/operations/cleanup/kill.ts';
+import { send } from '../../src/operations/send/send.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
+import { read } from '../../src/operations/views/read.ts';
+import { waitFor } from '../../src/operations/wait/wait.ts';
 import { bareSession, recordedSession } from '../support/session.ts';
 
 // ---------------------------------------------------------------------------
