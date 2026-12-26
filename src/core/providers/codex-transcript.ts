@@ -8,6 +8,7 @@ import {
   objects,
   parseObject,
   str,
+  timeOf,
 } from '../json.ts';
 import { type ActionTally, actionTally } from './action-tally.ts';
 import type { TranscriptReader, Turn, TurnFailure, Usage } from './types.ts';
@@ -198,8 +199,7 @@ export const codexTranscript: TranscriptReader = {
       if (event.type === 'task_started' || event.type === 'turn_aborted') return undefined;
       if (event.type !== 'task_complete') continue;
       if (!isFailure(event)) return undefined;
-      const at = Date.parse(str(line.timestamp) ?? '');
-      return { message: failureText(obj(event.error)), at: Number.isNaN(at) ? undefined : at };
+      return { message: failureText(obj(event.error)), at: timeOf(line.timestamp) };
     }
     return undefined;
   },

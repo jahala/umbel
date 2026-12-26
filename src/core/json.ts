@@ -23,6 +23,11 @@ export function num(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
+// A written-out time, in ms.
+export function timeOf(value: unknown): number | undefined {
+  return num(Date.parse(str(value) ?? ''));
+}
+
 // The objects of an array; none when the value is not an array.
 export function objects(value: unknown): readonly Json[] {
   return Array.isArray(value) ? value.filter(isObject) : [];

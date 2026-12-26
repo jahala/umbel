@@ -167,6 +167,12 @@ export interface TranscriptReader {
   // all until the deadline. Omit when the format does not record a failure.
   turnFailure?(content: string): TurnFailure | undefined;
 
+  // Optional: how the newest turn was refused because the CLI has no valid sign-in,
+  // or undefined when it was not, or when a later one has started. PURE and total.
+  // `wait` settles `input` with the reason `sign-in`, since only a person can put
+  // it right. For a CLI that opens as usual and says so only then (umbel#204).
+  signInRefusal?(content: string): TurnFailure | undefined;
+
   // Optional: token usage of the newest COMPLETED turn. PURE and total. An open
   // turn, an unreadable transcript, or a format with no usage answers undefined
   // rather than a guess. `wait`'s stop result and `read --json` carry it when
