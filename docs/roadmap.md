@@ -1,6 +1,6 @@
 # Roadmap
 
-**You are here:** version 0.2.0. The worker verbs, `-p`, workflows, MCP
+**You are here:** version 0.3.0. The worker verbs, `-p`, workflows, MCP
 and command hosts work on macOS and Linux with claude, codex, opencode, agy and gemini. The
 direction, typed and verified results, is in
 [positioning.md](positioning.md#direction--the-trust-layer-not-yet-built).
