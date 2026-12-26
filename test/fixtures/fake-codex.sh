@@ -27,11 +27,16 @@ set -euo pipefail
 # it does not know is an error.
 if [[ "${1:-}" == delete && "${2:-}" == --force ]]; then
   rollout=$(find "$CODEX_HOME/sessions" -name "rollout-*-$3.jsonl")
-  if [[ -z "$rollout" ]]; then
+  if [[ -z "$rollout" || -e "$CODEX_HOME/refuse-$3" ]]; then
     echo "Error: failed to delete session" >&2
     exit 1
   fi
   mv "$rollout" "$CODEX_HOME/deleted-$3"
+  # Seen on 0.154.0: the rollout and its database row are gone, and it still fails.
+  if [[ -e "$CODEX_HOME/fail-after-$3" ]]; then
+    echo "Error: failed to delete session" >&2
+    exit 1
+  fi
   echo "Deleted session $3."
   exit 0
 fi
