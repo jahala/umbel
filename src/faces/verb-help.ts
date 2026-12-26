@@ -388,6 +388,13 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
     flags: [],
     note: 'Speaks MCP on stdio. A host launches it; it is not for interactive use.',
   },
+  redact: {
+    summary: 'Take the secrets out of a JSON value (used by umbel hooks)',
+    usage: 'umbel redact < JSON',
+    positionals: [],
+    flags: [],
+    note: 'Reads one JSON value on stdin and prints it with every secret replaced by [REDACTED].\nPrints nothing and exits 1 when stdin is not JSON.',
+  },
   host: {
     summary: 'Name the hosts a worker can run on (add, ls, rm)',
     usage:

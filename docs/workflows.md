@@ -104,6 +104,8 @@ steps:
 | `assistant_last_message` | the worker's last answer, as `umbel read` gives it |
 | `file:PATH` | the contents of a file |
 
+The copy umbel keeps on disk has `[REDACTED]` in place of [every secret](cli-reference.md#redact). A later step's prompt gets the output as it was.
+
 ## References
 
 A prompt can hold two kinds of reference, and nothing else: no expressions, conditions or loops. Write a script that calls `umbel` when you need those.
@@ -119,9 +121,9 @@ A reference with no value fails the step before its worker starts, since a promp
 
 ```
 ~/.umbel/workflows/<run-id>/       # base directory: $UMBEL_STATE
-  workflow.yaml                    a copy of the file
+  workflow.yaml                    a copy of the file, redacted
   status.json                      running, completed or failed
-  outputs/<worker>/<key>           what each step kept
+  outputs/<worker>/<key>           what each step kept, redacted
 ```
 
 [`umbel prune`](cli-reference.md#prune) removes the folders of runs that are over.

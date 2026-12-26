@@ -24,6 +24,8 @@ Only the latest minor release receives security updates. Older versions don't.
 
 **What umbel protects.** A worker inherits a short, named list of your environment variables. The values reach it through a tmux buffer, never on a command line, and are never written to disk.
 
+What umbel itself writes of a worker's output (its last screen, a permission prompt, a workflow's outputs) loses its secrets first. A secret is known by its shape or by the name beside it, so one in disguise, such as a password in base64, is missed. The CLIs' own transcripts are theirs, and hold whatever the worker saw.
+
 A worker spawned with `--read-only` cannot change your repository or your other projects: the operating system refuses the write. That stops an agent that oversteps. It is no jail for hostile code, which could ask another program of yours to write for it.
 
 **What it does not protect.** Any other worker is not sandboxed. It can do what your user can do. `--unattended` turns off the CLI's own permission prompts, so give such a worker a disposable worktree and check its work before you use it. A host added with `umbel host add` is a command umbel runs, so add only ones you trust.

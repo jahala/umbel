@@ -611,7 +611,7 @@ umbel diff reviewer --from 0 --to 2
 
 Write the last N lines of the tmux pane to stdout. Uses `tmux capture-pane`. For human watching only; do not parse this output for agent responses (use `umbel read` instead).
 
-A dead worker's pane outlives its process, so its last screen reads the same as a live one's. Once the session is gone — killed — the screen recorded in `events/dead` is written instead, and a note on stderr says so; stdout carries only the screen either way.
+A dead worker's pane outlives its process, so its last screen reads the same as a live one's. Once the session is gone — killed — the screen recorded in `events/dead` is written instead, and a note on stderr says so; stdout carries only the screen either way. The recorded screen has `[REDACTED]` where [a secret](#redact) stood.
 
 ```
 umbel capture <name> [--lines N] [--json]
@@ -709,7 +709,7 @@ Start an MCP server on stdio. Tool input schemas come from the same zod definiti
 | `umbel_read` | `view`: `answer` (`read`), `actions`, `diff`, `screen` (`capture`), `log` (`logs`) |
 | `umbel_help` | reference by topic |
 
-`prune`, `attach`, `run` and `host` are commands only.
+`prune`, `attach`, `run`, `host` and `redact` are commands only.
 
 ```
 umbel mcp
@@ -722,6 +722,26 @@ Intended to be launched by an MCP host (e.g., Claude Code itself) as a subproces
 ```bash
 # Typical invocation from an MCP host config
 umbel mcp
+```
+
+---
+
+### redact
+
+Take the secrets out of a JSON value. The hook scripts umbel gives a worker's CLI use it before they write anything, and it is there for a script of your own that keeps what a worker said.
+
+```
+umbel redact < JSON
+```
+
+Reads one JSON value on stdin and prints it with `[REDACTED]` in place of every secret: keys of known providers, private keys, tokens and authorization headers, passwords in URLs and connection strings, values whose name says password, secret, token or API key, and long random strings. Digests, commit ids, UUIDs, paths and references such as `$TOKEN` stay.
+
+Exits 1 and prints nothing on stdout when stdin is not JSON, so a script can leave the text out.
+
+**Examples**
+
+```bash
+umbel read --json reviewer | umbel redact > review.json
 ```
 
 ---

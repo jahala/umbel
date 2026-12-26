@@ -83,6 +83,7 @@
 #                         permission dialog of each in turn, fire
 #                         FAKE_CLAUDE_NOTIFY_HOOK and wait for the key that answers
 #                         it, which starts no turn of its own
+#   FAKE_CLAUDE_ASK_COMMAND optional, the command those dialogs ask about
 #   FAKE_CLAUDE_USAGE     optional, a JSON usage object recorded on the turn's
 #                         final assistant entry, as real claude records one
 #   FAKE_CLAUDE_MODEL     optional, the model recorded on that entry
@@ -329,8 +330,8 @@ write_turn() {
   if [[ -n "$ASK_TOOL" ]]; then
     local tool answer reminder
     for tool in ${ASK_TOOL//,/ }; do
-      jq -cn --arg id "$SESSION_ID" --arg tool "$tool" \
-        '{session_id: $id, hook_event_name: "PermissionRequest", tool_name: $tool, tool_input: {command: "touch a-file"}}' |
+      jq -cn --arg id "$SESSION_ID" --arg tool "$tool" --arg command "${FAKE_CLAUDE_ASK_COMMAND:-touch a-file}" \
+        '{session_id: $id, hook_event_name: "PermissionRequest", tool_name: $tool, tool_input: {command: $command}}' |
         bash -c "${PERMISSION_HOOK:-cat >/dev/null}"
       sleep_ms "${FAKE_CLAUDE_DIALOG_MS:-0}"
       printf ' %s command\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n' "$tool"

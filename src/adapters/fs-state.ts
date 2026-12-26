@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import type { Env } from '../core/env.ts';
 import { SessionNotFoundError } from '../core/errors.ts';
 import { mapLimit } from '../core/map-limit.ts';
+import { redactScreen } from '../core/redact.ts';
 import type { DeadEvent, ExitRecord, Session, WorkflowRun } from '../core/types.ts';
 import {
   DeadEventSchema,
@@ -247,7 +248,11 @@ export async function readMeta(name: string, env: Env = {}): Promise<Session> {
 // the writer got there before it existed.
 
 export async function writeDead(name: string, event: DeadEvent, env: Env = {}): Promise<void> {
-  await writeJson(eventsDir(name, env), 'dead', DeadEventSchema.parse(event));
+  const { paneSnapshot, ...rest } = DeadEventSchema.parse(event);
+  await writeJson(eventsDir(name, env), 'dead', {
+    ...rest,
+    paneSnapshot: paneSnapshot === undefined ? undefined : redactScreen(paneSnapshot),
+  });
 }
 
 // umbel is about to type into the worker. The line goes in before the text, so

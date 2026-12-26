@@ -114,3 +114,15 @@ protocol saw only its stream end.
 
 A protocol would also be a second path per provider, and a worker no person could attach
 to. Look again when a CLI stops drawing something umbel reads, or drops its hooks.
+
+## D-17 · umbel redacts by itself, held to a shared table (26 December 2026)
+
+What umbel writes of a worker's output must hold no secret (#82). `plotplot redact` does
+the job, and calling it was the plan. It would have made a second program something every
+umbel install needs, and the contract in jahala/plotplot was amended in November so that
+each tool does its own and proves it on the contract's table of cases.
+
+`core/redact.ts` is that. On 26 December it gave the same answer as `plotplot redact`
+0.1.0, byte for byte, on 356 texts (17.5 MB of this repository and of real transcripts),
+once the one rule newer than that release was set aside. A pattern changes here only with
+a row in the shared table.

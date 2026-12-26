@@ -68,7 +68,7 @@ Everything is under `$UMBEL_STATE`, by default `~/.umbel`.
 ```
 sessions/<name>/
   meta.json              the session: provider, cwd, model, repository, start commit
-  transcript.jsonl       agy only: the worker's output
+  transcript.jsonl       agy only: the worker's output, redacted
   events/
     worker-session       the CLI's own session id, bound at its start
     transcript-path      where its hook says the transcript is
@@ -89,6 +89,15 @@ hosts.json               hosts added with `umbel host add`
 remote/<name>.json       a session that runs on a host
 workflows/<run>/         a workflow run's file, status and outputs
 ```
+
+**No secret goes in.** A worker that reads a `.env` file shows what is in it, so
+everything umbel writes of a worker's output loses its secrets first: the last screen
+in `dead`, the text in `notification`, agy's transcript, and a workflow's file and
+outputs. `core/redact.ts` decides what is one, and follows the contract jahala/plotplot
+keeps for all its tools. TypeScript calls it directly. The hook scripts run
+`hooks/redact.sh`, which runs `umbel redact`. Text that cannot be redacted is not
+written, while the event itself still is, so a wait still ends. What the caller reads
+from a live worker is as the worker wrote it, and so are the CLIs' own transcripts.
 
 **What removes it.** `kill` keeps a dead session's record so that it can be read,
 and `kill --purge` or `prune` removes it. A spawn that reuses a dead session's name

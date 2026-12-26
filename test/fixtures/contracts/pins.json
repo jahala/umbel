@@ -14,5 +14,13 @@
     "read_on": "2026-10-23",
     "vendored_at": "test/fixtures/contracts/spawn-refusals.jsonl",
     "note": "A verbatim copy, tested offline by test/unit/runner-contract.test.ts, under the same rule as runner_reasons."
+  },
+  "redaction_cases": {
+    "repo": "jahala/plotplot",
+    "file": "contracts/fixtures/redaction/cases.jsonl",
+    "ref": "473c814c181f183873470349bb23ffa59ed7f8a0",
+    "read_on": "2026-12-26",
+    "vendored_at": "test/fixtures/contracts/redaction-cases.jsonl",
+    "note": "A verbatim copy, tested offline by test/unit/redact.test.ts, under the same rule as runner_reasons. Its values are fabricated and stored base64, because a scanner treats a string shaped like a key as one."
   }
 }

@@ -9,10 +9,12 @@
 // On session.status {type:"busy"}: touches events/turn-start (a submitted
 // prompt started a turn, so send can confirm the input landed).
 // On session.status {type:"idle"}: writes events/session-id and touches events/stop.
-// On permission.updated: touches events/notification (worker blocked on approval).
+// On permission.updated: runs umbel's notify.sh, which records what is asked, as
+// the other CLIs' hooks do (worker blocked on approval).
 // ---------------------------------------------------------------------------
 
-export const PLUGIN_SOURCE = `import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+export const PLUGIN_SOURCE = `import { spawn } from "node:child_process";
+import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 function eventsDir() {
@@ -63,19 +65,23 @@ async function fireStop(dir, sessionID) {
   await logLine(dir, "stop");
 }
 
-async function fireNotification(dir, tool, message) {
-  await appendFile(
-    join(dir, "notification"),
-    JSON.stringify({
-      ts: Date.now(),
-      hook_event_name: "permission.updated",
-      notification_type: "permission",
-      message: message ?? null,
-      tool_name: tool ?? null,
-    }) + "\\n",
-    "utf8",
-  );
-  await logLine(dir, "notify");
+function fireNotification(sessionID, tool, message) {
+  const payload = JSON.stringify({
+    session_id: sessionID,
+    hook_event_name: "permission.updated",
+    notification_type: "permission",
+    message,
+    tool_name: tool,
+  });
+  return new Promise((resolve) => {
+    const hook = spawn(join(process.env.UMBEL_STATE, "hooks", "notify.sh"), {
+      stdio: ["pipe", "ignore", "ignore"],
+    });
+    hook.on("error", resolve);
+    hook.on("close", resolve);
+    hook.stdin.on("error", () => {});
+    hook.stdin.end(payload);
+  });
 }
 
 export const Plugin = async () => ({
@@ -90,7 +96,7 @@ export const Plugin = async () => ({
       await fireStop(dir, sessionID);
     }
     if (event?.type === "permission.updated") {
-      await fireNotification(dir, event?.properties?.type, event?.properties?.title);
+      await fireNotification(sessionID, event?.properties?.type, event?.properties?.title);
     }
   },
 });

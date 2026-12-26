@@ -5,6 +5,7 @@ import {
   UmbelUsageError,
 } from '../core/errors.ts';
 import { LOCAL_HOST, resolveHost } from '../core/host.ts';
+import { redactJson } from '../core/redact.ts';
 import { WAIT_EXIT_CODES } from '../core/wait-reasons.ts';
 import { defaultDeps } from '../operations/deps.ts';
 import type { KillManyOpts, KillResult } from '../operations/kill.ts';
@@ -343,6 +344,19 @@ const VERBS: Record<VerbName, (argv: readonly string[]) => Promise<number>> = {
 
   mcp: verb('mcp', async () => {
     await runMcpServer({ env: cliEnv() });
+    return 0;
+  }),
+
+  redact: verb('redact', async () => {
+    const bytes = await Bun.stdin.bytes();
+    let value: unknown;
+    try {
+      value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    } catch {
+      // The parser's own message quotes what it could not read.
+      throw new Error('redact: stdin is not JSON');
+    }
+    printJson(redactJson(value));
     return 0;
   }),
 
