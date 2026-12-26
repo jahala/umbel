@@ -328,4 +328,20 @@ describe('cli', () => {
     expect(r.code).toBe(1);
     expect(readdirSync(join(tmpDir, 'workflows'))).toHaveLength(1);
   });
+
+  // A pipe holds 64 KB. What is left when umbel ends used to be thrown away.
+  test('a long answer reaches a reader that is slower than umbel', async () => {
+    await setup();
+    const file = join(tmpDir, 'long.json');
+    const long = JSON.stringify('one plain line\n'.repeat(100_000));
+    await writeFile(file, long);
+    const slow = `bun run '${MAIN}' redact < '${file}' | { sleep 1; cat; }`;
+    const proc = Bun.spawn(['bash', '-c', slow], { stdout: 'pipe', stderr: 'pipe' });
+    const [stdout, stderr] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    expect(stderr).toBe('');
+    expect(stdout.length).toBe(long.length + 1);
+  });
 });
