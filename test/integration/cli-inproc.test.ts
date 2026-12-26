@@ -13,8 +13,10 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { eventPath } from '../../src/adapters/state/index.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { runCli } from '../../src/faces/cli.ts';
+import { hasSession } from '../support/tmux.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
@@ -117,7 +119,7 @@ async function runWithCapture(fn: () => Promise<number>): Promise<{ code: number
 // Helper: spawn a session via the CLI itself (state isolated to tmpDir via UMBEL_STATE)
 // ---------------------------------------------------------------------------
 
-async function cliSpawnSession(name: string): Promise<void> {
+async function cliSpawnSession(name: string): Promise<{ code: number } & CapturedIO> {
   const savedBin = process.env.UMBEL_CLAUDE_BIN;
   const savedJsonlDir = process.env.FAKE_CLAUDE_JSONL_DIR;
   const savedHook = process.env.FAKE_CLAUDE_HOOK;
@@ -127,8 +129,8 @@ async function cliSpawnSession(name: string): Promise<void> {
   process.env.FAKE_CLAUDE_HOOK = join(tmpDir, 'hooks', 'stop.sh');
 
   try {
-    await runWithCapture(() => runCli(['spawn', '--name', name, '--cwd', tmpDir]));
     CREATED.push(name);
+    return await runWithCapture(() => runCli(['spawn', '--name', name, '--cwd', tmpDir]));
   } finally {
     // biome assignment-not-delete: setting to undefined removes the env var
     // for child processes (Bun.spawn ignores undefined values).
@@ -249,9 +251,7 @@ describe('cli — spawn', () => {
 
   test('spawn --name valid exits 0 and prints session name', async () => {
     const name = sessionName('sp');
-    await cliSpawnSession(name);
-    // cliSpawnSession captures internally; verify session was pushed to CREATED
-    expect(CREATED).toContain(name);
+    expect(await cliSpawnSession(name)).toMatchObject({ code: 0, stdout: `spawned: ${name}\n` });
   });
 });
 
@@ -367,12 +367,13 @@ describe('cli — status', () => {
     expect(code).toBe(1);
   });
 
-  test('status missing name arg exits 2', async () => {
-    // --name without value → flagStr returns undefined → status({}) uses ~/.umbel
-    // We just verify it runs without crashing and returns 0 (may or may not have sessions)
-    const { code } = await runWithCapture(() => runCli(['status']));
-    // Exit 0 whether sessions exist or not
+  test('status with no name lists every live session', async () => {
+    const names = [sessionName('all1'), sessionName('all2')];
+    for (const name of names) await cliSpawnSession(name);
+
+    const { code, stdout } = await runWithCapture(() => runCli(['status']));
     expect(code).toBe(0);
+    for (const name of names) expect(stdout).toContain(name);
   });
 });
 
@@ -398,6 +399,7 @@ describe('cli — kill', () => {
 
     const { code } = await runWithCapture(() => runCli(['kill', name]));
     expect(code).toBe(0);
+    expect(await hasSession(name)).toBe(false);
 
     // Remove from CREATED since already killed
     const idx = CREATED.indexOf(name);
@@ -488,12 +490,14 @@ describe('cli — read', () => {
 // ---------------------------------------------------------------------------
 
 describe('cli — capture', () => {
-  test('capture exits 0 and returns pane content', async () => {
+  test('capture prints the screen of the worker', async () => {
     const name = sessionName('capturetest');
     await cliSpawnSession(name);
 
-    const { code } = await runWithCapture(() => runCli(['capture', name, '--lines', '10']));
+    const { code, stdout } = await runWithCapture(() => runCli(['capture', name, '--lines', '10']));
     expect(code).toBe(0);
+    // The input box, which spawn waited for.
+    expect(stdout).toContain('❯');
   });
 
   test('capture missing name exits 2 (usage error)', async () => {
@@ -508,12 +512,16 @@ describe('cli — capture', () => {
 // ---------------------------------------------------------------------------
 
 describe('cli — logs', () => {
-  test('logs exits 0 and outputs event log content (empty if no events)', async () => {
+  test('logs prints the event log', async () => {
     const name = sessionName('logstest');
     await cliSpawnSession(name);
 
-    const { code } = await runWithCapture(() => runCli(['logs', name]));
+    const log = '1700000000000 turn-start\n1700000001000 stop\n';
+    await writeFile(eventPath(name, 'log', { UMBEL_STATE: tmpDir }), log);
+
+    const { code, stdout } = await runWithCapture(() => runCli(['logs', name]));
     expect(code).toBe(0);
+    expect(stdout).toBe(log);
   });
 
   test('logs missing name exits 2 (usage error)', async () => {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { run } from '../../src/adapters/exec.ts';
@@ -14,6 +14,7 @@ import { listSessions } from '../support/tmux.ts';
 // Test isolation
 // ---------------------------------------------------------------------------
 
+const FAKE_CLAUDE = join(import.meta.dir, '../fixtures/fake-claude.sh');
 const RUN_ID = randomBytes(4).toString('hex');
 
 let tmpDir = '';
@@ -57,7 +58,7 @@ function makeOpts(
 
   return {
     cwd,
-    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: FAKE_CLAUDE,
     env: {
       ...env,
       FAKE_CLAUDE_JSONL_DIR: jsonlDir,
@@ -181,23 +182,21 @@ describe('spawn — stop hook', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Line 61: model arg forwarded to claude command
-// ---------------------------------------------------------------------------
-
-describe('spawn — model arg', () => {
-  test('spawn with model=sonnet passes --model arg; session spawns successfully', async () => {
+describe('spawn: the model', () => {
+  test('reaches the CLI as --model', async () => {
     const env = await setup();
-    // fake-claude.sh ignores --model but spawn must still succeed (session created + JSONL found)
+    const argvFile = join(tmpDir, 'argv');
+    const bin = join(tmpDir, 'claude');
+    await writeFile(
+      bin,
+      `#!/bin/bash\nprintf '%s\\n' "$@" > '${argvFile}'\nexec '${FAKE_CLAUDE}' "$@"\n`,
+      { mode: 0o755 },
+    );
     const { session } = await spawn(
-      makeOpts(env, '/tmp', { name: sessionName('model'), model: 'sonnet' }),
+      makeOpts(env, '/tmp', { name: sessionName('model'), model: 'sonnet', bin }),
     );
     CREATED.push(session.name);
-    // Session created with model stored in meta
-    expect(session.model).toBe('sonnet');
-    // Tmux session must be alive (fake-claude ran)
-    const sessions = await listSessions();
-    expect(sessions).toContain(session.name);
+    expect(await readFile(argvFile, 'utf8')).toContain('--model\nsonnet\n');
   });
 });
 

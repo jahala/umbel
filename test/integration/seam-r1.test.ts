@@ -12,34 +12,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AllowedToolsUnsupportedError } from '../../src/core/errors.ts';
 import { VerbSchemas } from '../../src/faces/verbs.ts';
-
-// ---------------------------------------------------------------------------
-// D4 — AllowedToolsUnsupportedError class shape
-// ---------------------------------------------------------------------------
-
-describe('AllowedToolsUnsupportedError', () => {
-  test('is instanceof Error', () => {
-    const err = new AllowedToolsUnsupportedError('codex');
-    expect(err instanceof Error).toBe(true);
-  });
-
-  test('name is AllowedToolsUnsupportedError', () => {
-    const err = new AllowedToolsUnsupportedError('codex');
-    expect(err.name).toBe('AllowedToolsUnsupportedError');
-  });
-
-  test('providerName propagates', () => {
-    const err = new AllowedToolsUnsupportedError('gemini');
-    expect(err.providerName).toBe('gemini');
-  });
-
-  test('message mentions the provider', () => {
-    const err = new AllowedToolsUnsupportedError('opencode');
-    expect(err.message).toContain('opencode');
-  });
-});
 
 // ---------------------------------------------------------------------------
 // D3 — VerbSchemas.wait accepts sinceMtime

@@ -7,7 +7,7 @@ import { listSessionNames, readDead } from '../../src/adapters/state/index.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { SessionDeadError } from '../../src/core/errors.ts';
 import { runWorkflow } from '../../src/operations/run/workflow.ts';
-import { CLAUDE_BOX } from '../support/claude-screen.ts';
+import { listSessions } from '../support/tmux.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
@@ -302,48 +302,27 @@ steps:
     });
   });
 
-  // Line 76: cleanup loop fires when a step rejects (wave 1 sessions are killed)
-  test('failing second-wave step triggers cleanup of first-wave sessions', async () => {
+  test('a run that fails leaves no worker running', async () => {
     const env = await setup();
-    const step1 = sessionTag('cln1');
-    const step2 = sessionTag('cln2');
-
-    // step2 spawns a binary that exits immediately. With a short wait
-    // timeout, step2's waitFor returns reason='timeout' → workflow marks
-    // the run as failed and cleans up first-wave sessions.
-    const failingClaude = join(tmpDir, 'fail-cleanup.sh');
-    await writeFile(failingClaude, `#!/usr/bin/env bash\necho '${CLAUDE_BOX}'\nexec sleep 9999\n`, {
-      mode: 0o755,
-    });
-
-    const yaml = `
+    const yamlFile = join(tmpDir, 'cleanup.yaml');
+    await writeFile(
+      yamlFile,
+      `
 workers:
-  ${step1}: { cwd: "${tmpDir}" }
-  ${step2}: { cwd: "${tmpDir}" }
+  first: { cwd: "." }
+  hangs: { cwd: ".", env: { FAKE_CLAUDE_DELAY: "60000" } }
 
 steps:
-  - run: ${step1}
-    prompt: "step one succeeds"
-    outputs:
-      result: assistant_last_message
+  - { run: first, prompt: "go" }
+  - { run: hangs, needs: [first], prompt: "go", wait: { timeout: 500ms } }
+`,
+    );
 
-  - run: ${step2}
-    needs: [${step1}]
-    prompt: "step two fails"
-    wait: { timeout: 500ms }
-`;
+    const result = await runWorkflow(makeWorkflowOpts(env, yamlFile));
 
-    const yamlFile = join(tmpDir, 'cleanup.yaml');
-    await writeFile(yamlFile, yaml, 'utf8');
-
-    // step2 binary doesn't fire Stop, so step2 hits its wait timeout.
-    // workflow.executeStep throws on timeout → workflow fails the run.
-    const baseOpts = makeWorkflowOpts(env, yamlFile);
-    const result = await runWorkflow(baseOpts);
-
-    // The workflow fails
-    expect(result.status).toBe('failed');
-    expect(result.failedStep).toBeDefined();
+    expect(result.failedStep?.worker).toBe('hangs');
+    const running = (await listSessions(env)).filter((name) => /^(first|hangs)-/.test(name));
+    expect(running).toEqual([]);
   });
 
   // Line 176: aborted reason — workflow aborted mid-execution via signal

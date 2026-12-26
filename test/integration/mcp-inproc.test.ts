@@ -67,17 +67,16 @@ function makeToolOpts(
 // ---------------------------------------------------------------------------
 
 describe('umbel_spawn', () => {
-  test('umbel_spawn with bad name propagates UmbelUsageError', async () => {
+  test('refuses a name that is not one', async () => {
     const env = await setup();
 
     const tools = await mcpTools({
       ...makeToolOpts(env, tmpDir),
     });
 
-    // Names with spaces are invalid — umbel_spawn rejects them as UmbelUsageError
     await expect(
       tools.umbel_spawn({ name: 'INVALID NAME WITH SPACES', cwd: tmpDir }),
-    ).rejects.toBeDefined();
+    ).rejects.toThrow('at name');
   });
 });
 
@@ -150,9 +149,9 @@ describe('umbel_send', () => {
     const env = await setup();
     const tools = await mcpTools(makeToolOpts(env, tmpDir));
 
-    await expect(
-      tools.umbel_send({ name: `bogus-${RUN_ID}`, prompt: 'hello' }),
-    ).rejects.toBeDefined();
+    await expect(tools.umbel_send({ name: `bogus-${RUN_ID}`, prompt: 'hello' })).rejects.toThrow(
+      'Session not found',
+    );
   });
 });
 
@@ -166,8 +165,7 @@ describe('umbel_status', () => {
     const tools = await mcpTools(makeToolOpts(env, tmpDir));
 
     const result = await tools.umbel_status();
-    const entries = JSON.parse(result.content[0]?.text ?? 'null');
-    expect(Array.isArray(entries)).toBe(true);
+    expect(JSON.parse(result.content[0]?.text ?? 'null')).toEqual([]);
   });
 });
 
@@ -338,12 +336,14 @@ describe('umbel_read views', () => {
     const env = await setup();
     const name = sessionName('captest');
 
-    await bareSession(name, env);
+    await bareSession(name, env, ['sh', '-c', 'echo ON-THE-SCREEN; exec sleep 60']);
     CREATED.push(name);
 
     const tools = await mcpTools(makeToolOpts(env, tmpDir));
-    const result = await tools.umbel_read({ name, view: 'screen', lines: 10 });
-    expect(typeof result.content[0]?.text).toBe('string');
+    const screen = async (): Promise<string> =>
+      (await tools.umbel_read({ name, view: 'screen', lines: 10 })).content[0]?.text ?? '';
+    for (let i = 0; i < 200 && (await screen()).trim() === ''; i++) await Bun.sleep(50);
+    expect((await screen()).trim()).toBe('ON-THE-SCREEN');
   });
 
   test('actions is the digest, and diff is what changed between two turns', async () => {
