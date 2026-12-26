@@ -1,3 +1,4 @@
+import { descendantGroups } from '../core/procs.ts';
 import { run } from './exec.ts';
 
 // Bounded like every tmux call: a wait that has settled on stop must not be held
@@ -8,6 +9,20 @@ export const PS_CALL_TIMEOUT_MS = 5_000;
 // which of them are commands the worker left running).
 export async function list(): Promise<string> {
   return await run(['ps', '-A', '-o', 'pid=,ppid=,args='], { timeoutMs: PS_CALL_TIMEOUT_MS });
+}
+
+// The process groups of the commands below a pane. None when the listing cannot be
+// read: that is no reason to leave the worker running.
+export async function groupsBelow(panePid: number): Promise<number[]> {
+  try {
+    const listing = await run(['ps', '-A', '-o', 'pid=,ppid=,pgid='], {
+      timeoutMs: PS_CALL_TIMEOUT_MS,
+    });
+    const own = listing.split('\n').find((line) => Number.parseInt(line, 10) === process.pid);
+    return descendantGroups(listing, panePid, Number(own?.trim().split(/\s+/)[2] ?? 0));
+  } catch {
+    return [];
+  }
 }
 
 // Whether a process with this id exists, whoever owns it.
@@ -45,10 +60,11 @@ async function groupGone(leader: number, withinMs: number): Promise<boolean> {
   return true;
 }
 
-// Sees a process group end that has been hung up on: asks it to, then makes it.
+// Sees a process group end: hangs up on it, asks it to go, then makes it.
 export async function endGroup(leader: number): Promise<void> {
   // To kill(2), group 0 is umbel's own and group 1 is every process of the user.
   if (leader <= 1) return;
+  signalGroup(leader, 'SIGHUP');
   if (await groupGone(leader, HANGUP_GRACE_MS)) return;
   signalGroup(leader, 'SIGTERM');
   if (await groupGone(leader, TERM_GRACE_MS)) return;

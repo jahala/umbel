@@ -19,6 +19,9 @@ export interface DeathWatch {
   look(): Promise<(() => Promise<WaitResult>) | undefined>;
   // The last pane seen while the worker was alive.
   lastPane(): string | undefined;
+  // For a worker whose name is no longer its own. What the state directory and
+  // tmux hold under it now is another's, or nothing.
+  gone(): WaitResult;
 }
 
 // A worker can crash without firing its stop hook, and then nothing the wait
@@ -56,6 +59,12 @@ export function deathWatch(worker: Worker): DeathWatch {
 
   return {
     lastPane: () => lastPane,
+    gone: () => ({
+      stopped: false,
+      reason: 'dead',
+      message: 'it was ended, and its record was deleted or replaced by another worker of its name',
+      paneSnapshot: lastPane,
+    }),
     async look() {
       let cause: DeathCause | undefined;
       try {

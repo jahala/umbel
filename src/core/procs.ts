@@ -121,3 +121,31 @@ export function runningCommands(psOutput: string, panePid: number): RunningComma
   found.sort((a, b) => a.pid - b.pid);
   return found;
 }
+
+// The process groups of what runs below a pane, but for the pane's own and the
+// caller's. A CLI gives a background command a group of its own, so ending the
+// worker's leaves that command running. The listing is
+// `ps -A -o pid=,ppid=,pgid=`; one that cannot be read has no groups. A command
+// that detached itself from the worker is nobody's child, and is not found.
+export function descendantGroups(psOutput: string, panePid: number, callerGroup: number): number[] {
+  const children = new Map<number, Array<{ pid: number; group: number }>>();
+  let paneGroup = panePid;
+  for (const line of psOutput.split('\n')) {
+    const [pid = 0, parent = 0, group = 0] = line.trim().split(/\s+/).map(Number);
+    if (![pid, parent, group].every(Number.isInteger)) continue;
+    if (pid === panePid) paneGroup = group;
+    children.set(parent, [...(children.get(parent) ?? []), { pid, group }]);
+  }
+  const groups = new Set<number>();
+  const below = [panePid];
+  for (let pid = below.pop(); pid !== undefined; pid = below.pop()) {
+    for (const child of children.get(pid) ?? []) {
+      groups.add(child.group);
+      below.push(child.pid);
+    }
+  }
+  // To kill(2), group 0 is umbel's own and group 1 is every process of the user.
+  return [...groups]
+    .filter((g) => g > 1 && g !== paneGroup && g !== callerGroup)
+    .sort((a, b) => a - b);
+}

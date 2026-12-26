@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import {
   appendFile,
   mkdir,
@@ -12,7 +13,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import type { Env } from '../core/env.ts';
 import { SessionNotFoundError } from '../core/errors.ts';
 import { mapLimit } from '../core/map-limit.ts';
@@ -24,7 +25,6 @@ import {
   SessionSchema,
   WorkflowRunSchema,
 } from '../core/types.ts';
-import { isRunning } from './procs.ts';
 
 // ---------------------------------------------------------------------------
 // Path helpers — all accept env explicitly, no direct process.env reads
@@ -32,6 +32,23 @@ import { isRunning } from './procs.ts';
 
 export function stateDir(env: Env = {}): string {
   return env.UMBEL_STATE ?? join(homedir(), '.umbel');
+}
+
+// One spelling for one folder, whether it exists yet or not. The tmux server is
+// named after the state root, so a second spelling would look for the workers on
+// a server that has none, and take them for dead.
+export function canonicalStateDir(given: string | undefined): string {
+  let known = resolve(given === undefined || given === '' ? stateDir() : given);
+  const missing: string[] = [];
+  for (;;) {
+    try {
+      return join(realpathSync(known), ...missing);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      missing.unshift(basename(known));
+      known = dirname(known);
+    }
+  }
 }
 
 export function sessionDir(name: string, env: Env = {}): string {
@@ -126,52 +143,6 @@ export async function readTextTail(
   return await file.slice(Math.max(0, file.size - maxBytes)).text();
 }
 
-const claimPath = (name: string, env: Env): string => join(stateDir(env), 'spawning', name);
-
-// How the start of a session stands: a spawn is still at it, or was interrupted
-// before it could finish. Undefined once a spawn has finished or taken it all back.
-export type StartState = 'running' | 'interrupted' | undefined;
-
-export async function startState(name: string, env: Env = {}): Promise<StartState> {
-  const holder = await readTextFile(claimPath(name, env));
-  if (holder === undefined) return undefined;
-  // Empty for the moment between its making and its writing.
-  return holder === '' || isRunning(Number(holder)) ? 'running' : 'interrupted';
-}
-
-// Lets go of a name whose spawn was interrupted.
-export async function dropDeadClaim(name: string, env: Env = {}): Promise<void> {
-  if ((await startState(name, env)) === 'interrupted') {
-    await rm(claimPath(name, env), { force: true });
-  }
-}
-
-// Takes a name for one spawn and answers how to let go of it, or undefined while
-// another spawn holds it. The file is created by one of them only, and holds the
-// spawn's pid so that one that was killed does not hold the name for good.
-export async function claimName(
-  name: string,
-  env: Env = {},
-): Promise<(() => Promise<void>) | undefined> {
-  const path = claimPath(name, env);
-  const take = (): Promise<boolean> =>
-    writeFile(path, `${process.pid}`, { flag: 'wx' }).then(
-      () => true,
-      (err: NodeJS.ErrnoException) => {
-        if (err.code === 'EEXIST') return false;
-        throw err;
-      },
-    );
-  await mkdir(join(stateDir(env), 'spawning'), { recursive: true });
-  let taken = await take();
-  if (!taken) {
-    if ((await startState(name, env)) === 'running') return undefined;
-    await rm(path, { force: true });
-    taken = await take();
-  }
-  return taken ? () => rm(path, { force: true }) : undefined;
-}
-
 // Write an event file with a given mtime, so the mark carries the moment it is
 // about and not the moment umbel got round to it.
 async function markAt(name: string, event: EventFile, atMs: number, env: Env): Promise<void> {
@@ -210,6 +181,10 @@ export async function recordTranscriptPath(
 // keeps two writers in one millisecond out of each other's file.
 export async function writeJson(dir: string, file: string, value: unknown): Promise<void> {
   await mkdir(dir, { recursive: true });
+  await replaceJson(dir, file, value);
+}
+
+async function replaceJson(dir: string, file: string, value: unknown): Promise<void> {
   const tmp = join(dir, `.${file}.tmp.${randomBytes(4).toString('hex')}`);
   await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
   await rename(tmp, join(dir, file));
@@ -244,12 +219,12 @@ export async function readMeta(name: string, env: Env = {}): Promise<Session> {
 // ---------------------------------------------------------------------------
 
 // The record outlives the pane it was read from, so a post-mortem needs only
-// the session directory. Written once per death; the events dir is created if
-// the writer got there before it existed.
+// the session directory. Written once per death, and only where there is one: a
+// wait that finds the worker dead must not bring back a record that was purged.
 
 export async function writeDead(name: string, event: DeadEvent, env: Env = {}): Promise<void> {
   const { paneSnapshot, ...rest } = DeadEventSchema.parse(event);
-  await writeJson(eventsDir(name, env), 'dead', {
+  await replaceJson(eventsDir(name, env), 'dead', {
     ...rest,
     paneSnapshot: paneSnapshot === undefined ? undefined : redactScreen(paneSnapshot),
   });

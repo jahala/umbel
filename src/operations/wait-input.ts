@@ -14,15 +14,24 @@ import { snapshot, type Worker } from './worker.ts';
 // reported to any caller. A turn claude's provider refused comes the same way, and
 // settles `provider-error` when trying again may work. That one stands for every
 // later wait, until a new prompt.
-export async function inputWatch(worker: Worker): Promise<() => Promise<WaitResult | undefined>> {
+//
+// `told` is for the caller of the wait to have the answer: a wait that was called
+// off while it looked at the prompt has told nobody, and the next one must.
+export interface InputWatch {
+  look(): Promise<WaitResult | undefined>;
+  told(result: WaitResult): Promise<void>;
+}
+
+export async function inputWatch(worker: Worker): Promise<InputWatch> {
   const { name, provider, d, env } = worker;
   const [marks, reported] = await Promise.all([
     readTurnMarks(name, d, env),
     d.fs.eventMtime(name, 'input-reported', env),
   ]);
   let baseline = notificationBaseline(marks, reported);
+  let found: WaitResult | undefined;
 
-  return async () => {
+  const look = async (): Promise<WaitResult | undefined> => {
     const notifiedAt = await d.fs.eventMtime(name, 'notification', env);
     if (notifiedAt <= baseline) return undefined;
     baseline = notifiedAt;
@@ -32,15 +41,25 @@ export async function inputWatch(worker: Worker): Promise<() => Promise<WaitResu
     if (asked.reason === null) return undefined;
 
     const paneSnapshot = await snapshot(worker);
-    await d.fs.markInputReported(name, notifiedAt, env).catch(() => undefined);
-    if (asked.reason === 'sign-in') return signedOut(provider, asked.message ?? '', paneSnapshot);
-    return {
-      stopped: false,
-      reason: 'input',
-      inputReason: asked.reason,
-      message: asked.message,
-      paneSnapshot,
-    };
+    found =
+      asked.reason === 'sign-in'
+        ? signedOut(provider, asked.message ?? '', paneSnapshot)
+        : {
+            stopped: false,
+            reason: 'input',
+            inputReason: asked.reason,
+            message: asked.message,
+            paneSnapshot,
+          };
+    return found;
+  };
+
+  return {
+    look,
+    async told(result) {
+      if (found === undefined || result !== found) return;
+      await d.fs.markInputReported(name, baseline, env).catch(() => undefined);
+    },
   };
 }
 

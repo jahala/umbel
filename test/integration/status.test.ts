@@ -13,13 +13,14 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ensureGlobalHooks } from '../../src/adapters/hooks.ts';
+import * as procs from '../../src/adapters/procs.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { SessionNotFoundError } from '../../src/core/errors.ts';
 import { kill } from '../../src/operations/kill.ts';
 import { send } from '../../src/operations/send.ts';
 import { spawn } from '../../src/operations/spawn.ts';
 import { status } from '../../src/operations/status.ts';
-import { hookedTranscript } from '../support/session.ts';
+import { bareSession, hookedTranscript } from '../support/session.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
@@ -719,5 +720,35 @@ describe('status — subscription quota', () => {
 
     const [entry] = await status({ name: session.name, env });
     expect(entry?.quota).toBeUndefined();
+  });
+});
+
+describe('status: one part that cannot be read', () => {
+  test('a process list that does not come leaves the rest of the answer standing', async () => {
+    const env = await setup();
+    const name = sessionName('noprocs');
+    await bareSession(name, env);
+    CREATED.push(name);
+    const entries = await status({
+      env,
+      deps: { procs: { ...procs, list: () => Promise.reject(new Error('ps did not answer')) } },
+    });
+    expect(entries).toMatchObject([{ name, alive: true }]);
+    expect(entries[0]?.runningCommands).toBeUndefined();
+  });
+
+  test('a password in the endpoint reaches neither the record nor the answer', async () => {
+    const env = await setup();
+    const name = sessionName('urlpass');
+    const { session } = await spawn(
+      makeSpawnOpts(env, '/tmp', {
+        name,
+        workerEnv: { ANTHROPIC_BASE_URL: 'https://me:hunter2secret@proxy.example/v1' },
+      }),
+    );
+    CREATED.push(session.name);
+    const record = await readFile(join(tmpDir, 'sessions', name, 'meta.json'), 'utf8');
+    expect(record).toContain('proxy.example');
+    expect(record + JSON.stringify(await status({ name, env }))).not.toContain('hunter2secret');
   });
 });

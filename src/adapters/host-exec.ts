@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { errorFromWire, HostUnreachableError } from '../core/errors.ts';
 import type { ExecHost } from '../core/host.ts';
-import { type Executed, execute } from './exec.ts';
+import { type Executed, execute, NoAnswerError } from './exec.ts';
 
 // ---------------------------------------------------------------------------
 // host-exec: one verb on an exec host
@@ -52,18 +52,20 @@ const STDERR_SHOWN = 400;
 export async function callHost(
   host: ExecHost,
   args: readonly string[],
-  opts: { timeoutMs?: number; input?: string } = {},
+  opts: { timeoutMs?: number; input?: string; signal?: AbortSignal } = {},
 ): Promise<HostAnswer> {
-  const { timeoutMs = HOST_CALL_TIMEOUT_MS, input } = opts;
+  const { timeoutMs = HOST_CALL_TIMEOUT_MS, input, signal } = opts;
   let done: Executed;
   try {
     done = await execute([...host.command, ...args, '--json'], {
       timeoutMs,
       input,
+      signal,
       env: hostEnv(),
     });
   } catch (err) {
-    throw new HostUnreachableError(host.name, err instanceof Error ? err.message : String(err));
+    const why = err instanceof Error ? err.message : String(err);
+    throw new HostUnreachableError(host.name, why, err instanceof NoAnswerError);
   }
   const json = lastJson(done.stdout, () => true);
   if (json !== undefined) return { json, exitCode: done.code };

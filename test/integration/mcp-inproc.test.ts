@@ -3,11 +3,12 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { eventPath } from '../../src/adapters/fs-state.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
-import { mcpTools } from '../support/mcp.ts';
+import { mcpClient, mcpTools } from '../support/mcp.ts';
 import { bareSession, hookedTranscript, recordedSession } from '../support/session.ts';
 import { hasSession } from '../support/tmux.ts';
 
@@ -461,6 +462,29 @@ describe('umbel_wait', () => {
 
   const reasonOf = (result: { content: Array<{ text?: string }> }): string =>
     (JSON.parse(result.content[0]?.text ?? '{}') as { reason: string }).reason;
+
+  test('a call the client cancels ends its wait, which reports nothing', async () => {
+    const env = await setup();
+    const name = await liveWorker(env, 'waitcancel', ['bash']);
+    await writeFile(eventPath(name, 'sent', env), '');
+    const client = await mcpClient(makeToolOpts(env, tmpDir));
+    const cancel = new AbortController();
+    const call = client.callTool({ name: 'umbel_wait', arguments: { name } }, undefined, {
+      signal: cancel.signal,
+    });
+    call.catch(() => undefined);
+    await Bun.sleep(300);
+    cancel.abort();
+    await expect(call).rejects.toThrow();
+
+    await writeFile(
+      eventPath(name, 'notification', env),
+      `${JSON.stringify({ notification_type: 'permission_prompt', message: 'Allow Bash(ls)?' })}\n`,
+    );
+    await Bun.sleep(1_000);
+    const tools = await mcpTools(makeToolOpts(env, tmpDir));
+    expect(reasonOf(await tools.umbel_wait({ name, timeout: '2s' }))).toBe('input');
+  });
 
   test('ends at the timeout it is given', async () => {
     const env = await setup();

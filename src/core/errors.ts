@@ -276,6 +276,8 @@ export class HostUnreachableError extends Error {
   constructor(
     public hostName: string,
     public detail: string,
+    // False when its command never ran, so nothing can have happened there.
+    public asked = true,
   ) {
     super(`host '${hostName}' did not answer: ${detail}`);
   }

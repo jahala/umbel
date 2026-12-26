@@ -94,7 +94,7 @@ const HelpSchema = z.object({ topic: z.enum(HELP_TOPICS).optional() }).strict();
 export interface McpToolHandlers {
   umbel_spawn: (args: VerbArgs<'spawn'>) => Promise<ToolResult>;
   umbel_send: (args: VerbArgs<'send'>) => Promise<ToolResult>;
-  umbel_wait: (args: VerbArgs<'wait'>) => Promise<ToolResult>;
+  umbel_wait: (args: VerbArgs<'wait'>, cancelled: AbortSignal) => Promise<ToolResult>;
   umbel_status: (args: VerbArgs<'status'>) => Promise<ToolResult>;
   umbel_kill: (args: VerbArgs<'kill'>) => Promise<ToolResult>;
   umbel_read: (args: z.infer<typeof ReadToolSchema>) => Promise<ToolResult>;
@@ -105,7 +105,7 @@ export interface McpToolHandlers {
 // them directly.
 function createMcpTools(opts: McpServerOpts): McpToolHandlers {
   const env = opts.env ?? {};
-  const { deps, signal } = opts;
+  const { deps } = opts;
   const d = { ...defaultDeps, ...deps };
   const verbs = (name: string): Promise<SessionVerbs> => verbsFor(name, env, deps);
 
@@ -119,8 +119,12 @@ function createMcpTools(opts: McpServerOpts): McpToolHandlers {
     umbel_send: async ({ name, prompt }) =>
       jsonResult(await (await verbs(name)).send({ name, prompt, env, deps })),
 
-    umbel_wait: async (args) => {
+    // A client that gives up on the call cancels it. A wait that ran on would hear
+    // the worker's next question and tell nobody.
+    umbel_wait: async (args, cancelled) => {
       const { name } = args;
+      const signal =
+        opts.signal === undefined ? cancelled : AbortSignal.any([opts.signal, cancelled]);
       const wait = { name, env, deps, signal, ...waitRequest(args) };
       return jsonResult(waitPayload(await (await verbs(name)).wait(wait)));
     },
@@ -212,7 +216,7 @@ export function createMcpServer(opts: McpServerOpts): McpServer {
   const register = <S extends z.ZodObject>(
     name: keyof typeof TOOL_DESCRIPTIONS,
     inputSchema: S,
-    handler: (args: z.infer<S>) => Promise<ToolResult>,
+    handler: (args: z.infer<S>, cancelled: AbortSignal) => Promise<ToolResult>,
   ): void => {
     listed.push({
       name,
@@ -222,7 +226,7 @@ export function createMcpServer(opts: McpServerOpts): McpServer {
     server.registerTool<z.ZodObject, z.ZodObject>(
       name,
       { description: TOOL_DESCRIPTIONS[name], inputSchema },
-      (args) => handler(args as z.infer<S>),
+      (args, { signal }) => handler(args as z.infer<S>, signal),
     );
   };
   register('umbel_spawn', VerbSchemas.spawn, tools.umbel_spawn);

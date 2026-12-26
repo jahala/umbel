@@ -342,3 +342,23 @@ describe('watchStartup (swallowed keystrokes)', () => {
     expect(sent.length).toBeLessThanOrEqual(3);
   }, 10_000);
 });
+
+describe('watchStartup and a tmux that misses a call', () => {
+  // One missed answer ended the watch: the trust dialog stayed up, and the first
+  // prompt answered it.
+  test('goes on watching, and still answers the dialog', async () => {
+    const { sent, tmux } = makeFakeTmux([
+      '  Hooks need review\n› 1. Review hooks\n  2. Trust all and continue',
+      '>_ OpenAI Codex (v0.154.0)\nImplement {feature}',
+    ]);
+    const { capturePane } = tmux;
+    let calls = 0;
+    tmux.capturePane = async (...args) => {
+      calls += 1;
+      if (calls === 1) throw new Error('tmux did not answer within 5s');
+      return await capturePane(...args);
+    };
+    await watchStartup({ tmux } as never, 'sess', CodexProvider);
+    expect(sent).toEqual([['Down', 'Enter']]);
+  });
+});

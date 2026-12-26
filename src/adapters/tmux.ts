@@ -3,7 +3,7 @@ import type { Env } from '../core/env.ts';
 import { TmuxError } from '../core/errors.ts';
 import { type Executed, execute, NoAnswerError } from './exec.ts';
 import { stateDir } from './fs-state.ts';
-import { endGroup } from './procs.ts';
+import { endGroup, groupsBelow } from './procs.ts';
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -126,11 +126,13 @@ async function tmux(
 
 // tmux names the target it could not resolve, and the name depends on the
 // command: kill-session says session, list-panes says window even when asked
-// for a session. A socket with no server behind it — or none at all, before the
-// first worker of a state root — reports connecting rather than finding, and a
-// server on its way out has no current target. All of them mean the same thing here: the worker is not there.
+// for a session. A socket with no server behind it, or none at all before the
+// first worker of a state root, reports connecting rather than finding, and a
+// server on its way out has no current target. All of them mean the same thing
+// here: the worker is not there. A socket that refuses umbel does not mean that,
+// and a prune that took it so would delete the records of live workers.
 const NO_TARGET_RE =
-  /can't find session|can't find window|no current (?:session|target)|session not found|no server running|error connecting to/i;
+  /can't find session|can't find window|no current (?:session|target)|session not found|no server running|error connecting to .*\((?:No such file or directory|Connection refused)\)/i;
 
 const isNoTarget = (err: unknown): boolean =>
   err instanceof TmuxError && NO_TARGET_RE.test(err.stderr);
@@ -301,9 +303,13 @@ export async function paneStates(env: Env = {}): Promise<Map<string, PaneState>>
 
 // tmux only hangs up on what runs in the session, and forgets it. gemini 0.46.0
 // lives on after that, on no list and with nobody to stop it, so the worker's
-// process group is seen to its end. A pane's process leads its own group.
+// process group is seen to its end. A pane's process leads its own group, and a
+// command the CLI put in the background leads another, which tmux never reaches.
+// Those are looked up first, while the worker still ties them together.
 export async function killSession(name: string, env: Env = {}): Promise<void> {
   const session = ['-t', target(name)];
+  const { pid } = await paneState(name, env);
+  const commands = pid === undefined ? [] : await groupsBelow(pid);
   let pane: PaneState;
   try {
     const { stdout } = await tmux(
@@ -315,7 +321,9 @@ export async function killSession(name: string, env: Env = {}): Promise<void> {
     if (isNoTarget(err)) return;
     throw err;
   }
-  if (pane.pid !== undefined) await endGroup(pane.pid);
+  // Another worker since the look, whose commands these are not.
+  const groups = pane.pid === pid ? commands : [];
+  await Promise.all([...(pane.pid === undefined ? [] : [pane.pid]), ...groups].map(endGroup));
 }
 
 // ---------------------------------------------------------------------------
