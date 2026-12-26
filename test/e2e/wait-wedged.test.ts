@@ -108,13 +108,12 @@ describe('umbel wait --json --idle-timeout — wedged vs busy through the CLI', 
   test('a turn the provider refused exits 122 with provider-error and its words', async () => {
     const w = await spawnClaude({ FAKE_CLAUDE_REFUSED: REFUSED });
 
-    // A threshold far above the settle time: provider-error must not wait for idle.
+    // The threshold is above the deadline, so nothing but the refusal can settle it.
     const r = await sendAndWait(w, '60s');
 
     expect(r.json.reason).toBe('provider-error');
     expect(r.json.message).toStartWith('API Error: 500 Internal server error.');
     expect(r.code).toBe(122);
-    expect(r.elapsedMs).toBeLessThan(15_000);
   }, 40_000);
 
   test('a hung worker exits 123 with idle and a message naming the sources', async () => {

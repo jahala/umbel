@@ -322,22 +322,18 @@ describe('waitFor — dead session', () => {
     const name = sessionName('dead');
 
     // No tmux session exists for `name` — the worker crashed or exited
-    // non-zero before it could fire the stop hook. waitFor must notice the
-    // session is gone and settle promptly, NOT block until timeoutMs.
+    // non-zero before it could fire the stop hook. A wait that did not notice
+    // would run into its deadline and say `timeout`.
     await recordedSession(name, env);
-    const start = Date.now();
     const result = await waitFor({
       name,
       sinceMtime: Date.now(),
       env,
-      timeoutMs: 3_000,
+      timeoutMs: 30_000,
     });
-    const elapsed = Date.now() - start;
 
     expect(result.reason).toBe('dead');
     expect(result.stopped).toBe(false);
-    // Proves it returned via liveness detection, not the 3s timeout fallback.
-    expect(elapsed).toBeLessThan(1_500);
   });
 
   test('hands over the last pane from while the worker was alive', async () => {

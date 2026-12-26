@@ -93,17 +93,16 @@ describe('waitFor — a death settles only once tmux has recorded how', () => {
     try {
       await recordedSession('never-status', env);
       const never = tmuxRecordingStatusLate(Number.POSITIVE_INFINITY, {});
-      const started = Date.now();
       const result = await waitFor({
         name: 'never-status',
         env,
-        timeoutMs: 10_000,
+        // Far above the grace, so a wait that sat it out would say `timeout`.
+        timeoutMs: 30_000,
         deps: { tmux: never.tmux } as never,
       });
 
       expect(result.reason).toBe('dead');
       expect(result.message).toBe('process exited, tmux recorded no status');
-      expect(Date.now() - started).toBeLessThan(5_000);
     } finally {
       await cleanup();
     }

@@ -54,7 +54,8 @@ understood yet.
   home folder too. The smoke suite keeps the real one, where the CLIs are signed in.
 - Never join a path to `homedir()` in a test. Bun reads it once, before the run has a
   home folder of its own.
-- Wait for the event, with a limit. Never sleep for a guessed time.
+- Wait for the event, with a limit. Never sleep for a guessed time. The limit is there
+  for a hang: a test never fails because the machine was slow.
 
 Run the smoke suite after a change to hooks, launch arguments, typing or transcript
 reading, and when a CLI's version moves. CI never runs it: most of it spends a real

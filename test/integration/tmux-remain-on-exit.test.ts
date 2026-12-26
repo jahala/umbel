@@ -127,14 +127,12 @@ describe("waitFor — liveness reads the worker's pane", () => {
     // `has-session` says alive and only the pane tells the truth.
     expect(await hasSession(name)).toBe(true);
 
-    const start = Date.now();
-    const result = await waitFor({ name, sinceMtime: Date.now(), env, timeoutMs: 5_000 });
+    // Settled by the liveness probe: the deadline underneath it says `timeout`.
+    const result = await waitFor({ name, sinceMtime: Date.now(), env, timeoutMs: 30_000 });
 
     expect(result.reason).toBe('dead');
     expect(result.stopped).toBe(false);
-    // Settled by the liveness probe, not by the timeout underneath it.
-    expect(Date.now() - start).toBeLessThan(2_500);
-  }, 20_000);
+  }, 60_000);
 });
 
 // ---------------------------------------------------------------------------
