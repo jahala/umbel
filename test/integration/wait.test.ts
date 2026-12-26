@@ -259,7 +259,7 @@ describe('waitFor: a name that changes hands', () => {
 
 // A provider's error line on the pane is no end of the turn by itself: the CLI may
 // be trying again. What ends the wait is the CLI's own word that it gave up
-// (test/e2e/wait.test.ts for claude, wait-failed-turn.test.ts for codex).
+// (test/e2e/wait.test.ts).
 describe('waitFor: an error line on the pane does not end the wait', () => {
   test.each<[string, Partial<SpawnOpts>]>([
     [

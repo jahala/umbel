@@ -15,7 +15,7 @@ const name = 'worker';
 // is blocked, and says so by its exit code") gives the sign-in refusal 126, the
 // code and class of the wait reason `input`: a retry meets the same screen.
 // Every other spawn failure keeps its code. The umbrella reads the table from
-// SPAWN_EXIT_CODES in src/faces/cli.ts.
+// SPAWN_EXIT_CODES in src/core/spawn-refusals.ts.
 describe('umbel spawn exit codes', () => {
   // It was reported spawned, and every wait on it ran to its deadline (umbel#105).
   test('a CLI at its sign-in screen: 126, with the line of the screen, and nothing left behind', async () => {

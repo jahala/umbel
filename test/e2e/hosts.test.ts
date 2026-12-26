@@ -399,11 +399,12 @@ describe('one name, one host', () => {
       l.env,
     );
     expect(onHost.code).toBe(2);
-    expect(onHost.stderr).toContain(localName);
+    // The reason counts: this host shares our tmux, which refuses the name too.
+    expect(onHost.stderr).toContain(`${localName} is in use on host 'local'`);
 
     const here = await umbel(['spawn', '--name', hostName, '--cwd', at.root], h.env);
     expect(here.code).toBe(2);
-    expect(here.stderr).toContain(hostName);
+    expect(here.stderr).toContain(`${hostName} is in use on host 't'`);
 
     const attached = await umbel(['attach', hostName], h.env);
     expect(attached.code).toBe(2);

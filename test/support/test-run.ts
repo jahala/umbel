@@ -24,6 +24,12 @@ export function useOwnTempFolder(): void {
   process.env.TMPDIR = folder;
 }
 
+// umbel's state root for a command line that is given none. Without it one runs on
+// the person's own ~/.umbel, records and workers.
+export function useOwnState(): void {
+  process.env.UMBEL_STATE = join(folderOf(process.pid), 'state');
+}
+
 // Gives everything the run starts a home folder of its own. A worker keeps its
 // transcripts and its settings in the home folder, and in the person's they would
 // join the history of the real CLI.

@@ -148,6 +148,7 @@ async function dieMidTurn(fake: Record<string, string>): Promise<{ name: string;
 
 const waitOn = ({ name, since }: { name: string; since: number }) =>
   waitFor({ name, sinceMtime: since, env: at.env, timeoutMs: 30_000, deps });
+
 describe('events/exit — the wrapper records how the worker ended', () => {
   test('an exit status is recorded and read as such when tmux records nothing', async () => {
     const worker = await dieMidTurn({ FAKE_CLAUDE_EXIT_CODE: '3' });

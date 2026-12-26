@@ -33,6 +33,7 @@ beforeEach(async () => {
 
 const spawnCodex = (opts: Partial<SpawnOpts> = {}): Promise<Session> =>
   spawnFake(at, { provider: 'codex', env: { CODEX_HOME: theirs }, ...opts });
+
 describe('codex-provider — CODEX_HOME hook delivery', () => {
   test('spawn writes hooks.json into the codex-home, never the worker cwd', async () => {
     await spawnCodex();
@@ -59,6 +60,7 @@ describe('codex-provider — CODEX_HOME hook delivery', () => {
     expect(await readFile(shared('config.toml'), 'utf8')).toContain('fake-model');
   });
 });
+
 // ---------------------------------------------------------------------------
 // End-to-end turn: send → stop fires → transcript readable
 // (fake-codex.sh fires the hook directly, so this is agnostic to CODEX_HOME)
@@ -77,6 +79,7 @@ describe('codex-provider — end-to-end turn', () => {
     );
   });
 });
+
 // ---------------------------------------------------------------------------
 // The codex-home is SHARED infra: not per-session, survives kill
 // ---------------------------------------------------------------------------
@@ -92,6 +95,7 @@ describe('codex-provider — shared codex-home lifecycle', () => {
     expect(existsSync(shared('hooks.json'))).toBe(true);
   });
 });
+
 // ---------------------------------------------------------------------------
 // provider=codex is recorded in meta.json
 // ---------------------------------------------------------------------------

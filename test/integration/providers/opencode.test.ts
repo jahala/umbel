@@ -73,7 +73,7 @@ describe('opencode provider', () => {
 });
 
 describe('the plugin umbel gives opencode', () => {
-  // The plugin umbel gives opencode, loaded from a file as opencode loads it and
+  // It is loaded from a file as opencode loads it and
   // handed the events opencode sends. It is installed for every opencode the user
   // runs, so what it does outside a worker matters as much as what it does in one.
 
@@ -107,55 +107,54 @@ describe('the plugin umbel gives opencode', () => {
     (await readdir(eventsDir(worker, at.env)).catch(() => [])).sort();
   const readEvent = (event: Parameters<typeof eventPath>[1]): Promise<string> =>
     readFile(eventPath(worker, event, at.env), 'utf8');
-  describe('the opencode plugin', () => {
-    test('writes nothing for an opencode the user runs', async () => {
-      for (const absent of ['UMBEL_STATE', 'UMBEL_SESSION_ID']) {
-        const events = [status('ses_a', 'busy'), status('ses_a', 'idle'), permission('ses_a')];
-        await sendIn({ [absent]: undefined }, ...events);
-      }
-      expect(await readdir(at.state)).toEqual(['hooks']);
-    });
 
-    test('marks the start of a turn, a question and the end of the turn', async () => {
-      await send(status('ses_a', 'busy'));
-      expect(await written()).toEqual(['log', 'turn-start', 'worker-session']);
-      await send(permission('ses_a'));
-      expect(JSON.parse(await readEvent('notification'))).toMatchObject({
-        notification_type: 'permission',
-        message: 'Run rm',
-        tool_name: 'bash',
-      });
-      expect(await written()).not.toContain('stop');
-      await send(status('ses_a', 'idle'));
-      expect(await written()).toContain('stop');
-      expect(await readEvent('session-id')).toBe('ses_a');
-    });
+  test('writes nothing for an opencode the user runs', async () => {
+    for (const absent of ['UMBEL_STATE', 'UMBEL_SESSION_ID']) {
+      const events = [status('ses_a', 'busy'), status('ses_a', 'idle'), permission('ses_a')];
+      await sendIn({ [absent]: undefined }, ...events);
+    }
+    expect(await readdir(at.state)).toEqual(['hooks']);
+  });
 
-    test('records what is asked without the secrets in it', async () => {
-      await send(status('ses_a', 'busy'), permission('ses_a', `Run curl -u me:${PLANTED_SECRET}`));
-      expect(JSON.parse(await readEvent('notification'))).toMatchObject({
-        message: 'Run curl -u me:[REDACTED]',
-      });
-      expect(await filesWithTheSecret(at.root)).toEqual([]);
+  test('marks the start of a turn, a question and the end of the turn', async () => {
+    await send(status('ses_a', 'busy'));
+    expect(await written()).toEqual(['log', 'turn-start', 'worker-session']);
+    await send(permission('ses_a'));
+    expect(JSON.parse(await readEvent('notification'))).toMatchObject({
+      notification_type: 'permission',
+      message: 'Run rm',
+      tool_name: 'bash',
     });
+    expect(await written()).not.toContain('stop');
+    await send(status('ses_a', 'idle'));
+    expect(await written()).toContain('stop');
+    expect(await readEvent('session-id')).toBe('ses_a');
+  });
 
-    // An opencode the worker starts loads the same plugin with the same variables
-    // (umbel#118), and an event that names no session cannot be shown to be the
-    // worker's (umbel#160).
-    test('acts only for the first session it saw', async () => {
-      await send(status('ses_own', 'busy'));
-      const before = await written();
-      await send(status('ses_nested', 'idle'), permission('ses_nested'), status(undefined, 'idle'));
-      expect(await written()).toEqual(before);
-      expect(await readEvent('worker-session')).toBe('ses_own');
+  test('records what is asked without the secrets in it', async () => {
+    await send(status('ses_a', 'busy'), permission('ses_a', `Run curl -u me:${PLANTED_SECRET}`));
+    expect(JSON.parse(await readEvent('notification'))).toMatchObject({
+      message: 'Run curl -u me:[REDACTED]',
     });
+    expect(await filesWithTheSecret(at.root)).toEqual([]);
+  });
 
-    test('ignores events it does not know, whatever their shape', async () => {
-      await send(status('ses_a', 'busy'));
-      const before = await written();
-      await send({}, null, { type: 'message.updated' }, status('ses_a', 'retry'));
-      expect(await written()).toEqual(before);
-    });
+  // An opencode the worker starts loads the same plugin with the same variables
+  // (umbel#118), and an event that names no session cannot be shown to be the
+  // worker's (umbel#160).
+  test('acts only for the first session it saw', async () => {
+    await send(status('ses_own', 'busy'));
+    const before = await written();
+    await send(status('ses_nested', 'idle'), permission('ses_nested'), status(undefined, 'idle'));
+    expect(await written()).toEqual(before);
+    expect(await readEvent('worker-session')).toBe('ses_own');
+  });
+
+  test('ignores events it does not know, whatever their shape', async () => {
+    await send(status('ses_a', 'busy'));
+    const before = await written();
+    await send({}, null, { type: 'message.updated' }, status('ses_a', 'retry'));
+    expect(await written()).toEqual(before);
   });
 });
 
@@ -196,36 +195,34 @@ describe('where the plugin lies, and the config it leaves alone', () => {
     });
   const installed = (): Promise<string> => readFile(join(plugins, PLUGIN_FILE), 'utf8');
 
-  describe('the umbel opencode plugin', () => {
-    test.each([
-      ['commented', COMMENTED],
-      ['unparsable', BROKEN],
-    ])('two state roots share one plugin file and leave a %s config alone', async (_, text) => {
-      await writeFile(config, text);
-      const past = new Date(Date.now() - 60_000);
-      await utimes(config, past, past);
-      const { mtimeMs } = await stat(config);
+  test.each([
+    ['commented', COMMENTED],
+    ['unparsable', BROKEN],
+  ])('two state roots share one plugin file and leave a %s config alone', async (_, text) => {
+    await writeFile(config, text);
+    const past = new Date(Date.now() - 60_000);
+    await utimes(config, past, past);
+    const { mtimeMs } = await stat(config);
 
-      await spawnOpencode('a');
-      await spawnOpencode('b', join(at.root, 'state-b'));
+    await spawnOpencode('a');
+    await spawnOpencode('b', join(at.root, 'state-b'));
 
-      expect(await readFile(config, 'utf8')).toBe(text);
-      expect((await stat(config)).mtimeMs).toBe(mtimeMs);
-      expect(await readdir(plugins)).toEqual([PLUGIN_FILE]);
-      expect(await installed()).toBe(plugin);
-    });
+    expect(await readFile(config, 'utf8')).toBe(text);
+    expect((await stat(config)).mtimeMs).toBe(mtimeMs);
+    expect(await readdir(plugins)).toEqual([PLUGIN_FILE]);
+    expect(await installed()).toBe(plugin);
+  });
 
-    test('another version of the plugin is replaced', async () => {
-      const older = '// an older umbel, without the session guard\n';
-      await writeFile(join(plugins, PLUGIN_FILE), older);
-      await spawnOpencode('d');
-      expect(await installed()).toBe(plugin);
-    });
+  test('another version of the plugin is replaced', async () => {
+    const older = '// an older umbel, without the session guard\n';
+    await writeFile(join(plugins, PLUGIN_FILE), older);
+    await spawnOpencode('d');
+    expect(await installed()).toBe(plugin);
+  });
 
-    test('with no config, spawn writes the plugin and creates no opencode.jsonc', async () => {
-      await spawnOpencode('e');
-      expect(await installed()).toBe(plugin);
-      expect(existsSync(config)).toBe(false);
-    });
+  test('with no config, spawn writes the plugin and creates no opencode.jsonc', async () => {
+    await spawnOpencode('e');
+    expect(await installed()).toBe(plugin);
+    expect(existsSync(config)).toBe(false);
   });
 });
