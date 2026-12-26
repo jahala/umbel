@@ -157,7 +157,10 @@ fake under `test/fixtures/`, and record a real transcript to test against.
 
 - **It runs in print mode**, one JSON object per line both ways, inside
   `hooks/stream.sh`. The wrapper keeps its output as the transcript and runs
-  `stop.sh` at each `result` line, so a stop always finds the answer on disk.
+  `stop.sh` at each `result` line, so a stop always finds the answer on disk. The
+  transcript is umbel's own file, so it is redacted, and `read` gives the answer
+  without its secrets. The pieces an answer comes in (`text_delta`) are left out: a
+  secret can be cut in two between them, and the `result` has the whole answer.
 - The wrapper takes the terminal out of line mode, because macOS cuts a line at
   1,024 bytes.
 - **`--add-dir <cwd>` is required.** Without it, tools run in agy's own scratch

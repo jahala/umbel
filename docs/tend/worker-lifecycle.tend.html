@@ -20,6 +20,8 @@ docs/architecture.md, "A worker's life" and "What is on disk".
 - [x] (code) `spawn` returns once the worker is there: a live tmux session and a record of it · test/integration/spawn.test.ts @ed6049be6c89a7 · by cli
 - [x] (code) A failed start leaves no session, files or record · test/integration/spawn-exit-codes.test.ts @6283ec5f78414e · by cli
 - [x] (code) A worker inherits a short named list of variables, and no value reaches a command line or the disk · test/integration/spawn-env.test.ts @2cbc7eeac9e769 · by cli
+- [x] (code) A secret a worker shows reaches no file umbel writes: its last screen, a permission prompt, agy's transcript, a workflow's outputs · test/e2e/secret-never-on-disk.test.ts @128c1f1f8133fa · by cli
+- [x] (code) Redaction gives the answer the shared contract's table asks for, row by row · test/unit/redact.test.ts @9348020af06d59 · by cli
 - [x] (code) No worker runs on the default tmux socket · test/integration/tmux-isolation.test.ts @7eebf0467833fe · by cli
 - [x] (code) A CLI that needs a person to sign in is refused at spawn, with exit 126 · test/integration/spawn-sign-in.test.ts @f7c94bbd920a50 · by cli
 - [x] (code) A codex that lost the race for its own database is started again, and any other failed start says what the CLI printed · test/e2e/codex-start-race.test.ts @8a5fcc796cd5e8 · by cli

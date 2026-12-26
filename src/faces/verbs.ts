@@ -128,6 +128,9 @@ export const VerbSchemas = {
     file: z.string(),
   }),
   mcp: verb({}),
+  // One JSON value on stdin, the same one on stdout without its secrets. For the
+  // hooks umbel gives a worker's CLI. CLI only.
+  redact: verb({}),
   // The hosts a worker can run on. CLI only: a caller names a host it was
   // told about, and an unknown name is refused with the list.
   host: verb({

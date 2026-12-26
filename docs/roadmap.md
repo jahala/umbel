@@ -22,8 +22,6 @@ Umbel is ready for a first release when every line below holds.
 
 ## Waiting on something
 
-- Redaction of captures and logs (#82) waits for the shared redactor in
-  jahala/plotplot.
 - Cloud hosts, on `feat/cloud-hosts-secrets`, wait for a run on a live Cloudflare
   account.
 

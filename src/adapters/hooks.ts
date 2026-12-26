@@ -1,9 +1,29 @@
-import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { shellQuote } from '../core/confine.ts';
 import type { Env } from '../core/env.ts';
 import type { HookScripts } from '../core/providers/types.ts';
 import { stateDir } from './fs-state.ts';
+
+// ---------------------------------------------------------------------------
+// redact.sh: the way to disk for text a shell hook holds (umbel#82)
+// ---------------------------------------------------------------------------
+
+// The hooks run in a worker's environment, where no `umbel` need be on the PATH,
+// so the script names the umbel that installed it. One JSON value in, the same
+// one out without its secrets. When it fails it prints nothing, and its caller
+// then leaves the text out. The worker's directory can hold a .env and a
+// bunfig.toml, which bun reads where it starts, so it starts elsewhere.
+function redactScript(): string {
+  const compiled = Bun.main.startsWith('/$bunfs/');
+  const umbel = compiled
+    ? [process.execPath]
+    : [process.execPath, join(import.meta.dir, '..', 'main.ts')];
+  return `#!/usr/bin/env bash
+cd / && exec ${umbel.map(shellQuote).join(' ')} redact
+`;
+}
 
 // ---------------------------------------------------------------------------
 // STOP_HOOK_SCRIPT — the script installed globally
@@ -89,7 +109,8 @@ printf '%s turn-start\\n' "$(date +%s%N)" >> "$state/events/log"
 // later idle ping. mtime advance = signal; core/notification.ts classifies the
 // latest line. Of a tool's input only what is short is kept: a Write holds a file.
 // claude's permission_prompt that follows an unanswered PermissionRequest is the
-// same prompt again, saying less, so it is dropped.
+// same prompt again, saying less, so it is dropped. When the text cannot be
+// redacted the line goes in without it: the caller must still hear of the prompt.
 export const NOTIFY_HOOK_SCRIPT: string = `#!/usr/bin/env bash
 set -euo pipefail
 state="\${UMBEL_STATE:?}/sessions/\${UMBEL_SESSION_ID:?}"
@@ -101,7 +122,11 @@ if command -v jq >/dev/null 2>&1; then
       exit 0
     fi
   fi
-  printf '%s' "$payload" | jq -c '{ts: (now*1000|floor), hook_event_name: (.hook_event_name // null), notification_type: (.notification_type // null), message: (.message // null), tool_name: (.tool_name // null), tool_input: (.tool_input | if type == "object" then with_entries(select(.value | tostring | length <= 4000)) else null end)}' >> "$asked" 2>/dev/null || true
+  entry=$(printf '%s' "$payload" | jq -c '{ts: (now*1000|floor), hook_event_name: (.hook_event_name // null), notification_type: (.notification_type // null), message: (.message // null), tool_name: (.tool_name // null), tool_input: (.tool_input | if type == "object" then with_entries(select(.value | tostring | length <= 4000)) else null end)}' 2>/dev/null || true)
+  if ! kept=$(printf '%s' "$entry" | "$UMBEL_STATE/hooks/redact.sh" 2>/dev/null); then
+    kept=$(printf '%s' "$entry" | jq -c '.message = null | .tool_input = null' 2>/dev/null || true)
+  fi
+  [ -z "$kept" ] || printf '%s\\n' "$kept" >> "$asked"
 else
   printf '{"ts":%s}\\n' "$(( $(date +%s) * 1000 ))" >> "$state/events/notification"
 fi
@@ -249,9 +274,12 @@ exit "$status"
 // usage: stream.sh <transcript> <turn-end-prefix> <stop-hook> <bin> [args...]
 // The pane's tty goes non-canonical and silent first: a canonical tty on macOS
 // holds a line to 1024 bytes, and send types each prompt as one line. Each
-// line the worker prints is appended to the transcript, then shown on the
-// pane; a line opening with the turn-end prefix runs the stop hook with the
-// transcript's path, so the stop always follows the turn's last line on disk.
+// line the worker prints is redacted and appended to the transcript, then shown
+// on the pane as it came. A line that cannot be redacted is left out of the
+// transcript, and so is a text_delta: it is a piece of the answer, a secret can
+// be cut in two by it, and the turn's result carries the answer whole. When a
+// line opens with the turn-end prefix the stop hook runs with the transcript's
+// path, so the stop always follows the turn's last line on disk.
 // pipefail keeps the worker's own exit status for launch.sh to record.
 export const STREAM_WRAPPER_SCRIPT: string = `#!/usr/bin/env bash
 set -o pipefail
@@ -261,7 +289,10 @@ stop=$3
 shift 3
 stty -icanon -echo 2>/dev/null
 "$@" | while IFS= read -r line || [ -n "$line" ]; do
-  printf '%s\n' "$line" >> "$transcript"
+  case $line in
+    *'"text_delta":'*) ;;
+    *) if kept=$(printf '%s' "$line" | "$UMBEL_STATE/hooks/redact.sh"); then printf '%s\n' "$kept" >> "$transcript"; fi ;;
+  esac
   printf '%s\n' "$line"
   case $line in
     "$marker"*) jq -cn --arg p "$transcript" '{transcript_path: $p}' | "$stop" ;;
@@ -278,10 +309,14 @@ export async function ensureGlobalHooks(env: Env = {}): Promise<HookScripts> {
   await mkdir(hooksDir, { recursive: true });
   const install = async (file: string, script: string): Promise<string> => {
     const path = join(hooksDir, file);
-    await writeFile(path, script, 'utf8');
-    await chmod(path, 0o755);
+    // Renamed into place: a running worker's hook must never find half a script.
+    const tmp = `${path}.tmp.${crypto.randomUUID()}`;
+    await writeFile(tmp, script, 'utf8');
+    await chmod(tmp, 0o755);
+    await rename(tmp, path);
     return path;
   };
+  await install('redact.sh', redactScript());
   return {
     stopScriptPath: await install('stop.sh', STOP_HOOK_SCRIPT),
     notifyScriptPath: await install('notify.sh', NOTIFY_HOOK_SCRIPT),

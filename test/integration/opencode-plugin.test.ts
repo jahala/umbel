@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ensureGlobalHooks } from '../../src/adapters/hooks.ts';
 import { OpenCodeProvider } from '../../src/core/providers/opencode.ts';
+import { filesWithTheSecret, PLANTED_SECRET } from '../support/secret.ts';
 
 // The plugin umbel gives opencode, loaded from a file as opencode loads it and
 // handed the events opencode sends. It is installed for every opencode the user
@@ -26,6 +28,7 @@ beforeEach(async () => {
   plugin = await ((await import(file)) as { Plugin: () => Promise<Plugin> }).Plugin();
   put('UMBEL_STATE', root);
   put('UMBEL_SESSION_ID', 'worker');
+  await ensureGlobalHooks({ UMBEL_STATE: root });
 });
 
 afterEach(async () => {
@@ -38,9 +41,9 @@ const status = (sessionID: string | undefined, type: string) => ({
   type: 'session.status',
   properties: { sessionID, status: { type } },
 });
-const permission = (sessionID: string) => ({
+const permission = (sessionID: string, title = 'Run rm') => ({
   type: 'permission.updated',
-  properties: { sessionID, type: 'bash', title: 'Run rm' },
+  properties: { sessionID, type: 'bash', title },
 });
 
 const send = async (...events: unknown[]): Promise<void> => {
@@ -57,7 +60,7 @@ describe('the opencode plugin', () => {
       await send(status('ses_a', 'busy'), status('ses_a', 'idle'), permission('ses_a'));
       put(absent, value);
     }
-    expect(await readdir(root)).toEqual(['plugin.ts']);
+    expect((await readdir(root)).sort()).toEqual(['hooks', 'plugin.ts']);
   });
 
   test('marks the start of a turn, a question and the end of the turn', async () => {
@@ -73,6 +76,14 @@ describe('the opencode plugin', () => {
     await send(status('ses_a', 'idle'));
     expect(await written()).toContain('stop');
     expect(await readFile(join(dir(), 'session-id'), 'utf8')).toBe('ses_a');
+  });
+
+  test('records what is asked without the secrets in it', async () => {
+    await send(status('ses_a', 'busy'), permission('ses_a', `Run curl -u me:${PLANTED_SECRET}`));
+    expect(JSON.parse(await readFile(join(dir(), 'notification'), 'utf8'))).toMatchObject({
+      message: 'Run curl -u me:[REDACTED]',
+    });
+    expect(await filesWithTheSecret(root)).toEqual([]);
   });
 
   // An opencode the worker starts loads the same plugin with the same variables

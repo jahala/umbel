@@ -76,7 +76,7 @@ export function mayWrite(rules: readonly WriteRule[], path: string): boolean {
   return rules.findLast((rule) => within(path, rule.path))?.writable ?? true;
 }
 
-const shellQuote = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
+export const shellQuote = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
 
 // PURE. A script that runs its arguments under the rules, by the tool each
 // system has for it: seatbelt on a Mac, bubblewrap on Linux. undefined on any

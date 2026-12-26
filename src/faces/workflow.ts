@@ -4,6 +4,7 @@ import type { Env } from '../core/env.ts';
 import { UmbelUsageError } from '../core/errors.ts';
 import { LOCAL_HOST, resolveHost } from '../core/host.ts';
 import { generateSessionName } from '../core/id.ts';
+import { redact } from '../core/redact.ts';
 import type { WorkflowRun, WorkflowSpec, WorkflowStep } from '../core/types.ts';
 import { mapPaths } from '../core/wait.ts';
 import { parseWorkflow, type StepOutputs, substitute, topoSort } from '../core/workflow.ts';
@@ -58,7 +59,7 @@ export async function runWorkflow(opts: RunWorkflowOpts): Promise<WorkflowRunRes
   const record = async (status: WorkflowRun['status']): Promise<void> =>
     await d.fs.writeRun({ runId, status, pid: process.pid }, env);
   await record('running');
-  await writeFile(join(dir, 'workflow.yaml'), yaml, 'utf8');
+  await writeFile(join(dir, 'workflow.yaml'), redact(yaml), 'utf8');
 
   for (const wave of waves) {
     const failedStep = await runWave(wave, run);
@@ -154,7 +155,10 @@ async function runStep(step: WorkflowStep, run: Run, signal: AbortSignal): Promi
     outputs[step.run] = captured;
     const kept = join(run.dir, 'outputs', step.run);
     await mkdir(kept, { recursive: true });
-    for (const [key, text] of Object.entries(captured)) await writeFile(join(kept, key), text);
+    // The steps after this one still get the text as it is, from memory.
+    for (const [key, text] of Object.entries(captured)) {
+      await writeFile(join(kept, key), redact(text));
+    }
     done = true;
   } finally {
     await killEverywhere({ names: [name], purge: done, env, deps }).catch(() => undefined);
