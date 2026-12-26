@@ -100,7 +100,9 @@ It works alike for every provider, and it does not turn off permission prompts, 
 
 A worker is your own CLI, so it starts with what you set up for it: your instructions (`~/.claude/CLAUDE.md`, the project's `CLAUDE.md`), your memory, settings, skills, plugins and MCP servers. That is usually what you want. It is not when you test whether a text works for someone who knows nothing of you.
 
-`--clean` starts claude with none of those. The worker knows its own system prompt, the tools claude comes with and what you send it. It keeps your sign-in, and it can still open any file in its directory, a `CLAUDE.md` included, so give it a directory that holds only what it may see. Settings your organisation manages still apply.
+`--clean` starts claude with none of those, and without its connection to your browser. The worker knows its own system prompt, the tools and skills claude comes with, and what you send it.
+
+A few things still reach it. It keeps your sign-in, and claude tells every signed-in session the account's email address. In a git repository it also gets the branch, the recent commits and the git user's name. And it can open any file in its directory, a `CLAUDE.md` included. So give it an empty directory, or one that holds only what it may see. Settings your organisation manages still apply.
 
 umbel cannot promise this for the other CLIs, so they refuse it. `clean` in `status --json` says how a session was started, and `umbel -p --name N --clean` refuses (exit 2) to continue one that was started without it.
 

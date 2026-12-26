@@ -43,6 +43,9 @@ fake under `test/fixtures/`, and record a real transcript to test against.
 
 - **Flags umbel does not use.** `--bare` skips hooks. `--tmux` and `--worktree` hand
   tmux to claude. `--session-id` is not needed, because the hook names the transcript.
+- **Ready to be typed at.** The sign is the input box: a rule, a row that starts with
+  `❯`, a rule. What is in the box varies. A home with no history gets no
+  `Try "…"` there, and a sign that needed it cost every spawn its full 30 seconds.
 - **Trust dialog.** No permission flag covers it, and it defaults to "No, exit",
   which ends the worker. Answering the dialog is the only defence.
 - **Swallowed Enter.** At 700 characters, 3 of 10 sends lost the submitting Enter
@@ -74,6 +77,21 @@ fake under `test/fixtures/`, and record a real transcript to test against.
   `USER`, it opens as usual and refuses the first prompt. The refusal is an assistant
   entry with `isApiErrorMessage` and `error: "authentication_failed"`, 0.1 s after the
   prompt; the idle notification follows a minute later and says nothing of it (#204).
+- **A clean worker.** `--setting-sources ''` leaves out the user, project and local
+  settings, with the `CLAUDE.md` files, rules, skills, agents, commands and plugins that
+  come with them. `--strict-mcp-config` leaves out the MCP servers,
+  `autoMemoryEnabled: false` the memory, and `--no-chrome` the person's browser, which
+  `claudeInChromeDefaultEnabled` in `~/.claude.json` would connect. Seen by planting a marker in each of those
+  places in an empty home and reading what claude sent to a local model: every marker
+  without the flags, none with them. `test/smoke/claude/clean.smoke.ts` repeats it. A
+  signed-in worker still gets the account's email address, and in a repository the git
+  state with the git user's name. No switch for the address was found.
+- **Old conversations.** About ten minutes after a first prompt claude deletes
+  conversations older than `cleanupPeriodDays`, 30 when no setting names it. A clean
+  worker does not read the person's own number. In empty homes with one old conversation
+  each, plain claude deleted it, and claude with `--setting-sources ''` kept it and logged
+  `Skipping retention cleanup`. That guard is claude's own, so umbel also sets the
+  number to 36,500 for a clean worker. The clean-up then runs, and kept it too.
 - **Other endpoints** (DeepSeek, OpenRouter, a local proxy) are an environment
   setting, not a provider: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and
   `ANTHROPIC_MODEL`. An inherited `ANTHROPIC_API_KEY` is dropped when a token is

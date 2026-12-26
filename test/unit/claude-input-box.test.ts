@@ -61,3 +61,22 @@ describe('claude — is the prompt still in the input box?', () => {
     expect(ClaudeProvider.busyMatch?.test(HELD)).toBe(false);
   });
 });
+
+describe('claude — is it ready to be typed at?', () => {
+  const box = (text: string): string =>
+    `${RULE}\n❯ ${text}\n${RULE}\n  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents\n`;
+  const ready = (screen: string): boolean => ClaudeProvider.readyMatch?.test(screen) === true;
+
+  test('an empty box counts, as in a home where claude has no suggestion to make', () => {
+    expect(ready(` ▐▛███▛█   Claude Code v2.1.358\n\n\n${box('')}`)).toBe(true);
+  });
+
+  test('so does a box with a suggestion in it', () => {
+    expect(ready(box('Try "fix lint errors"'))).toBe(true);
+  });
+
+  test('a first-start question has a rule and a ❯ but no box', () => {
+    const trust = `${RULE}\n Trust this folder?\n\n ❯ No, exit\n   Yes, I trust this folder\n\n enter to confirm · esc to cancel\n`;
+    expect(ready(trust)).toBe(false);
+  });
+});

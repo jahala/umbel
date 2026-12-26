@@ -53,8 +53,9 @@ understood yet.
 - Wait for the event, with a limit. Never sleep for a guessed time.
 
 Run the smoke suite after a change to hooks, launch arguments, typing or transcript
-reading, and when a CLI's version moves. CI never runs it: it spends a real
-subscription.
+reading, and when a CLI's version moves. CI never runs it: most of it spends a real
+subscription. A test that only asks what a CLI sends can give it a model of its own, a
+server in the test, as `test/smoke/claude/clean.smoke.ts` does.
 
 ## Review and merge
 

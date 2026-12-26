@@ -465,8 +465,9 @@ write_turn() {
   fire_hook
 }
 
-# The main-UI line claude's readyMatch waits for.
-echo "? for shortcuts (fake-claude ready)"
+# The empty input box claude's readyMatch waits for.
+RULE='────────────────────────────────────────'
+printf '%s\n❯ \n%s\n  ? for shortcuts (fake-claude ready)\n' "$RULE" "$RULE"
 
 # Read prompts from stdin in a loop; write a turn per line; exit on /exit or EOF
 while IFS= read -r line || [[ -n "${line:-}" ]]; do
@@ -480,7 +481,7 @@ while IFS= read -r line || [[ -n "${line:-}" ]]; do
   # The prompt stays in the input box, drawn between two rules as 2.1.358 draws
   # it, until an Enter past the ignored ones takes it.
   while [[ "$HOLD_ENTERS" -gt 0 ]]; do
-    printf '────────────────────\n❯ %s\n────────────────────\n  ⏵⏵ auto mode on\n' "$line"
+    printf '%s\n❯ %s\n%s\n  ⏵⏵ auto mode on\n' "$RULE" "$line" "$RULE"
     HOLD_ENTERS=$((HOLD_ENTERS - 1))
     IFS= read -r _
   done
@@ -503,7 +504,7 @@ while IFS= read -r line || [[ -n "${line:-}" ]]; do
     continue
   fi
   if [[ "${FAKE_CLAUDE_NO_TURN_START:-}" == "1" ]]; then
-    printf '✶ Infusing…\n────────────────────\n❯ \n────────────────────\n  ⏵⏵ auto mode on · esc to interrupt\n'
+    printf '✶ Infusing…\n%s\n❯ \n%s\n  ⏵⏵ auto mode on · esc to interrupt\n' "$RULE" "$RULE"
   else
     fire_turn_start
   fi
