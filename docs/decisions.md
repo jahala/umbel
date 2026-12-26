@@ -126,3 +126,15 @@ each tool does its own and proves it on the contract's table of cases.
 0.1.0, byte for byte, on 356 texts (17.5 MB of this repository and of real transcripts),
 once the one rule newer than that release was set aside. A pattern changes here only with
 a row in the shared table.
+
+## D-18 · umbel processes take turns through files, and a kill leaves nothing running (26 December 2026)
+
+Two sends at once reached a worker as one prompt, and a kill could not stop a spawn that
+had no worker yet. With no daemon there is nobody to ask, so what only one process may do
+is a claim: a file that names the process, taken by a hard link, free again when that
+process is gone or ten minutes have passed. A second send waits up to 30 seconds and then
+says so.
+
+A kill also ends the commands the worker left in the background. The caller takes the
+worktree for quiet once the worker is gone, and a build that goes on writing to it breaks
+that. A server that is to outlive its worker has to be started by the caller.
