@@ -25,11 +25,11 @@ The plugin is one file, `$XDG_CONFIG_HOME/opencode/plugin/opencode-stop.ts`, whi
 The fake grows the `models` verb. `test/fixtures/fake-opencode.sh models` prints a fixed list, so integration and e2e tests exercise the check without the real binary; the smoke suite is not touched.
 
 ## Tests
-- [x] (code) Two spawns from two state roots, over a commented `opencode.jsonc` and over one that does not parse, leave the file byte-identical with its mtime unmoved, and share one plugin file; another version of the plugin is replaced; with no config, none is created · test/integration/opencode-config-untouched.test.ts @f19384730a2c33 · by cli
-- [x] (code) The plugin umbel ships, run as opencode runs it, marks a turn's start, a permission prompt and the turn's end, acts only for the first session it saw, and writes nothing for an opencode the user runs · test/integration/opencode-plugin.test.ts @79c5bca4c9c32b · by cli
+- [x] (code) Two spawns from two state roots, over a commented `opencode.jsonc` and over one that does not parse, leave the file byte-identical with its mtime unmoved, and share one plugin file; another version of the plugin is replaced; with no config, none is created · test/integration/opencode-config-untouched.test.ts @f193847d824423 · by cli
+- [x] (code) The plugin umbel ships, run as opencode runs it, marks a turn's start, a permission prompt and the turn's end, acts only for the first session it saw, and writes nothing for an opencode the user runs · test/integration/opencode-plugin.test.ts @79c5bcaa18a2f5 · by cli
 - [x] (code) `spawn` with the opencode provider and a model consults `opencode models` before launching; a model not listed rejects with `ModelUnknownError` naming the model and the ids that exist, with no session created; a listed model launches with `-m` · test/integration/opencode-model-check.test.ts @7b000b7262a4ba · by cli
 - [x] (code) docs/cli-reference.md and the `umbel_help` providers topic say umbel never reads or writes `opencode.jsonc`, and that an unlisted model refuses the spawn with exit 2 · test/unit/opencode-config-doc.test.ts @fb2517d287e1c8 · by cli
-- [x] (code) Through the CLI with the fake opencode binary, a commented config survives a spawn byte for byte, an unlisted model exits 2 with no session, and a listed one spawns · test/e2e/opencode-config.test.ts @fc28a85dd07929 · by cli
+- [x] (code) Through the CLI with the fake opencode binary, a commented config survives a spawn byte for byte, an unlisted model exits 2 with no session, and a listed one spawns · test/e2e/opencode-config.test.ts @fc28a85cde9e27 · by cli
 
 #umbel
 

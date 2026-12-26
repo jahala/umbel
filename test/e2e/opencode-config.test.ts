@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
-import { PLUGIN_SOURCE } from '../../src/core/providers/opencode-plugin.ts';
+import plugin from '../../src/core/providers/opencode-plugin.js' with { type: 'text' };
 import { hasSession } from '../support/tmux.ts';
 
 const RUN_ID = randomBytes(4).toString('hex');
@@ -105,7 +105,7 @@ describe('umbel spawn --provider opencode', () => {
     expect(ls.stdout).not.toContain(name);
     expect((await readFile(cfgPath)).equals(before)).toBe(true);
     // The plugin is there first, and stays: another worker may be using it.
-    expect(await readFile(pluginPath, 'utf8')).toBe(PLUGIN_SOURCE);
+    expect(await readFile(pluginPath, 'utf8')).toBe(plugin);
   });
 
   test('a model opencode lists spawns the worker', async () => {
@@ -120,7 +120,7 @@ describe('umbel spawn --provider opencode', () => {
     const ls = await runCli(['ls'], env);
     expect(ls.stdout).toContain(name);
     expect(await readFile(cfgPath, 'utf8')).toBe(CONFIG);
-    expect(await readFile(pluginPath, 'utf8')).toBe(PLUGIN_SOURCE);
+    expect(await readFile(pluginPath, 'utf8')).toBe(plugin);
   });
 
   // opencode installs a new plugin's dependencies the first time it runs. Its

@@ -44,7 +44,6 @@ sleep_ms() {
 }
 
 DELAY="${FAKE_OPENCODE_DELAY:-0}"
-SESSION_ID="${UMBEL_SESSION_ID:-fake-opencode-session}"
 FAKE_SESSION_ID="ses_fake123"
 
 # `opencode export <sessionID>` prints the transcript the worker recorded.
@@ -141,7 +140,6 @@ OPEN_EXPORT='{"info":{"id":"ses_fake123"},"messages":[{"info":{"id":"m1","role":
 FINAL_EXPORT='{"info":{"id":"ses_fake123"},"messages":[{"info":{"id":"m1","role":"user","time":{"created":1}},"parts":[{"type":"text","text":"a prompt"}]},{"info":{"id":"m2","role":"assistant","finish":"stop","time":{"created":2,"completed":4},"modelID":"opencode/big-pickle","tokens":{"input":10,"output":7}},"parts":[{"type":"step-start"},{"type":"text","text":"the final report"},{"type":"step-finish"}]}]}'
 
 process_turn() {
-  local prompt="$1"
   fire_turn_start
   if [[ -n "${FAKE_OPENCODE_FAILED_TURN:-}" ]]; then
     write_export "$(<"${FAKE_OPENCODE_FAILED_TURN}")"
@@ -173,5 +171,5 @@ while IFS= read -r line || [[ -n "${line:-}" ]]; do
     SWALLOW_FIRST_INPUT=$((SWALLOW_FIRST_INPUT - 1))
     continue
   fi
-  process_turn "${line:-}"
+  process_turn
 done

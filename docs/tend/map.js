@@ -536,7 +536,7 @@ window.tendMap = {
           "evidence": "test/integration/opencode-config-untouched.test.ts",
           "reads": [],
           "state": "pass",
-          "stamp": "f19384730a2c33",
+          "stamp": "f193847d824423",
           "principal": "cli"
         },
         {
@@ -547,7 +547,7 @@ window.tendMap = {
           "evidence": "test/integration/opencode-plugin.test.ts",
           "reads": [],
           "state": "pass",
-          "stamp": "79c5bca4c9c32b",
+          "stamp": "79c5bcaa18a2f5",
           "principal": "cli"
         },
         {
@@ -580,7 +580,7 @@ window.tendMap = {
           "evidence": "test/e2e/opencode-config.test.ts",
           "reads": [],
           "state": "pass",
-          "stamp": "fc28a85dd07929",
+          "stamp": "fc28a85cde9e27",
           "principal": "cli"
         }
       ],
@@ -1831,7 +1831,7 @@ window.tendMap = {
           "evidence": "test/integration/status.test.ts",
           "reads": [],
           "state": "pass",
-          "stamp": "0987e510b32e9e",
+          "stamp": "0987e51ad464fa",
           "principal": "cli"
         },
         {

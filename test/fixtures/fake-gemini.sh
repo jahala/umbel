@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016 # The $names in single quotes are jq's.
 # Fake `gemini`, in the shape recorded from 0.46.0 (test/fixtures/gemini). It shows
 # the input box, writes gemini's session records, and runs the hooks named in the
 # settings file GEMINI_CLI_SYSTEM_DEFAULTS_PATH points at. Like the real one, it
