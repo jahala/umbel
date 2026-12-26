@@ -50,7 +50,7 @@ Every verb answers `umbel <verb> --help` with its own page. The sections below a
 Create a named tmux session running a provider CLI interactively. The session is registered in `~/.umbel/sessions/<name>/meta.json` and appears in tmux as `umbel-<name>`.
 
 ```
-umbel spawn [--name NAME] [--cwd PATH] [--provider PROVIDER] [--model MODEL] [--unattended] [--read-only] [flags...]
+umbel spawn [--name NAME] [--cwd PATH] [--provider PROVIDER] [--model MODEL] [--unattended] [--read-only] [--clean] [flags...]
 ```
 
 **Flags**
@@ -65,6 +65,7 @@ umbel spawn [--name NAME] [--cwd PATH] [--provider PROVIDER] [--model MODEL] [--
 | `--permission-mode MODE` | unset | A specific permission posture. Claude takes any of its modes (`default`, `acceptEdits`, `bypassPermissions`, `plan`), codex takes `bypassPermissions`, and the others refuse it (exit 2). When nobody is watching, use `--unattended`. An explicit mode wins over it. |
 | `--unattended` | off | Nobody is there to answer: the provider raises no prompt. It maps to claude `permissions.defaultMode=bypassPermissions`, codex `--dangerously-bypass-approvals-and-sandbox`, gemini `--approval-mode yolo`, opencode `--auto` and agy `--dangerously-skip-permissions`. What keeps such a worker safe is around it: a disposable worktree, and a check on its work before it leaves. |
 | `--read-only` | off | The operating system refuses the worker's writes, except in its scratch directory, temporary directories and the places CLIs keep their own state. See [Read-only workers](#read-only-workers). |
+| `--clean` | off | Start the worker without your own setup. **Claude only**: any other provider refuses it (exit 2). See [Clean workers](#clean-workers). |
 | `--env KEY=VALUE`, `--env KEY` | — | Give the worker a variable (repeatable). `KEY=VALUE` sets it; a bare `KEY` passes umbel's own `$KEY` by name, which keeps a secret's value off every command line. Wins over what the worker inherits (see [Worker environment](#worker-environment)). Not persisted to `meta.json`. |
 | `--host HOST` | `local` | Run the worker on a host added with [`umbel host add`](#host). Every later verb follows the session there. A host takes `--env KEY` only; `--env KEY=VALUE` is refused (exit 2), since the value could only reach the host on a command line. |
 | `--json` | off | Print `{session}` as one JSON object: the session as `meta.json` records it, on the host it runs on. |
@@ -94,6 +95,16 @@ An opencode worker is launched with `OPENCODE_DISABLE_AUTOUPDATE=1`. opencode's 
 Everything else is closed, your other projects included. Two things are outside it. A new file directly in the home directory can still be made, because CLIs replace their settings there. And only writes to disk are refused, so the worker can still push a branch or call an API with the credentials it finds.
 
 It works alike for every provider, and it does not turn off permission prompts, so add `--unattended` when nobody is watching. `spawn` refuses (exit 1) when it cannot keep the promise: a directory that holds your home directory, and a system without the tool. A Mac has the tool. Linux needs [bubblewrap](https://github.com/containers/bubblewrap), and Ubuntu 24.04 also has to allow it user namespaces. `umbel -p --name N --read-only` refuses (exit 2) to continue a session that was started without it.
+
+#### Clean workers
+
+A worker is your own CLI, so it starts with what you set up for it: your instructions (`~/.claude/CLAUDE.md`, the project's `CLAUDE.md`), your memory, settings, skills, plugins and MCP servers. That is usually what you want. It is not when you test whether a text works for someone who knows nothing of you.
+
+`--clean` starts claude with none of those, and without its connection to your browser. The worker knows its own system prompt, the tools and skills claude comes with, and what you send it.
+
+A few things still reach it. It keeps your sign-in, and claude tells every signed-in session the account's email address. In a git repository it also gets the branch, the recent commits and the git user's name. And it can open any file in its directory, a `CLAUDE.md` included. So give it an empty directory, or one that holds only what it may see. Settings your organisation manages still apply.
+
+umbel cannot promise this for the other CLIs, so they refuse it. `clean` in `status --json` says how a session was started, and `umbel -p --name N --clean` refuses (exit 2) to continue one that was started without it.
 
 **Examples**
 
@@ -802,7 +813,7 @@ If `PROMPT` is omitted and stdin is not a TTY, the prompt is read from stdin.
 | `--cwd PATH` | `$PWD` | Working directory. |
 | `--provider claude\|codex\|gemini\|opencode\|agy` | `claude` | Which CLI to launch. Unknown values → exit 2 with a message listing valid providers. |
 | `--model MODEL` | provider default | Free-form model string passed to the provider. Each provider validates its own model names at launch time. For `opencode`, a model `opencode models` does not list is refused (exit 2) before a worker exists. |
-| `--allowed-tools`, `--permission-mode`, `--unattended`, `--read-only`, `--host` | — | As for [`spawn`](#spawn). |
+| `--allowed-tools`, `--permission-mode`, `--unattended`, `--read-only`, `--clean`, `--host` | — | As for [`spawn`](#spawn). |
 | `--env KEY=VALUE`, `--env KEY` | — | Give the worker a variable (repeatable), as for [`spawn`](#worker-environment). |
 | `--output-format text\|json` | `text` | `json` emits `{"text": "...", "sessionName": "..."}`. |
 | `--timeout DURATION` | unset (30m default from wait layer) | Maximum wait time. Exit 124 on expiry. |

@@ -48,6 +48,8 @@ export const SessionSchema = z.object({
   // The one directory a read-only worker is given to write in (umbel#92), or null
   // for a worker that may write anywhere.
   scratch: z.string().nullable().default(null),
+  // Started without the person's own instructions, memory and tools (umbel#210).
+  clean: z.boolean().default(false),
   // The events file the worker's hooks touch when a submitted prompt starts a
   // turn, as launched (umbel#116, #121). send checks the signal the worker was
   // spawned with: one spawned by an older umbel has no such hook, and checking
@@ -131,6 +133,8 @@ export const WorkerSpecSchema = z
     unattended: z.boolean().optional(),
     // The operating system refuses the worker's writes to the repository.
     readOnly: z.boolean().optional(),
+    // Without the person's own instructions, memory and tools.
+    clean: z.boolean().optional(),
     // Per-worker environment overrides, merged over the inherited environment.
     // Values may be literals or {fromEnv} references (resolved at spawn time).
     env: z.record(z.string(), EnvValueSchema).optional(),

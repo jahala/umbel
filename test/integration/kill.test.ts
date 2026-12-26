@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { killSession, newSession } from '../../src/adapters/tmux.ts';
 import { kill } from '../../src/operations/kill.ts';
 import { spawn } from '../../src/operations/spawn.ts';
+import { CLAUDE_BOX } from '../support/claude-screen.ts';
 import { hasSession } from '../support/tmux.ts';
 
 // ---------------------------------------------------------------------------
@@ -191,7 +192,7 @@ describe('kill — a worker that ignores signals', () => {
       const pidFile = join(tmpDir, 'pid');
       await writeFile(
         bin,
-        `#!/usr/bin/env bash\ntrap '' ${signals}\necho $$ > '${pidFile}'\necho '? for shortcuts'\nwhile :; do sleep 0.2; done\n`,
+        `#!/usr/bin/env bash\ntrap '' ${signals}\necho $$ > '${pidFile}'\necho '${CLAUDE_BOX}'\nwhile :; do sleep 0.2; done\n`,
       );
       await chmod(bin, 0o755);
       const { session } = await spawn({ cwd: tmpDir, bin, env });

@@ -82,6 +82,22 @@ describe('p-mode', () => {
     }
   });
 
+  test('--clean refuses to continue a session that was started without it', async () => {
+    const env = await setup();
+    const cwd = import.meta.dir;
+    const usual = sessionName('usual');
+    const clean = sessionName('clean');
+    CREATED.push(usual, clean);
+    await runP(makeOpts(env, cwd, { name: usual }));
+    await expect(runP(makeOpts(env, cwd, { name: usual, clean: true }))).rejects.toThrow(
+      /not clean/,
+    );
+    for (const prompt of ['first', 'second']) {
+      const { text } = await runP(makeOpts(env, cwd, { name: clean, clean: true, prompt }));
+      expect(text).toContain(`Response to: ${prompt}`);
+    }
+  });
+
   test('one-shot anonymous: returns response and kills session', async () => {
     const env = await setup();
     const opts = makeOpts(env, tmpDir, { prompt: 'hi' });

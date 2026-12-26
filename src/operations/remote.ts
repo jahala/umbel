@@ -212,6 +212,7 @@ export async function spawnOn(host: Host, opts: SpawnOpts): Promise<SpawnResult>
     ...(opts.permissionMode !== undefined ? [`--permission-mode=${opts.permissionMode}`] : []),
     ...(opts.unattended === true ? ['--unattended'] : []),
     ...(opts.readOnly === true ? ['--read-only'] : []),
+    ...(opts.clean === true ? ['--clean'] : []),
     ...envFlags(opts.workerEnv, host),
   ];
   const result = await call(d, host, ['spawn', ...flags], SpawnAnswer, {

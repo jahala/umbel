@@ -40,21 +40,21 @@ import { waitPayload } from './wait-report.ts';
 // budget is in test/integration/garden.test.ts. The rest is behind umbel_help.
 export const SERVER_INSTRUCTIONS = `umbel runs other agent CLIs (claude, codex, gemini, opencode, agy) as workers in tmux.
 
-USE umbel for a worker that lives across turns, for another provider than yourself, or for parallel workers in their own worktrees. USE your host's subagent for one-shot research.
+USE umbel for a worker that lives across turns, another provider, or parallel workers in their own worktrees. USE your host's subagent for one-shot research.
 
 Lifecycle: spawn, send, wait, read, then repeat or kill. umbel_send does NOT wait: pair it with umbel_wait. umbel_help has examples, providers and workflows.`;
 
 export const TOOL_DESCRIPTIONS = {
   umbel_spawn:
-    'Start a worker in `cwd`. `unattended`: no permission prompts. `readOnly`: writes only to scratch. Pass a secret in `env` as {fromEnv: NAME}. `host`: see umbel_help.',
+    'Start a worker in `cwd`. `unattended`: no permission prompts. `readOnly`: writes only to scratch. `clean`: no personal setup (claude). Pass a secret in `env` as {fromEnv: NAME}. `host`: see umbel_help.',
   umbel_send:
     'Send a prompt. Returns sinceMtime, to pass to umbel_wait. An error means no turn started.',
   umbel_wait:
-    "Wait for the turn to end, then branch on `reason`. input: it asks something; answer with umbel_send and wait again, but if it keeps asking, look before you answer. dead: it failed. Times: '10m'.",
+    "Wait for the turn to end, then branch on `reason`. input: it asks something. Answer with umbel_send and wait again; if it keeps asking, look first. dead: it failed. Times: '10m'.",
   umbel_status:
     'One worker, or all live ones: state, needsInput, model, workspace changes, running commands. `all` adds dead ones.',
   umbel_read:
-    'See a worker. view: answer (its last reply, cut when long unless `full`), actions (digest: tools, files, errors), diff (between turns), screen (last `lines` of the pane; never parse it), log (events).',
+    'See a worker. view: answer (its last reply, cut when long unless `full`), actions (tools, files, errors), diff (between turns), screen (last `lines`; never parse it), log (events).',
   umbel_kill:
     'End workers by `names`, or live ones by `prefix`/`repo`. `dryRun` only lists; `purge` also deletes records.',
   umbel_help: 'Reference by topic.',

@@ -268,9 +268,12 @@ const EXTERNAL_IMPORTS = [
   '  Enter to confirm · Esc to cancel',
 ].join('\n');
 
-const CLAUDE_MAIN_UI = ['❯ Try "fix lint errors"', '  ⏵⏵ auto mode on (shift+tab to cycle)'].join(
-  '\n',
-);
+const CLAUDE_MAIN_UI = [
+  '─'.repeat(80),
+  '❯ Try "fix lint errors"',
+  '─'.repeat(80),
+  '  ⏵⏵ auto mode on (shift+tab to cycle)',
+].join('\n');
 
 function claudeDismiss(panes: string[]): Promise<string[][]> {
   const { sent, tmux } = makeFakeTmux(panes);

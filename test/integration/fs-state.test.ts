@@ -43,6 +43,7 @@ function makeSession(name: string): Session {
     baseHead: null,
     baseUrl: null,
     scratch: null,
+    clean: false,
   };
 }
 

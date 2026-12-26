@@ -26,9 +26,10 @@ docs/architecture.md, "A worker's life" and "What is on disk".
 - [x] (code) A CLI that needs a person to sign in is refused at spawn, with exit 126 · test/integration/spawn-sign-in.test.ts @f7c94bbd920a50 · by cli
 - [x] (code) A codex that lost the race for its own database is started again, and any other failed start says what the CLI printed · test/e2e/codex-start-race.test.ts @8a5fcc796cd5e8 · by cli
 - [x] (code) A spawn that is killed halfway leaves a worker that `ls` shows as starting and `kill` ends · test/e2e/spawn-interrupted.test.ts @f1de51c19fb070 · by cli
+- [x] (code) `--clean` starts claude without the person's own setup, says so on the record, and is refused for a CLI umbel cannot promise it for · test/integration/clean.test.ts @e7a42899c6a582 · by cli
 - [x] (code) `status` says whether a worker is busy, idle, asking or dead · test/integration/status.test.ts @0987e510b32e9e · by cli
 - [x] (code) `kill` ends workers by name, by prefix or by repository, and ending one twice is no error · test/integration/kill-many.test.ts @7e7c8494901b16 · by cli
-- [x] (code) A worker that ignores the hangup, and the request to end, is gone when `kill` returns · test/integration/kill.test.ts @a3a542f6f24146 · by cli
+- [x] (code) A worker that ignores the hangup, and the request to end, is gone when `kill` returns · test/integration/kill.test.ts @a3a542f9939f12 · by cli
 - [x] (code) `prune` clears finished workflow runs, and old codex transcripts only when asked, going on past one codex will not delete · test/integration/prune-stores.test.ts @f54e384ebc69c6 · by cli
 
 ## Needs #provider-contract

@@ -21,6 +21,7 @@ export interface PModeOpts {
   permissionMode?: string;
   unattended?: boolean;
   readOnly?: boolean;
+  clean?: boolean;
   workerEnv?: Record<string, EnvValue>;
   host?: string;
   timeoutMs?: number;
@@ -47,7 +48,7 @@ export async function runP(opts: PModeOpts): Promise<PModeResult> {
   const anonymous = wanted === undefined;
 
   if (opts.resume !== undefined || (!anonymous && (await exists(name, env, deps)))) {
-    if (opts.readOnly === true) await assertReadOnly(name, env, deps);
+    await assertStartedAs(name, opts, env, deps);
   } else {
     const host = resolveHost(opts.host, await d.hostState.readHosts(env));
     await spawnOn(host, {
@@ -61,6 +62,7 @@ export async function runP(opts: PModeOpts): Promise<PModeResult> {
       permissionMode: opts.permissionMode,
       unattended: opts.unattended,
       readOnly: opts.readOnly,
+      clean: opts.clean,
       workerEnv: opts.workerEnv,
       bin: opts.bin,
       deps,
@@ -82,15 +84,27 @@ export async function runP(opts: PModeOpts): Promise<PModeResult> {
   }
 }
 
-// --read-only is a promise about the worker that answers, and one started without
-// it was never held to it.
-async function assertReadOnly(name: string, env: Env, deps?: Partial<Deps>): Promise<void> {
+// --read-only and --clean are promises about the worker that answers, and one
+// started without them was never held to them.
+async function assertStartedAs(
+  name: string,
+  wanted: Pick<PModeOpts, 'readOnly' | 'clean'>,
+  env: Env,
+  deps?: Partial<Deps>,
+): Promise<void> {
+  if (wanted.readOnly !== true && wanted.clean !== true) return;
   const verbs = await verbsFor(name, env, deps);
   const [entry] = await verbs.status({ name, env, deps });
-  if (typeof entry?.scratch === 'string') return;
-  throw new UmbelUsageError(
-    `Session ${name} is not read-only: it was started without --read-only. Use another name.`,
-  );
+  if (wanted.readOnly === true && typeof entry?.scratch !== 'string') {
+    throw new UmbelUsageError(
+      `Session ${name} is not read-only: it was started without --read-only. Use another name.`,
+    );
+  }
+  if (wanted.clean === true && entry?.clean !== true) {
+    throw new UmbelUsageError(
+      `Session ${name} is not clean: it was started without --clean. Use another name.`,
+    );
+  }
 }
 
 async function exists(name: string, env: Env, deps?: Partial<Deps>): Promise<boolean> {

@@ -98,6 +98,11 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
           'The system refuses every write but to $UMBEL_SCRATCH, temp files and CLI state.',
       },
       {
+        field: 'clean',
+        description:
+          'Without your instructions, memory, settings, skills, plugins and MCP servers, which a worker loads otherwise. Claude only.',
+      },
+      {
         field: 'env',
         arg: 'KEY[=VALUE]',
         description: 'Worker variable, repeatable. A bare KEY passes yours by name.',

@@ -33,6 +33,8 @@ export interface SpawnOpts {
   unattended?: boolean;
   // Refuse the worker's writes, but for its scratch directory (umbel#92).
   readOnly?: boolean;
+  // Load none of the person's own instructions, memory and tools (umbel#210).
+  clean?: boolean;
   anonymous?: boolean;
   // The binary to run in place of the provider's own; tests pass a fake CLI.
   bin?: string;
@@ -100,6 +102,7 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
     allowedTools: opts.allowedTools,
     permissionMode: opts.permissionMode,
     unattended: opts.unattended,
+    clean: opts.clean,
   });
   const bin = opts.bin ?? launch.bin;
   const sessionDir = d.fs.sessionDir(name, env);
@@ -174,6 +177,7 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
     baseHead,
     baseUrl: workerEnv.ANTHROPIC_BASE_URL ?? null,
     scratch,
+    clean: opts.clean,
     turnStartEvent: provider.turnStartEvent,
   });
   await refuseRunning(d, name, env);
@@ -246,6 +250,11 @@ function checkLaunchOptions(provider: AgentProvider, opts: SpawnOpts): void {
   }
   if (opts.unattended === true && !provider.supportsUnattended) {
     throw new UnattendedUnsupportedError(provider.name);
+  }
+  if (opts.clean === true && !provider.supportsClean) {
+    throw new UmbelUsageError(
+      `--clean is not supported by provider '${provider.name}'. Only 'claude' supports it.`,
+    );
   }
 }
 

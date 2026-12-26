@@ -59,6 +59,9 @@ export const VerbSchemas = {
     // The operating system refuses the worker's writes, but for its scratch
     // directory. Refused at spawn where it cannot be held to that.
     readOnly: z.boolean().optional(),
+    // Without the person's own instructions, memory and tools. Refused at spawn for
+    // a provider umbel cannot promise it for.
+    clean: z.boolean().optional(),
     // Per-worker environment overrides, merged over what the worker inherits.
     // Values may be literals or {fromEnv} references (resolved at spawn time).
     env: z.record(z.string(), EnvValueSchema).optional(),

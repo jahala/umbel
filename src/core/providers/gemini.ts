@@ -64,6 +64,7 @@ export const GeminiProvider: AgentProvider = {
   name: 'gemini',
   supportsUnattended: true,
   supportsAllowedTools: false,
+  supportsClean: false,
   permissionModes: [],
   inheritEnv: ['GEMINI_API_KEY', 'GEMINI_MODEL', 'GOOGLE_*'],
 

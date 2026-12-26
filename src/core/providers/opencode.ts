@@ -9,6 +9,7 @@ export const OpenCodeProvider: AgentProvider = {
   name: 'opencode',
   supportsUnattended: true,
   supportsAllowedTools: false,
+  supportsClean: false,
   permissionModes: [],
   inheritEnv: ['OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG_CONTENT'],
 

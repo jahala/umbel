@@ -4,6 +4,12 @@ import type { LaunchOptions } from './types.ts';
 // claude provider composes it into its launch spec, and core may not import
 // from adapters (umbel#151).
 
+// What a clean worker is told beside the settings it does not read. claude deletes
+// conversations older than cleanupPeriodDays, 30 unless a setting says otherwise,
+// and the person's own answer is in the settings left out. 2.1.358 skips the
+// deleting by itself in that case. This says so for any claude.
+const CLEAN_SETTINGS = { autoMemoryEnabled: false, cleanupPeriodDays: 36_500 };
+
 export function claudeSettings(opts: LaunchOptions): string {
   const { hooks } = opts;
   const run = (command: string, matcher?: string): Record<string, unknown> => ({
@@ -24,6 +30,7 @@ export function claudeSettings(opts: LaunchOptions): string {
     .filter(Boolean);
 
   return JSON.stringify({
+    ...(opts.clean === true ? CLEAN_SETTINGS : {}),
     hooks: {
       Stop: [run(hooks.stopScriptPath, '')],
       // Binds the worker's own session id before the first turn, so a CLI the

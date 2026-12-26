@@ -40,6 +40,7 @@ export const ClaudeProvider: AgentProvider = {
   name: 'claude',
   supportsUnattended: true,
   supportsAllowedTools: true,
+  supportsClean: true,
   permissionModes: 'any',
   inheritEnv: [
     'ANTHROPIC_*',
@@ -97,7 +98,9 @@ export const ClaudeProvider: AgentProvider = {
     // conservative answer, and the worker proceeds either way.
     { match: /❯\s*No, disable external imports/, keys: ['Enter'] },
   ],
-  readyMatch: /Try |for shortcuts|│/,
+  // The input box, whatever is in it. The words in and under it come and go: a
+  // home with no history gets no `Try "…"`, and the footer names the mode.
+  readyMatch: /^─{10,}.*\n❯(?:.*\n){1,4}?─{10,}/m,
   // With no credentials, 2.1.276 opens on its first-run setup (a theme picker)
   // and then its login menu; either means a person must run claude once here.
   signInMatch:
@@ -115,6 +118,12 @@ export const ClaudeProvider: AgentProvider = {
 
   buildLaunch(opts): ProviderLaunchSpec {
     const args = ['--settings', claudeSettings(opts)];
+    // No user, project or local settings, which takes their CLAUDE.md files, skills
+    // and plugins along, no MCP server but one named on this line, and no hold of the
+    // person's browser, which a switch outside those settings gives. The hooks in
+    // --settings still run, which --bare and --safe-mode would stop.
+    if (opts.clean === true)
+      args.push('--setting-sources', '', '--strict-mcp-config', '--no-chrome');
     if (opts.model !== undefined) {
       args.push('--model', opts.model);
     }

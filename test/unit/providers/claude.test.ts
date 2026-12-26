@@ -58,6 +58,34 @@ describe('ClaudeProvider.buildLaunch', () => {
     expect(settingsJson).toContain('Bash');
   });
 
+  // Read by claude 2.1.358 as: no user, project or local settings, so none of their
+  // CLAUDE.md files, skills and plugins either, and no MCP servers.
+  test('clean loads nothing of the person, and keeps umbel hooks', () => {
+    const { args } = ClaudeProvider.buildLaunch(launchOptions({ clean: true }));
+    expect(args[args.indexOf('--setting-sources') + 1]).toBe('');
+    expect(args).toContain('--strict-mcp-config');
+    expect(args).toContain('--no-chrome');
+    const settings = JSON.parse(args[args.indexOf('--settings') + 1] ?? '');
+    expect(settings.autoMemoryEnabled).toBe(false);
+    expect(settings.hooks.Stop).toHaveLength(1);
+  });
+
+  // claude deletes conversations older than its cleanupPeriodDays, 30 unless a
+  // setting says otherwise. The person's own setting is one of those left out.
+  test('clean never lets claude delete the old conversations of the person', () => {
+    const { args } = ClaudeProvider.buildLaunch(launchOptions({ clean: true }));
+    const settings = JSON.parse(args[args.indexOf('--settings') + 1] ?? '');
+    expect(settings.cleanupPeriodDays).toBe(36_500);
+  });
+
+  test('without clean, claude reads its settings as it always does', () => {
+    const { args } = ClaudeProvider.buildLaunch(launchOptions());
+    expect(args).not.toContain('--setting-sources');
+    expect(args).not.toContain('--strict-mcp-config');
+    expect(args).not.toContain('--no-chrome');
+    expect(args.join(' ')).not.toMatch(/autoMemoryEnabled|cleanupPeriodDays/);
+  });
+
   test('files is empty array (Claude uses inline --settings)', () => {
     const spec = ClaudeProvider.buildLaunch(launchOptions());
     expect(spec.files).toEqual([]);
