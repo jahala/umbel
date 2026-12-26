@@ -3,11 +3,12 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eventPath } from '../../src/adapters/state/index.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
+import type { StatusEntry } from '../../src/operations/views/status.ts';
 import { mcpClient, mcpTools } from '../support/mcp.ts';
 import { bareSession, hookedTranscript, recordedSession } from '../support/session.ts';
 import { hasSession } from '../support/tmux.ts';
@@ -80,50 +81,63 @@ describe('umbel_spawn', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// umbel_spawn with fake-claude via env
-// ---------------------------------------------------------------------------
-
-describe('umbel_spawn — with fake claude', () => {
-  test('spawn via tool returns JSON with session name', async () => {
-    const env = await setup();
-    const name = sessionName('spfk');
+describe('umbel_spawn: the worker is the one that was asked for', () => {
+  // The tool takes no binary, so the fakes stand on the worker's PATH under the
+  // names of the real CLIs. Both, so that no mistake here can start a real one.
+  async function spawnTool(
+    asked: Record<string, unknown>,
+  ): Promise<{ entry: StatusEntry; argv: string }> {
+    // A read-only worker is refused a directory that holds umbel's own state.
+    const env = { ...(await setup()), UMBEL_STATE: join(tmpDir, 'state') };
+    const name = sessionName('asked');
     CREATED.push(name);
+    const work = join(tmpDir, 'work');
+    const bin = join(tmpDir, 'bin');
+    const argvFile = join(tmpDir, 'argv');
+    await Promise.all([mkdir(work), mkdir(bin)]);
+    for (const cli of ['claude', 'codex']) {
+      const fake = join(import.meta.dir, `../fixtures/fake-${cli}.sh`);
+      await writeFile(
+        join(bin, cli),
+        `#!/bin/bash\nprintf '%s\\n' ${cli} "$@" > '${argvFile}'\nexec '${fake}' "$@"\n`,
+        { mode: 0o755 },
+      );
+    }
 
-    const encodedCwd = tmpDir.replace(/[^a-zA-Z0-9]/g, '-');
-    const jsonlDir = join(projectsDir, encodedCwd);
-
-    // Inject bin via a modified deps that wraps spawn
-    const { spawn: originalSpawn } = await import('../../src/operations/spawn/spawn.ts');
-    const fakeBin = join(import.meta.dir, '../fixtures/fake-claude.sh');
-
-    const tools = await mcpTools({
-      env: {
-        ...env,
-        FAKE_CLAUDE_JSONL_DIR: jsonlDir,
-        FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
-      },
-    });
-
-    // Call spawn operation directly with bin, then verify the tool
-    const spawnResult = await originalSpawn({
+    const tools = await mcpTools(makeToolOpts(env, work));
+    const { content } = await tools.umbel_spawn({
       name,
-      cwd: tmpDir,
-      bin: fakeBin,
-      env: {
-        ...env,
-        FAKE_CLAUDE_JSONL_DIR: jsonlDir,
-        FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
-      },
+      cwd: work,
+      env: { PATH: `${bin}:${process.env.PATH}` },
+      ...asked,
     });
 
-    expect(spawnResult.session.name as string).toBe(name);
+    expect(JSON.parse(content[0]?.text ?? '')).toEqual({ name });
+    const [entry] = JSON.parse((await tools.umbel_status({ name })).content[0]?.text ?? '');
+    return { entry, argv: await readFile(argvFile, 'utf8') };
+  }
 
-    // Now test umbel_status which reads the spawned session
-    const statusResult = await tools.umbel_status({ name });
-    const entries = JSON.parse(statusResult.content[0]?.text ?? '[]') as Array<{ name: string }>;
-    expect(entries.length).toBe(1);
-    expect(entries[0]?.name).toBe(name);
+  test('read-only, unattended, clean and on its model', async () => {
+    const { entry, argv } = await spawnTool({
+      readOnly: true,
+      unattended: true,
+      clean: true,
+      model: 'sonnet',
+    });
+
+    expect(entry).toMatchObject({ alive: true, unattended: true, clean: true, model: 'sonnet' });
+    // Only a worker that is held to read-only has one.
+    expect(entry.scratch).toBeString();
+    expect(argv).toStartWith('claude\n');
+    expect(argv).toContain('--model\nsonnet\n');
+    expect(argv).toContain('"defaultMode":"bypassPermissions"');
+    expect(argv).toContain('--strict-mcp-config\n');
+  });
+
+  test('by the provider it names', async () => {
+    const { entry, argv } = await spawnTool({ provider: 'codex' });
+    expect(entry).toMatchObject({ alive: true, provider: 'codex' });
+    expect(argv).toStartWith('codex\n');
   });
 });
 

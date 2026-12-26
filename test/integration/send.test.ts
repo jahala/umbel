@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
@@ -9,6 +9,7 @@ import { defaultDeps } from '../../src/operations/deps.ts';
 import { send } from '../../src/operations/send/send.ts';
 import { spawn } from '../../src/operations/spawn/spawn.ts';
 import { transcriptPath } from '../../src/operations/transcript.ts';
+import { CLAUDE_BOX } from '../support/claude-screen.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
@@ -123,6 +124,23 @@ describe('send — errors', () => {
       SessionDeadError,
     );
   });
+});
+
+describe('send: a worker that dies on the prompt', () => {
+  // Without a look at the pane, send waits out its ten seconds and reports that the
+  // prompt started no turn, of a worker that is gone.
+  test('is reported dead, with how it ended', async () => {
+    const env = await setup();
+    const bin = join(tmpDir, 'dies-on-a-prompt');
+    await writeFile(bin, `#!/bin/bash\necho '${CLAUDE_BOX}'\nread -r _\nexit 7\n`, { mode: 0o755 });
+    const { session } = await spawn({ cwd: '/tmp', bin, env });
+    CREATED.push(session.name);
+
+    const failed = await send({ name: session.name, prompt: 'hello', env }).catch((err) => err);
+
+    expect(failed).toBeInstanceOf(SessionDeadError);
+    expect(failed.message).toContain('exited with status 7');
+  }, 30_000);
 });
 
 describe('two sends at once', () => {

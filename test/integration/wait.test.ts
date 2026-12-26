@@ -294,6 +294,29 @@ describe('waitFor — external abort mid-wait', () => {
 // ---------------------------------------------------------------------------
 
 describe('waitFor — dead session', () => {
+  test('a worker that finished its turn in the instant before it went settles stop', async () => {
+    const env = await setup();
+    const name = sessionName('lastword');
+    CREATED.push(name);
+    await bareSession(name, env, ['true']);
+    // Its turn ends between the look at its files and the look at its pane.
+    const finishingFirst: typeof tmux.paneState = async (...args) => {
+      const pane = await tmux.paneState(...args);
+      if (pane.dead) await writeFile(eventPath(name, 'stop', env), '');
+      return pane;
+    };
+
+    const result = await waitFor({
+      name,
+      sinceMtime: 0,
+      env,
+      timeoutMs: 20_000,
+      deps: { tmux: { ...tmux, paneState: finishingFirst } },
+    });
+
+    expect(result).toMatchObject({ stopped: true, reason: 'stop' });
+  }, 30_000);
+
   test('settles reason=dead when the session is gone, without waiting for the timeout', async () => {
     const env = await setup();
     const name = sessionName('dead');

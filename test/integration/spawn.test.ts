@@ -3,7 +3,9 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { killSession } from '../../src/adapters/tmux.ts';
+import { run } from '../../src/adapters/exec.ts';
+import { listSessionNames } from '../../src/adapters/state/index.ts';
+import * as tmux from '../../src/adapters/tmux.ts';
 import { SessionNotCreatedError, UmbelUsageError } from '../../src/core/errors.ts';
 import { spawn } from '../../src/operations/spawn/spawn.ts';
 import { listSessions } from '../support/tmux.ts';
@@ -31,7 +33,7 @@ function sessionName(suffix: string): string {
 const CREATED: string[] = [];
 
 afterEach(async () => {
-  await Promise.all(CREATED.splice(0).map((n) => killSession(n).catch(() => undefined)));
+  await Promise.all(CREATED.splice(0).map((n) => tmux.killSession(n).catch(() => undefined)));
   if (tmpDir) {
     await rm(tmpDir, { recursive: true, force: true });
     tmpDir = '';
@@ -202,6 +204,36 @@ describe('spawn — model arg', () => {
 // ---------------------------------------------------------------------------
 // Lines 86-89: cleanup when tmux.newSession throws
 // ---------------------------------------------------------------------------
+
+describe('spawn: a start that tmux refuses', () => {
+  // The buffer holds the worker's environment, keys and all, until its launch wrapper
+  // reads it. Here no wrapper ever runs. Another session keeps the server up, since a
+  // server that ends takes its buffers along.
+  test('leaves no worker, no record and no environment in tmux', async () => {
+    const env = await setup();
+    const name = sessionName('refused');
+    const bystander = sessionName('bystander');
+    CREATED.push(name, bystander);
+    await tmux.newSession({ name: bystander, cwd: '/tmp', cmd: ['bash'] }, env);
+    // tmux takes the buffer, and then refuses the name as a duplicate.
+    const nameTaken: typeof tmux.newSession = async (opts, at) => {
+      await tmux.newSession({ name, cwd: '/tmp', cmd: ['bash'] }, at);
+      await tmux.newSession(opts, at);
+    };
+
+    await expect(
+      spawn({
+        ...makeOpts(env, '/tmp', { name }),
+        deps: { tmux: { ...tmux, newSession: nameTaken } },
+      }),
+    ).rejects.toThrow('duplicate session');
+
+    expect(await listSessions(env)).toContain(bystander);
+    expect(await listSessions(env)).not.toContain(name);
+    expect(await listSessionNames(env)).toEqual([]);
+    expect(await run(['tmux', '-L', tmux.socketFor(env), 'list-buffers'])).toBe('');
+  });
+});
 
 describe('spawn — cleanup on tmux failure', () => {
   test('cleanup fires and original error propagates when newSession throws', async () => {
