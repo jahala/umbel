@@ -28,7 +28,10 @@ function readNames(): string[] {
   const names = new Set<string>();
   for (const file of sourceFiles(join(ROOT, 'src'))) {
     const text = readFileSync(file, 'utf8');
-    for (const match of text.matchAll(/(?:\benv\??\.|\$\{?)(UMBEL_[A-Z0-9_]+)/g)) {
+    const read = file.endsWith('.sh')
+      ? /\$\{?(UMBEL_[A-Z0-9_]+)/g
+      : /\benv\??\.(UMBEL_[A-Z0-9_]+)/g;
+    for (const match of text.matchAll(read)) {
       if (match[1] !== undefined) names.add(match[1]);
     }
   }
