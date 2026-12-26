@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { SessionDeadError } from '../../src/core/errors.ts';
 import { runWorkflow } from '../../src/faces/workflow.ts';
+import { CLAUDE_BOX } from '../support/claude-screen.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
@@ -263,13 +264,9 @@ steps:
     // timeout, step2's waitFor returns reason='timeout' → workflow marks
     // the run as failed and cleans up first-wave sessions.
     const failingClaude = join(tmpDir, 'fail-cleanup.sh');
-    await writeFile(
-      failingClaude,
-      '#!/usr/bin/env bash\necho "? for shortcuts"\nexec sleep 9999\n',
-      {
-        mode: 0o755,
-      },
-    );
+    await writeFile(failingClaude, `#!/usr/bin/env bash\necho '${CLAUDE_BOX}'\nexec sleep 9999\n`, {
+      mode: 0o755,
+    });
 
     const yaml = `
 workers:

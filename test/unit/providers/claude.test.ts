@@ -64,6 +64,7 @@ describe('ClaudeProvider.buildLaunch', () => {
     const { args } = ClaudeProvider.buildLaunch(launchOptions({ clean: true }));
     expect(args[args.indexOf('--setting-sources') + 1]).toBe('');
     expect(args).toContain('--strict-mcp-config');
+    expect(args).toContain('--no-chrome');
     const settings = JSON.parse(args[args.indexOf('--settings') + 1] ?? '');
     expect(settings.autoMemoryEnabled).toBe(false);
     expect(settings.hooks.Stop).toHaveLength(1);
@@ -81,6 +82,7 @@ describe('ClaudeProvider.buildLaunch', () => {
     const { args } = ClaudeProvider.buildLaunch(launchOptions());
     expect(args).not.toContain('--setting-sources');
     expect(args).not.toContain('--strict-mcp-config');
+    expect(args).not.toContain('--no-chrome');
     expect(args.join(' ')).not.toMatch(/autoMemoryEnabled|cleanupPeriodDays/);
   });
 

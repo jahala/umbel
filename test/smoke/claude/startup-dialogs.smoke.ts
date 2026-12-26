@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { capturePane } from '../../../src/adapters/tmux.ts';
+import { ClaudeProvider } from '../../../src/core/providers/claude.ts';
 import { hasSession } from '../../support/tmux.ts';
 import { bench, smokeDescribe } from '../helpers.ts';
 
@@ -49,6 +50,6 @@ smokeDescribe('claude', 'claude startup dialogs', () => {
     // dialog is actually gone and the main UI rendered.
     const pane = await capturePane('trust', 40, b.env);
     expect(pane).not.toMatch(/No, exit|Yes, I trust this folder/);
-    expect(pane).toMatch(/Try |for shortcuts/);
+    expect(pane).toMatch(ClaudeProvider.readyMatch ?? /$^/);
   }, 90_000);
 });

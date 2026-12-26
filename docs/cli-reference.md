@@ -100,7 +100,9 @@ It works alike for every provider, and it does not turn off permission prompts, 
 
 A worker is your own CLI, so it starts with what you set up for it: your instructions (`~/.claude/CLAUDE.md`, the project's `CLAUDE.md`), your memory, settings, skills, plugins and MCP servers. That is usually what you want. It is not when you test whether a text works for someone who knows nothing of you.
 
-`--clean` starts claude with none of those. The worker knows its own system prompt, the tools claude comes with and what you send it. It keeps your sign-in, and it can still open any file in its directory, a `CLAUDE.md` included, so give it a directory that holds only what it may see. Settings your organisation manages still apply.
+`--clean` starts claude with none of those, and without its connection to your browser. The worker knows its own system prompt, the tools and skills claude comes with, and what you send it.
+
+A few things still reach it. It keeps your sign-in, and claude tells every signed-in session the account's email address. In a git repository it also gets the branch, the recent commits and the git user's name. And it can open any file in its directory, a `CLAUDE.md` included. So give it an empty directory, or one that holds only what it may see. Settings your organisation manages still apply.
 
 umbel cannot promise this for the other CLIs, so they refuse it. `clean` in `status --json` says how a session was started, and `umbel -p --name N --clean` refuses (exit 2) to continue one that was started without it.
 
@@ -467,13 +469,13 @@ umbel prune --transcripts --older-than DURATION [--dry-run]
 | `--older-than DURATION` | off | Grace period. Keep any session that died more recently than this, dated from `events/dead` (or, for a worker nobody waited on, from when it was spawned). A workflow run counts from its end. Format: `30s`, `5m`, `1h`, `30d`. Without it, every matching dead session goes. |
 | `--transcripts` | off | Also delete the codex transcripts that nothing has written to since `--older-than`, which it requires. It takes no name or selector. |
 | `--dry-run` | off | Print the targets and remove nothing. |
-| `--json` | off | Print `{removed, kept, live, notFound, runs, transcripts}` as one JSON object, with the same exit code. |
+| `--json` | off | Print `{removed, kept, live, notFound, runs, transcripts, refused}` as one JSON object, with the same exit code. |
 
-A codex transcript is a whole conversation, and it stays when its session is swept, so `--transcripts` is the only thing that removes one. All codex workers share the codex home in `$UMBEL_STATE/codex-home/`, and `--transcripts` deletes every old session there, whoever started it. One that a session umbel still has a record of leads to is kept. umbel asks codex itself to delete each (`codex delete`), so its databases let go of it too. Look with `--dry-run` first: it prints the list and its size, and nothing brings a deleted one back.
+A codex transcript is a whole conversation, and it stays when its session is swept, so `--transcripts` is the only thing that removes one. All codex workers share the codex home in `$UMBEL_STATE/codex-home/`, and `--transcripts` deletes every old session there, whoever started it. One that a session umbel still has a record of leads to is kept. umbel asks codex itself to delete each (`codex delete`), so its databases let go of it too. One codex will not delete is reported as `could not delete ...` with what codex said, and the sweep goes on. Look with `--dry-run` first: it prints the list and its size, and nothing brings a deleted one back.
 
 A name reaches a session on any host, and pruning it removes its record in `~/.umbel/remote/` too, as does a name the host no longer knows. A selector, or a plain sweep, takes local tombstones only.
 
-Prints one `removed <name>` line per swept session (`would remove <name>` with `--dry-run`), a `kept <name> (live)` line for a matched live session, and a `not found <name>` line for a named session umbel holds no record of. The summary is `N removed, M kept`, plus a count of live and not-found names when there are any. Exit code 1 means a named session was not found; 2 means names and selectors were mixed, or a flag lost its value; 69 means a host did not answer, and its sessions were left as they were.
+Prints one `removed <name>` line per swept session (`would remove <name>` with `--dry-run`), a `kept <name> (live)` line for a matched live session, and a `not found <name>` line for a named session umbel holds no record of. The summary is `N removed, M kept`, plus a count of live and not-found names when there are any. Exit code 1 means a named session was not found or a transcript was not deleted; 2 means names and selectors were mixed, or a flag lost its value; 69 means a host did not answer, and its sessions were left as they were.
 
 **Examples**
 

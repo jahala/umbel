@@ -118,6 +118,50 @@ describe('prune --transcripts', () => {
     expect(existsSync(fresh)).toBe(true);
   });
 
+  // On a real machine the 32nd of 240 failed, and the other 208 stayed.
+  test('one that codex will not delete is reported, and the rest still go', async () => {
+    const [stuck, old] = [await transcript(OLD, 40), await transcript(FRESH, 40)];
+    await writeFile(join(state, 'codex-home', `refuse-${OLD}`), '');
+
+    const swept = await sweep();
+    expect(swept.transcripts).toEqual([{ provider: 'codex', id: FRESH, bytes: 100 }]);
+    expect(swept.refused).toEqual([
+      { provider: 'codex', id: OLD, reason: expect.stringContaining('failed to delete session') },
+    ]);
+    expect(existsSync(stuck)).toBe(true);
+    expect(existsSync(old)).toBe(false);
+  });
+
+  test('the command exits 1 and says which one stayed', async () => {
+    await transcript(OLD, 40);
+    await writeFile(join(state, 'codex-home', `refuse-${OLD}`), '');
+    const cli = Bun.spawn(
+      [
+        'bun',
+        join(import.meta.dir, '../../src/main.ts'),
+        'prune',
+        '--transcripts',
+        '--older-than',
+        '30d',
+      ],
+      { env: { ...process.env, UMBEL_STATE: state, UMBEL_CLAUDE_BIN: FAKE_CODEX }, stdout: 'pipe' },
+    );
+    const said = await new Response(cli.stdout).text();
+    expect(await cli.exited).toBe(1);
+    expect(said).toContain(`could not delete codex transcript ${OLD}`);
+    expect(said).toContain('1 not deleted');
+  });
+
+  test('one that is gone although codex reported a failure counts as deleted', async () => {
+    const old = await transcript(OLD, 40);
+    await writeFile(join(state, 'codex-home', `fail-after-${OLD}`), '');
+
+    const swept = await sweep();
+    expect(swept.transcripts).toEqual([{ provider: 'codex', id: OLD, bytes: 100 }]);
+    expect(swept.refused).toEqual([]);
+    expect(existsSync(old)).toBe(false);
+  });
+
   test('keeps an old one that a session umbel still has a record of leads to', async () => {
     const held = await transcript(HELD, 40);
     const { name } = await bareSession('holds-a-transcript', env);

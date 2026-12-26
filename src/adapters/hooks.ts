@@ -5,6 +5,7 @@ import { shellQuote } from '../core/confine.ts';
 import type { Env } from '../core/env.ts';
 import type { HookScripts } from '../core/providers/types.ts';
 import { stateDir } from './fs-state.ts';
+import { ownPath } from './own-path.ts';
 
 // ---------------------------------------------------------------------------
 // redact.sh: the way to disk for text a shell hook holds (umbel#82)
@@ -17,8 +18,9 @@ import { stateDir } from './fs-state.ts';
 // bunfig.toml, which bun reads where it starts, so it starts elsewhere.
 function redactScript(): string {
   const compiled = Bun.main.startsWith('/$bunfs/');
+  const { argv0, execPath: real, env } = process;
   const umbel = compiled
-    ? [process.execPath]
+    ? [ownPath({ argv0, real, path: env.PATH ?? '', cwd: process.cwd() })]
     : [process.execPath, join(import.meta.dir, '..', 'main.ts')];
   return `#!/usr/bin/env bash
 cd / && exec ${umbel.map(shellQuote).join(' ')} redact

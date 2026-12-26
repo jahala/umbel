@@ -381,6 +381,8 @@ export interface StoredFile {
   writtenAt: number;
 }
 
+export const fileExists = async (path: string): Promise<boolean> => await Bun.file(path).exists();
+
 export async function filesUnder(dir: string): Promise<StoredFile[]> {
   const entries = await readdir(dir, { recursive: true, withFileTypes: true }).catch(() => []);
   const paths = entries.filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name));

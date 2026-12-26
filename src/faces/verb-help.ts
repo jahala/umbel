@@ -296,7 +296,7 @@ export const VERB_HELP: Record<VerbName, VerbHelp> = {
     ],
     exitCodes: [
       { code: 0, meaning: 'Every selected session was swept or spared.' },
-      { code: 1, meaning: 'A named session was not found.' },
+      { code: 1, meaning: 'A named session was not found, or a transcript was not deleted.' },
       {
         code: 2,
         meaning: 'Usage error: names and a selector mixed, or a flag without its value.',

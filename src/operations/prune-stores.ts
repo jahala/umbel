@@ -1,3 +1,4 @@
+import { NoAnswerError } from '../adapters/exec.ts';
 import type { Env } from '../core/env.ts';
 import { PROVIDERS } from '../core/providers/registry.ts';
 import type { AgentProvider } from '../core/providers/types.ts';
@@ -13,6 +14,13 @@ export interface PrunedTranscript {
   provider: string;
   id: string;
   bytes: number;
+}
+
+// One the provider's command would not delete, and what it said.
+export interface RefusedTranscript {
+  provider: string;
+  id: string;
+  reason: string;
 }
 
 // Workflow runs that are over, and have been for the grace period. A run that
@@ -35,14 +43,16 @@ export async function pruneRuns(
 // Transcripts nothing has written to since the cutoff and no session record
 // names. They hold whole conversations, and one that is gone cannot be asked
 // for again, so a caller names their age. The provider's own command removes
-// each, since its databases hold a part of the session too.
+// each, since its databases hold a part of the session too. One it refuses is
+// reported and the sweep goes on.
 export async function pruneTranscripts(
   d: Deps,
   env: Env,
   opts: { cutoff: number; dryRun: boolean; bin?: string; gone: readonly string[] },
-): Promise<PrunedTranscript[]> {
+): Promise<{ transcripts: PrunedTranscript[]; refused: RefusedTranscript[] }> {
   const named = await recordedTranscripts(d, env, opts.gone);
-  const removed: PrunedTranscript[] = [];
+  const transcripts: PrunedTranscript[] = [];
+  const refused: RefusedTranscript[] = [];
   for (const provider of Object.values(PROVIDERS)) {
     const store = provider.transcriptStore;
     if (store === undefined) continue;
@@ -50,12 +60,24 @@ export async function pruneTranscripts(
     for (const { path, bytes, writtenAt } of await d.fs.filesUnder(store.dir(stateDir))) {
       const id = store.sessionId(path);
       if (id === undefined || writtenAt > opts.cutoff || named.has(id)) continue;
-      if (!opts.dryRun)
-        await remove(d, provider, store.remove(opts.bin ?? provider.name, id), store.env(stateDir));
-      removed.push({ provider: provider.name, id, bytes });
+      if (!opts.dryRun) {
+        try {
+          const argv = store.remove(opts.bin ?? provider.name, id);
+          await remove(d, provider, argv, store.env(stateDir));
+        } catch (err) {
+          // One that does not answer would hold up every other for as long.
+          if (err instanceof NoAnswerError) throw err;
+          // codex 0.154.0 can fail after the transcript and its row are gone.
+          if (await d.fs.fileExists(path)) {
+            refused.push({ provider: provider.name, id, reason: String(err) });
+            continue;
+          }
+        }
+      }
+      transcripts.push({ provider: provider.name, id, bytes });
     }
   }
-  return removed;
+  return { transcripts, refused };
 }
 
 async function remove(
