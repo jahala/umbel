@@ -505,6 +505,39 @@ describe('an unreachable host', () => {
     expect(removed.code).toBe(0);
   });
 
+  // The worker then ran on the host with nobody here who knew of it.
+  test('a spawn whose answer is lost leaves a worker that can be found and ended', async () => {
+    const script = join(root, 'lost-answer.sh');
+    await writeFile(
+      script,
+      [
+        '#!/usr/bin/env bash',
+        `if [ "$1" != spawn ]; then exec env UMBEL_STATE="${hostState}" bun run "${MAIN}" "$@"; fi`,
+        `env UMBEL_STATE="${hostState}" bun run "${MAIN}" "$@" >/dev/null 2>&1`,
+        'echo "connection lost" >&2',
+        'exit 255',
+        '',
+      ].join('\n'),
+    );
+    const target = hostTarget(join(root, 'cwd-lost'), 'lossy');
+    await mkdir(target.cwd);
+    const env = callerEnv(target);
+    await runCli(['host', 'add', 'lossy', '--command', 'bash', script], env);
+
+    const spawned = await runCli(
+      ['spawn', '--host', 'lossy', '--cwd', target.cwd, ...passFake(env)],
+      env,
+    );
+    expect(spawned.code).toBe(HOST_UNREACHABLE_EXIT);
+    const name = /umbel kill (\S+)/.exec(spawned.stderr)?.[1] ?? '';
+    CREATED.push(name);
+    const [entry] = JSON.parse((await runCli(['status', '--json', name], env)).stdout);
+    expect(entry).toMatchObject({ name, host: 'lossy', alive: true });
+
+    expect((await runCli(['kill', '--purge', name], env)).stdout).toContain(`killed ${name}`);
+    expect((await runCli(['host', 'rm', 'lossy'], env)).code).toBe(0);
+  }, 60_000);
+
   test('a dropped wait round costs one round; a host that stays down ends the wait', async () => {
     // A host whose command fails while a marker file exists: `once` fails one
     // call and clears itself, `down` fails every call.

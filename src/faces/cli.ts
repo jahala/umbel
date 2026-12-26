@@ -74,7 +74,7 @@ Exit codes:
 // The environment umbel itself runs with. Named, not process.env whole: what is
 // in here is handed on to every worker (umbel#93).
 function cliEnv(): Env {
-  return { UMBEL_STATE: process.env.UMBEL_STATE };
+  return { UMBEL_STATE: defaultDeps.fs.canonicalStateDir(process.env.UMBEL_STATE) };
 }
 
 const transcriptCount = (found: readonly { bytes: number }[]): string => {

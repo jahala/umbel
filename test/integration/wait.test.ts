@@ -3,7 +3,10 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { eventPath, eventsDir, fileExists, readDead } from '../../src/adapters/fs-state.ts';
+import * as tmux from '../../src/adapters/tmux.ts';
 import { killSession, sendText } from '../../src/adapters/tmux.ts';
+import { kill } from '../../src/operations/kill.ts';
 import { read } from '../../src/operations/read.ts';
 import { send } from '../../src/operations/send.ts';
 import { spawn } from '../../src/operations/spawn.ts';
@@ -529,4 +532,77 @@ describe('waitFor — with no sinceMtime', () => {
     await waitFor({ name, timeoutMs: 30_000, env });
     expect(await waitFor({ name, timeoutMs: 5_000, env })).toMatchObject({ reason: 'stop' });
   }, 60_000);
+});
+
+// ---------------------------------------------------------------------------
+// waitFor: the worker it was asked about, and no other
+// ---------------------------------------------------------------------------
+
+describe('waitFor: a name that changes hands', () => {
+  test('the next worker of the name does not answer for the last', async () => {
+    const env = await setup();
+    const name = sessionName('handover');
+    await bareSession(name, env);
+    CREATED.push(name);
+    const waiting = waitFor({ name, sinceMtime: 1, env, timeoutMs: 10_000 });
+    await Bun.sleep(300);
+
+    await killSession(name);
+    await bareSession(name, env, ['bash'], { createdAt: Date.now() + 1 });
+    await writeFile(eventPath(name, 'stop', env), '');
+
+    const result = await waiting;
+    expect(result.reason).toBe('dead');
+    expect(result.message).toContain('another worker');
+    expect(await readDead(name, env)).toBeNull();
+  });
+
+  test('a record that was purged during the wait stays gone', async () => {
+    const env = await setup();
+    const name = sessionName('purged');
+    await bareSession(name, env);
+    CREATED.push(name);
+    const waiting = waitFor({ name, sinceMtime: 1, env, timeoutMs: 10_000 });
+    await Bun.sleep(300);
+
+    await kill({ name, purge: true, env });
+    expect((await waiting).reason).toBe('dead');
+    expect(await fileExists(join(eventsDir(name, env), 'dead'))).toBe(false);
+  });
+});
+
+describe('waitFor: a prompt nobody was told about', () => {
+  test('a wait that was called off leaves it for the next one', async () => {
+    const env = await setup();
+    const name = sessionName('unheard');
+    await bareSession(name, env);
+    CREATED.push(name);
+    await writeFile(eventPath(name, 'sent', env), '');
+    await Bun.sleep(20);
+    await writeFile(
+      eventPath(name, 'notification', env),
+      `${JSON.stringify({ notification_type: 'permission_prompt', message: 'Allow Bash(ls)?' })}\n`,
+    );
+    const calledOff = new AbortController();
+    const first = await waitFor({
+      name,
+      env,
+      timeoutMs: 5_000,
+      signal: calledOff.signal,
+      deps: {
+        tmux: {
+          ...tmux,
+          // The caller leaves while the wait takes its picture of the prompt.
+          capturePane: async (...args: Parameters<typeof tmux.capturePane>) => {
+            calledOff.abort();
+            return await tmux.capturePane(...args);
+          },
+        },
+      },
+    });
+    expect(first.reason).toBe('aborted');
+    await Bun.sleep(300);
+
+    expect((await waitFor({ name, env, timeoutMs: 2_000 })).reason).toBe('input');
+  });
 });

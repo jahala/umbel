@@ -3,7 +3,10 @@ import { z } from 'zod';
 import type { Env } from '../core/env.ts';
 import { HostUnreachableError, SessionNotFoundError, UmbelUsageError } from '../core/errors.ts';
 import { type ExecHost, type Host, LOCAL_HOST } from '../core/host.ts';
+import { generateSessionName } from '../core/id.ts';
+import { NEEDS_INPUT_REASONS } from '../core/notification.ts';
 import type { ActionManifest } from '../core/providers/types.ts';
+import { wantsAnswer } from '../core/turn.ts';
 import { type EnvValue, SessionNameSchema, SessionSchema } from '../core/types.ts';
 import type { WaitCondition } from '../core/wait.ts';
 import { isMet, WAIT_REASONS } from '../core/wait-reasons.ts';
@@ -65,7 +68,7 @@ const SpawnAnswer = z.object({ session: SessionSchema });
 const SendAnswer = z.object({ sinceMtime: z.number() });
 const WaitAnswer = z.object({
   reason: z.enum(WAIT_REASONS),
-  inputReason: z.enum(['permission', 'idle', 'question', 'sign-in']).optional(),
+  inputReason: z.enum(NEEDS_INPUT_REASONS).optional(),
   message: z.string().optional(),
   exitCode: z.number().optional(),
   paneSnapshot: z.string().optional(),
@@ -92,7 +95,9 @@ const StatusAnswer = z.array(
       alive: z.boolean(),
       state: z.enum(WORKER_STATES),
       cwd: z.string(),
-      runningCommands: z.array(z.unknown()),
+      needsInput: z.boolean().optional(),
+      needsInputReason: z.enum(NEEDS_INPUT_REASONS).optional(),
+      runningCommands: z.array(z.unknown()).optional(),
     })
     .passthrough(),
 );
@@ -115,7 +120,7 @@ async function call<S extends z.ZodTypeAny>(
   host: ExecHost,
   args: readonly string[],
   schema: S,
-  opts?: { timeoutMs?: number; input?: string },
+  opts?: { timeoutMs?: number; input?: string; signal?: AbortSignal },
 ): Promise<z.infer<S>> {
   const { json } = await d.hostExec.callHost(host, args, opts);
   const parsed = schema.safeParse(json);
@@ -153,11 +158,12 @@ export async function remoteTargetOf(
   return { host, session: record.session };
 }
 
-// A name belongs to one host. A session directory here or a record of a
-// session on any host takes the name everywhere.
+// A name belongs to one host. A session directory here, or a record of a session
+// on another host, takes the name everywhere. Whether a worker still has it on the
+// host itself is the host's to say, as it is for a local spawn.
 async function refuseTakenName(name: string, host: Host, env: Env, d: Deps): Promise<void> {
   const record = await d.hostState.readRemote(name, env);
-  if (record !== undefined) {
+  if (record !== undefined && (host.kind === 'local' || record.host !== host.name)) {
     throw new UmbelUsageError(`Session name ${name} is in use on host '${record.host}'.`);
   }
   if (host.kind === 'local') return;
@@ -197,14 +203,17 @@ function envFlags(workerEnv: Record<string, EnvValue> | undefined, host: ExecHos
 // ---------------------------------------------------------------------------
 
 // The host's umbel reads its binary override (UMBEL_CLAUDE_BIN) from the
-// environment it inherits, as a local spawn does.
+// environment it inherits, as a local spawn does. The session's record is written
+// before the host is asked: an answer that is lost leaves a worker running there,
+// and this is all that knows of it.
 export async function spawnOn(host: Host, opts: SpawnOpts): Promise<SpawnResult> {
   const d = depsOf(opts.deps);
   const env = opts.env ?? {};
   if (opts.name !== undefined) await refuseTakenName(opts.name, host, env, d);
   if (host.kind === 'local') return await spawn(opts);
+  const name = opts.name ?? generateSessionName('anon');
   const flags = [
-    ...(opts.name !== undefined ? [`--name=${opts.name}`] : []),
+    `--name=${name}`,
     `--cwd=${opts.cwd}`,
     ...(opts.provider !== undefined ? [`--provider=${opts.provider}`] : []),
     ...(opts.model !== undefined ? [`--model=${opts.model}`] : []),
@@ -215,12 +224,22 @@ export async function spawnOn(host: Host, opts: SpawnOpts): Promise<SpawnResult>
     ...(opts.clean === true ? ['--clean'] : []),
     ...envFlags(opts.workerEnv, host),
   ];
-  const result = await call(d, host, ['spawn', ...flags], SpawnAnswer, {
-    timeoutMs: SPAWN_CALL_TIMEOUT_MS,
-  });
-  const name = result.session.name;
+  const known = await d.hostState.readRemote(name, env);
   await d.hostState.writeRemote(name, { host: host.name, session: name }, env);
-  return result;
+  try {
+    return await call(d, host, ['spawn', ...flags], SpawnAnswer, {
+      timeoutMs: SPAWN_CALL_TIMEOUT_MS,
+    });
+  } catch (err) {
+    if (err instanceof HostUnreachableError && err.asked) {
+      throw new HostUnreachableError(
+        host.name,
+        `${err.detail}. The worker may be running there: see umbel status ${name}, and end it with umbel kill ${name}`,
+      );
+    }
+    if (known === undefined) await d.hostState.removeRemote(name, env);
+    throw err;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -253,15 +272,17 @@ function untilFlags(condition: WaitCondition, t: RemoteTarget): string[] {
   );
 }
 
+const ABORTED: WaitResult = { stopped: false, reason: 'aborted' };
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 // A loop of bounded rounds until the caller's own deadline. Each round is one
 // wait on the host carrying the caller's --since, so a stop that lands between
 // rounds is still newer than the baseline; a prompt that lands between them is
 // still unreported there, and the next round settles on it. A dropped round
-// costs one round:
-// the wait ends unreachable only when the host drops more than
-// MAX_DROPPED_ROUNDS in a row, or the deadline passes while it is down.
+// costs one round: the wait ends unreachable only when the host drops more than
+// MAX_DROPPED_ROUNDS in a row, or the deadline passes while it is down. The
+// answer that was lost with it may have been a question, which the host counts as
+// told, so the host is asked whether the worker still has one.
 export async function remoteWait(t: RemoteTarget, opts: WaitOpts): Promise<WaitResult> {
   const d = depsOf(opts.deps);
   const deadline = Date.now() + (opts.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS);
@@ -269,29 +290,51 @@ export async function remoteWait(t: RemoteTarget, opts: WaitOpts): Promise<WaitR
   const until = untilFlags(opts.condition ?? 'stop', t);
   const idle = opts.idleTimeoutMs !== undefined ? [`--idle-timeout=${opts.idleTimeoutMs}ms`] : [];
   const roundMs = Math.max(WAIT_ROUND_MS, (opts.idleTimeoutMs ?? 0) + IDLE_ROUND_MARGIN_MS);
+  const calledOff = (): boolean => opts.signal?.aborted === true;
   let dropped = 0;
   for (;;) {
-    if (opts.signal?.aborted === true) return { stopped: false, reason: 'aborted' };
+    if (calledOff()) return ABORTED;
     const round = Math.max(1, Math.min(roundMs, deadline - Date.now()));
     try {
+      if (dropped > 0) {
+        const question = await openQuestion(d, t, opts);
+        if (question !== undefined) return question;
+      }
       const answer = await call(
         d,
         t.host,
         ['wait', t.session, `--timeout=${round}ms`, ...since, ...until, ...idle],
         WaitAnswer,
-        { timeoutMs: round + WAIT_ROUND_SLACK_MS },
+        { timeoutMs: round + WAIT_ROUND_SLACK_MS, signal: opts.signal },
       );
       dropped = 0;
       if (answer.reason !== 'timeout' || deadline - Date.now() < MIN_ROUND_MS) {
         return waitResultOf(answer);
       }
     } catch (err) {
+      if (calledOff()) return ABORTED;
       if (!(err instanceof HostUnreachableError)) throw err;
       dropped += 1;
       if (dropped > MAX_DROPPED_ROUNDS || Date.now() >= deadline) throw err;
       await sleep(DROPPED_ROUND_PAUSE_MS);
     }
   }
+}
+
+async function openQuestion(
+  d: Deps,
+  t: RemoteTarget,
+  { name, signal }: WaitOpts,
+): Promise<WaitResult | undefined> {
+  const [entry] = await call(d, t.host, ['status', t.session], StatusAnswer, { signal });
+  const reason = entry?.needsInputReason;
+  if (reason === undefined || !wantsAnswer(reason)) return undefined;
+  return {
+    stopped: false,
+    reason: 'input',
+    inputReason: reason,
+    message: `the worker is asking something, but the host's answer was lost. Read it with umbel capture ${name}`,
+  };
 }
 
 function waitResultOf(answer: z.infer<typeof WaitAnswer>): WaitResult {
@@ -528,7 +571,7 @@ export async function killEverywhere(opts: KillManyOpts): Promise<KillReport> {
         error: `host '${host.name}' did not report it`,
       };
       results.set(name, { ...r, name });
-      const gone = r.outcome === 'killed' || r.outcome === 'already-dead';
+      const gone = r.outcome !== 'failed';
       if (opts.purge === true && opts.dryRun !== true && gone) {
         await d.hostState.removeRemote(name, env);
       }

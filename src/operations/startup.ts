@@ -62,16 +62,24 @@ export async function watchStartup(
     // The screen alone. A dialog answered a moment ago stays in scrollback, and
     // matched there it gets answered again on whatever comes next: the update
     // dialog's Down landed on codex's trust dialog as "No, quit" (umbel#112).
-    const screen = await d.tmux.capturePane(name, 0, env);
+    const [screen, pane] = await Promise.all([
+      d.tmux.capturePane(name, 0, env).catch(() => undefined),
+      d.tmux.paneState(name, env).catch(() => undefined),
+    ]);
+    // A worker that has gone is for spawn's own check to read. A tmux that did not
+    // answer this once says nothing about the worker, so the watch goes on.
+    if (pane?.exists === false) return undefined;
+    if (screen === undefined) {
+      await Bun.sleep(POLL_MS);
+      continue;
+    }
 
-    // Before readiness: claude's ready line includes a box border, which a
-    // sign-in screen can draw too.
+    // Before readiness, and before a death: a CLI can print the screen and leave.
     const signIn = matchedLine(screen, signInMatch);
     if (signIn !== undefined) return { line: signIn, cause: screens.signInCause?.(screen) };
 
     // A worker that died on startup keeps its pane, and the loop would go on
     // typing at a corpse. spawn's own check reads the exit status.
-    const pane = await d.tmux.paneState(name, env).catch(() => undefined);
     if (pane?.dead === true) return undefined;
 
     const at = nextStartupDialog(screen, dialogs, exhausted);

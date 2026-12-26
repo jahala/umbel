@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { HostAnswer } from '../../src/adapters/host-exec.ts';
+import { HostUnreachableError } from '../../src/core/errors.ts';
 import type { ExecHost } from '../../src/core/host.ts';
 import { remoteWait } from '../../src/operations/remote.ts';
 
@@ -50,5 +51,48 @@ describe('remoteWait runs in rounds', () => {
     );
     await expect(wait).rejects.toThrow("needs the file's full path there; got 'out.md'");
     expect(calls).toEqual([]);
+  });
+});
+
+describe('remoteWait and a host that comes and goes', () => {
+  // The host marks a prompt as told once it has answered, so the answer that was
+  // lost on the way is not given again.
+  test('a prompt in an answer that was lost is still reported', async () => {
+    const calls: string[] = [];
+    const hostExec = {
+      callHost: async (_host: ExecHost, [verb = '']: readonly string[]): Promise<HostAnswer> => {
+        calls.push(verb);
+        if (calls.length === 1) throw new HostUnreachableError('t', 'connection lost');
+        const worker = {
+          name: 'w1',
+          alive: true,
+          state: 'input',
+          cwd: '/w',
+          needsInput: true,
+          needsInputReason: 'permission',
+        };
+        return { json: verb === 'status' ? [worker] : { reason: 'timeout' }, exitCode: 0 };
+      },
+    };
+    const result = await remoteWait(
+      { host: HOST, session: 'w1' },
+      { name: 'w1', timeoutMs: 5_000, deps: { hostExec } as never },
+    );
+    expect(result).toMatchObject({ stopped: false, reason: 'input', inputReason: 'permission' });
+    expect(result.message).toContain('umbel capture w1');
+    expect(calls).toEqual(['wait', 'status']);
+  });
+
+  test('a wait that is called off ends at once, and its call to the host with it', async () => {
+    const calledOff = new AbortController();
+    const host: ExecHost = { kind: 'exec', name: 't', command: ['sh', '-c', 'exec sleep 30'] };
+    const startedAt = Date.now();
+    setTimeout(() => calledOff.abort(), 200);
+    const result = await remoteWait(
+      { host, session: 'w1' },
+      { name: 'w1', timeoutMs: 20_000, signal: calledOff.signal },
+    );
+    expect(result.reason).toBe('aborted');
+    expect(Date.now() - startedAt).toBeLessThan(10_000);
   });
 });

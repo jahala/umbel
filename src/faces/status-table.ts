@@ -53,7 +53,7 @@ export function statusTable(entries: readonly HostedStatusEntry[]): string {
     name: e.name,
     host: e.host,
     status: statusWord(e),
-    running: String(e.runningCommands.length),
+    running: e.runningCommands === undefined ? '-' : String(e.runningCommands.length),
     // The folder name, not the path: a row is read at a glance and the full
     // path of every session would crowd out the columns that matter. A session
     // spawned before umbel recorded its repository has none.

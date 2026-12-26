@@ -6,6 +6,8 @@ export interface RunOpts {
   // child of its own holding the pipe, and the caller must still answer
   // (umbel#98, umbel#153).
   timeoutMs?: number;
+  // Kill the command when the caller calls it off.
+  signal?: AbortSignal;
   // What the command reads on stdin. Without it stdin is closed, since a child
   // that inherits it can swallow input meant for umbel's own caller.
   input?: string;
@@ -37,28 +39,29 @@ export async function execute(argv: readonly string[], opts?: RunOpts): Promise<
     new Response(proc.stderr).text(),
     proc.exited,
   ]);
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const { timeoutMs, signal } = opts ?? {};
+  const over = new AbortController();
+  const cut = new Promise<string>((resolve) => {
+    if (timeoutMs !== undefined) {
+      const timer = setTimeout(
+        () => resolve(`did not answer within ${timeoutMs / 1000}s`),
+        timeoutMs,
+      );
+      over.signal.addEventListener('abort', () => clearTimeout(timer));
+    }
+    if (signal?.aborted === true) resolve('was called off');
+    signal?.addEventListener('abort', () => resolve('was called off'), { signal: over.signal });
+  });
   try {
-    let output: [string, string, number];
-    if (opts?.timeoutMs === undefined) {
-      output = await answered;
-    } else {
-      const bound = new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), opts.timeoutMs);
-      });
-      const raced = await Promise.race([answered, bound]);
-      if (raced === undefined) {
-        proc.kill('SIGKILL');
-        throw new NoAnswerError(
-          `command did not answer within ${opts.timeoutMs / 1000}s: ${argv.join(' ')}`,
-        );
-      }
-      output = raced;
+    const output = await Promise.race([answered, cut]);
+    if (typeof output === 'string') {
+      proc.kill('SIGKILL');
+      throw new NoAnswerError(`command ${output}: ${argv.join(' ')}`);
     }
     const [stdout, stderr, code] = output;
     return { stdout, stderr, code };
   } finally {
-    clearTimeout(timer);
+    over.abort();
   }
 }
 

@@ -57,8 +57,8 @@ export interface StatusEntry extends Session {
   // Commands the worker's CLI still has running in its pane — a background
   // command it started and left behind when the turn ended. Empty when none or
   // when the worker is gone. A non-empty list means the turn finished but its
-  // work did not (jahala/umbel#106).
-  runningCommands: RunningCommand[];
+  // work did not (jahala/umbel#106). Absent when the process list cannot be read.
+  runningCommands?: RunningCommand[];
   // What the worker has done to its cwd, measured from the HEAD spawn recorded:
   // branch and HEAD, the commits since spawn, and the changed and untracked
   // files plus the diff stat (umbel#153). null outside a git repository. Read
@@ -112,7 +112,7 @@ async function describe(
   const alive = pane.exists && !pane.dead;
   const [starting, marks, asked, statusline, transcript, logAt, workspace, dead, commands] =
     await Promise.all([
-      d.fs.startState(name, env),
+      d.claims.claimState('spawning', name, env),
       readTurnMarks(name, d, env),
       d.fs.readEvent(name, 'notification', env),
       d.fs.readEvent(name, 'quota', env),
@@ -120,7 +120,12 @@ async function describe(
       d.fs.eventMtime(name, 'log', env),
       d.git.workspace(session.cwd, session.baseHead),
       deathOf(name, pane, d, env),
-      pane.pid === undefined ? [] : processList().then((ps) => runningCommands(ps, pane.pid ?? 0)),
+      pane.pid === undefined
+        ? []
+        : processList().then(
+            (ps) => runningCommands(ps, pane.pid ?? 0),
+            () => undefined,
+          ),
     ]);
   const input = notificationStands(marks) ? classifyNotification(asked) : undefined;
   const needsInputReason = input?.reason ?? undefined;

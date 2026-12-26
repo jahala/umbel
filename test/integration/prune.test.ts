@@ -21,8 +21,9 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { takeClaim } from '../../src/adapters/claims.ts';
 import { run } from '../../src/adapters/exec.ts';
-import { claimName, createSession, writeMeta } from '../../src/adapters/fs-state.ts';
+import { createSession, writeMeta } from '../../src/adapters/fs-state.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { SessionSchema } from '../../src/core/types.ts';
 import { runCli } from '../../src/faces/cli.ts';
@@ -273,12 +274,12 @@ describe('prune — a worker that is being started', () => {
       SessionSchema.parse({ name, cwd: tmpDir, anonymous: false, createdAt: Date.now() }),
       env,
     );
-    const release = await claimName(name, env);
+    const claim = await takeClaim('spawning', name, env);
 
     expect((await prune({ env })).removed).toEqual([]);
     expect(existsSync(join(tmpDir, 'sessions', name))).toBe(true);
 
-    await release?.();
+    await claim?.release();
     expect((await prune({ env })).removed).toEqual([name]);
   });
 });

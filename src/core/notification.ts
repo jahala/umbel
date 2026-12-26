@@ -11,7 +11,8 @@ import { type RefusedTurn, refusedTurn } from './refused-turn.ts';
 
 // 'sign-in' comes from the CLI's sign-in screen, or from a turn refused for want of
 // one.
-export type NeedsInputReason = 'permission' | 'idle' | 'question' | 'sign-in';
+export const NEEDS_INPUT_REASONS = ['permission', 'idle', 'question', 'sign-in'] as const;
+export type NeedsInputReason = (typeof NEEDS_INPUT_REASONS)[number];
 
 export interface NotificationClassification {
   // null = the latest notification is informational (auth_success, elicitation

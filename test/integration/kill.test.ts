@@ -1,12 +1,17 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import * as launchFiles from '../../src/adapters/launch-files.ts';
+import { isRunning } from '../../src/adapters/procs.ts';
+import * as tmux from '../../src/adapters/tmux.ts';
 import { killSession, newSession } from '../../src/adapters/tmux.ts';
-import { kill } from '../../src/operations/kill.ts';
+import { kill, killMany } from '../../src/operations/kill.ts';
 import { spawn } from '../../src/operations/spawn.ts';
+import { status } from '../../src/operations/status.ts';
 import { CLAUDE_BOX } from '../support/claude-screen.ts';
+import { bareSession } from '../support/session.ts';
 import { hasSession } from '../support/tmux.ts';
 
 // ---------------------------------------------------------------------------
@@ -206,4 +211,96 @@ describe('kill — a worker that ignores signals', () => {
     },
     30_000,
   );
+});
+
+// ---------------------------------------------------------------------------
+// kill: what the worker started ends with it
+// ---------------------------------------------------------------------------
+
+describe('kill and the commands a worker left running', () => {
+  // A CLI gives a background command a process group of its own, which a hang-up
+  // of the pane does not reach.
+  test('a command in a process group of its own ends with the worker', async () => {
+    const env = await setup();
+    const pidFile = join(tmpDir, 'command.pid');
+    const command = `set -m; sleep 600 & echo $! > ${pidFile}; wait`;
+    const session = await bareSession(`t${RUN_ID}bg`, env, ['bash', '-c', command]);
+    let pid = Number.NaN;
+    while (!Number.isInteger(pid)) {
+      pid = Number.parseInt(await readFile(pidFile, 'utf8').catch(() => ''), 10);
+      await Bun.sleep(20);
+    }
+    expect(isRunning(pid)).toBe(true);
+
+    await kill({ name: session.name, env });
+    expect(isRunning(pid)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// kill: a worker whose spawn is not through
+// ---------------------------------------------------------------------------
+
+describe('kill during a spawn', () => {
+  test('a spawn that has no worker yet starts none after the kill', async () => {
+    const env = await setup();
+    const name = `t${RUN_ID}early`;
+    const settling = Promise.withResolvers<void>();
+    const reached = Promise.withResolvers<void>();
+    const spawning = spawn(
+      makeSpawnOpts(env, '/tmp', {
+        name,
+        deps: {
+          launchFiles: {
+            ...launchFiles,
+            write: async () => {
+              reached.resolve();
+              await settling.promise;
+            },
+          },
+        },
+      }),
+    );
+    const outcome = spawning.then(
+      () => 'started',
+      (err: Error) => err.message,
+    );
+    await reached.promise;
+
+    expect(await killMany({ names: [name], env })).toEqual([{ name, outcome: 'killed' }]);
+    settling.resolve();
+    expect(await outcome).toContain('was ended while it was starting');
+    expect(await hasSession(name)).toBe(false);
+  });
+
+  // Its worker then runs on, on no list, with nobody to end it.
+  test('a worker that a failed spawn could not end keeps its record', async () => {
+    const env = await setup();
+    const name = `t${RUN_ID}stuck`;
+    CREATED.push(name);
+    let kills = 0;
+    const spawning = spawn(
+      makeSpawnOpts(env, '/tmp', {
+        name,
+        deps: {
+          tmux: {
+            ...tmux,
+            lastWords: async () => '',
+            newSession: async (...args: Parameters<typeof tmux.newSession>) => {
+              await tmux.newSession(...args);
+              throw new Error('the server went quiet');
+            },
+            // The first clears what an earlier worker of the name left.
+            killSession: async (...args: Parameters<typeof tmux.killSession>) => {
+              kills += 1;
+              if (kills > 1) throw new Error('no answer');
+              await tmux.killSession(...args);
+            },
+          },
+        },
+      }),
+    );
+    await expect(spawning).rejects.toThrow('the server went quiet');
+    expect((await status({ name, env }))[0]?.alive).toBe(true);
+  });
 });

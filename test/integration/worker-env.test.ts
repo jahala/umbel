@@ -139,6 +139,34 @@ describe('worker environment (umbel#93)', () => {
     }
   }, 30_000);
 
+  // The launch wrapper runs in the environment it hands over, and set a variable of
+  // its own over the worker's.
+  test('a variable reaches the worker whatever its name', async () => {
+    tmpDir = await mkdtemp(join(tmpdir(), 'umbel-worker-env-'));
+    const probe = join(tmpDir, 'probe');
+    const workerEnv = Object.fromEntries(
+      ['buffer', 'child', 'trapped', 'name', 'status', 'signal', 'events'].map((n) => [
+        n,
+        `my ${n}`,
+      ]),
+    );
+    const { session } = await spawn({
+      cwd: '/tmp',
+      bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+      env: {
+        UMBEL_STATE: tmpDir,
+        FAKE_CLAUDE_JSONL_DIR: join(tmpDir, 'projects', '-tmp'),
+        FAKE_CLAUDE_ENV_PROBE: probe,
+        FAKE_CLAUDE_ENV_PROBE_NAMES: Object.keys(workerEnv).join(' '),
+      },
+      workerEnv,
+    });
+    CREATED.push(session.name);
+    expect(probed(probe)).toEqual(
+      Object.fromEntries(Object.entries(workerEnv).map(([n, value]) => [n, sha256(value)])),
+    );
+  });
+
   test('the exports carry any value bash can hold, byte for byte', async () => {
     tmpDir = await mkdtemp(join(tmpdir(), 'umbel-worker-env-'));
     const values = {

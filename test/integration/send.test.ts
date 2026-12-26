@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { SessionDeadError, SessionNotFoundError } from '../../src/core/errors.ts';
+import { defaultDeps } from '../../src/operations/deps.ts';
 import { send } from '../../src/operations/send.ts';
 import { spawn } from '../../src/operations/spawn.ts';
+import { transcriptPath } from '../../src/operations/transcript.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
@@ -121,4 +123,29 @@ describe('send — errors', () => {
       SessionDeadError,
     );
   });
+});
+
+describe('two sends at once', () => {
+  // Typed together they arrived as one text, and both sends said theirs was taken.
+  test('the worker gets two prompts', async () => {
+    const env = await setup();
+    const { session } = await spawn(makeSpawnOpts(env, '/tmp'));
+    CREATED.push(session.name);
+    const { name } = session;
+
+    await Promise.all(
+      ['first prompt', 'second prompt'].map((prompt) => send({ name, prompt, env })),
+    );
+
+    const answered = async (): Promise<string[]> => {
+      const path = await transcriptPath(name, defaultDeps, env);
+      const lines = (await readFile(path, 'utf8')).trim().split('\n');
+      return lines.flatMap((line) => {
+        const entry = JSON.parse(line);
+        return entry.type === 'human' ? [entry.message.content[0].text] : [];
+      });
+    };
+    while ((await answered()).length < 2) await Bun.sleep(50);
+    expect((await answered()).sort()).toEqual(['first prompt', 'second prompt']);
+  }, 60_000);
 });

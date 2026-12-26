@@ -38,10 +38,10 @@ export async function kill(opts: KillOpts): Promise<void> {
     // session may already be gone or never persisted
   }
 
+  // First, so a spawn that has no worker yet starts none after this.
+  await d.claims.dropClaim('spawning', opts.name, env);
   if (meta !== undefined) await recordDeath(d, opts.name, env);
-
   await d.tmux.killSession(opts.name, env);
-  await d.fs.dropDeadClaim(opts.name, env);
 
   // The worker has gone, and its wrapper has written the last record there is.
   if (opts.purge === true) await d.fs.rmSession(opts.name, env);
@@ -139,8 +139,8 @@ export async function killMany(opts: KillManyOpts): Promise<KillResult[]> {
 
 // What the kill will find, read before anything is torn down. A live pane is a
 // kill, a tombstone or a paneless directory is already dead, and neither means
-// the name was never a session. A bare tmux session with no state directory is
-// still killable, as it always was.
+// the name was never a session. A spawn that has no worker yet is a kill too, and
+// so is a bare tmux session with no state directory.
 async function inspect(
   name: string,
   env: Env,
@@ -153,6 +153,8 @@ async function inspect(
   } catch {
     // No state directory: a bare tmux session, or nothing at all.
   }
+  const starting = (await d.claims.claimState('spawning', name, env)) === 'running';
+  if (starting) return { name, outcome: 'killed' };
   const pane = await d.tmux.paneState(name, env);
   if (meta === undefined && !pane.exists) return { name, outcome: 'not-found' };
   return { name, outcome: pane.exists && !pane.dead ? 'killed' : 'already-dead' };

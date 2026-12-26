@@ -1,3 +1,4 @@
+import * as claims from '../adapters/claims.ts';
 import * as confine from '../adapters/confine.ts';
 import * as exec from '../adapters/exec.ts';
 import * as fsState from '../adapters/fs-state.ts';
@@ -15,6 +16,7 @@ import * as tmux from '../adapters/tmux.ts';
 
 export const defaultDeps = {
   tmux,
+  claims,
   fs: fsState,
   hooks,
   // Operations run commands through `run`; a host call uses exec.execute

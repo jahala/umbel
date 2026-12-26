@@ -30,29 +30,31 @@ eval "$worker_env"
 # exits cleanly after one still reads as ended by it. USR1 and USR2 are passed on only. INT
 # and QUIT come from the tty to the whole process group, so this only has to survive them:
 # a no-op trap, which unlike an ignored signal the worker does not inherit.
-child=''
-trapped=''
+#
+# The names set before the worker starts are umbel's own: one it was given keeps its export.
+umbel_child=''
+umbel_trapped=''
 # shellcheck disable=SC2329 # The traps call it.
 forward() {
-  if [ -n "$child" ]; then kill -s "$1" "$child" 2>/dev/null || true; fi
+  if [ -n "$umbel_child" ]; then kill -s "$1" "$umbel_child" 2>/dev/null || true; fi
 }
-trap 'trapped=HUP; forward HUP' HUP
-trap 'trapped=TERM; forward TERM' TERM
+trap 'umbel_trapped=HUP; forward HUP' HUP
+trap 'umbel_trapped=TERM; forward TERM' TERM
 trap 'forward USR1' USR1
 trap 'forward USR2' USR2
 trap ':' INT QUIT
 "$@" <&0 &
-child=$!
+umbel_child=$!
 # A trapped signal interrupts wait before the worker is gone. Wait again until it is, then
 # once more for the status bash kept for it.
-while wait "$child"; [ $? -gt 128 ] && kill -0 "$child" 2>/dev/null; do :; done
-wait "$child" 2>/dev/null
+while wait "$umbel_child"; [ $? -gt 128 ] && kill -0 "$umbel_child" 2>/dev/null; do :; done
+wait "$umbel_child" 2>/dev/null
 status=$?
 signal=''
 if [ "$status" -gt 128 ] && name=$(kill -l "$((status - 128))" 2>/dev/null); then
   signal="SIG${name#SIG}"
-elif [ -n "$trapped" ]; then
-  signal="SIG$trapped"
+elif [ -n "$umbel_trapped" ]; then
+  signal="SIG$umbel_trapped"
 fi
 
 # Written to events/exit, and then ended the same way, so tmux's own pane status agrees.

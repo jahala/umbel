@@ -17,9 +17,9 @@ import { readTurnMarks } from './turn-marks.ts';
 import { deathWatch } from './wait-death.ts';
 import { failedTurn, failureWatch } from './wait-failure.ts';
 import { idleWatch } from './wait-idle.ts';
-import { inputWatch, signInResult } from './wait-input.ts';
+import { type InputWatch, inputWatch, signInResult } from './wait-input.ts';
 import type { WaitResult } from './wait-result.ts';
-import { snapshot, type Worker } from './worker.ts';
+import { isSameWorker, snapshot, type Worker } from './worker.ts';
 
 export interface WaitOpts {
   name: string;
@@ -77,12 +77,13 @@ export async function waitFor(opts: WaitOpts): Promise<WaitResult> {
   // A stop being read out outranks the deadline, and that read is bounded.
   let handingBack = false;
   const death = deathWatch(worker);
+  let input: InputWatch | undefined;
 
   async function look(): Promise<WaitResult> {
     const startedAt = Date.now();
     const marks = await readTurnMarks(worker.name, d, env);
     const since = opts.sinceMtime ?? (turnOpen(marks) ? marks.stop : 0);
-    const input = await inputWatch(worker);
+    input = await inputWatch(worker);
     const failure = failureWatch(worker);
     const idle =
       opts.idleTimeoutMs === undefined ? undefined : idleWatch(worker, opts.idleTimeoutMs);
@@ -129,10 +130,12 @@ export async function waitFor(opts: WaitOpts): Promise<WaitResult> {
           pane = await d.tmux.capturePane(worker.name, PATTERN_LINES, env).catch(() => '');
       }
       const met = await holds();
+      // The name may have gone to another worker, whose turns are not this one's.
+      if ((met !== undefined || probe) && !(await isSameWorker(worker))) return death.gone();
       if (met !== undefined) return await settle(met);
 
       // Before liveness: a worker that is blocked on a prompt is alive.
-      const asked = await input();
+      const asked = await input.look();
       if (asked !== undefined) return asked;
       if (probe) {
         const died = await death.look();
@@ -181,7 +184,9 @@ export async function waitFor(opts: WaitOpts): Promise<WaitResult> {
   });
 
   try {
-    return await Promise.race([look(), deadline, aborted]);
+    const result = await Promise.race([look(), deadline, aborted]);
+    await input?.told(result);
+    return result;
   } finally {
     over.abort();
   }

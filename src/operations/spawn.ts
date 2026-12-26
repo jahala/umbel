@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import type { Claim } from '../adapters/claims.ts';
 import type { Env } from '../core/env.ts';
 import { resolveEnvRefs } from '../core/env.ts';
 import {
@@ -12,6 +13,7 @@ import {
 import { generateSessionName, isValidSessionName } from '../core/id.ts';
 import { getProvider } from '../core/providers/registry.ts';
 import type { AgentProvider } from '../core/providers/types.ts';
+import { redact } from '../core/redact.ts';
 import type { EnvValue, Session } from '../core/types.ts';
 import { SessionSchema } from '../core/types.ts';
 import { composeWorkerEnv, envExports } from '../core/worker-env.ts';
@@ -65,16 +67,22 @@ export async function spawn(opts: SpawnOpts): Promise<SpawnResult> {
   if (!isValidSessionName(name)) throw new UmbelUsageError(`Invalid session name: ${name}`);
   // Held until the worker is up: finding a name free and taking it are two
   // steps, and a second spawn between them would take this one's worker down.
-  const release = await d.fs.claimName(name, env);
-  if (release === undefined) throw new UmbelUsageError(`Session ${name} is already starting.`);
+  const claim = await d.claims.takeClaim('spawning', name, env);
+  if (claim === undefined) throw new UmbelUsageError(`Session ${name} is already starting.`);
   try {
-    return await start(name, opts, d, env);
+    return await start(name, opts, claim, d, env);
   } finally {
-    await release();
+    await claim.release();
   }
 }
 
-async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<SpawnResult> {
+async function start(
+  name: string,
+  opts: SpawnOpts,
+  claim: Claim,
+  d: Deps,
+  env: Env,
+): Promise<SpawnResult> {
   const provider = getProvider(opts.provider ?? 'claude');
   checkLaunchOptions(provider, opts);
   const explicit = resolveEnvRefs(opts.workerEnv ?? {}, process.env);
@@ -159,13 +167,6 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
     ...launch.args,
   ];
 
-  const unwind = async (): Promise<void> => {
-    await d.tmux.killSession(name, env).catch(() => undefined);
-    // It holds the worker's environment until the wrapper has read it.
-    await d.tmux.deleteBuffer(envBuffer, env);
-    await d.fs.rmSession(name, env).catch(() => undefined);
-  };
-
   const session = SessionSchema.parse({
     name,
     cwd,
@@ -178,14 +179,36 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
     createdAt: Date.now(),
     repo,
     baseHead,
-    baseUrl: workerEnv.ANTHROPIC_BASE_URL ?? null,
+    baseUrl: workerEnv.ANTHROPIC_BASE_URL ? redact(workerEnv.ANTHROPIC_BASE_URL) : null,
     scratch,
     clean: opts.clean,
     turnStartEvent: provider.turnStartEvent,
   });
   await refuseRunning(d, name, env);
 
+  // A kill takes the claim away, with or without a worker to end yet.
+  const checkWanted = async (): Promise<void> => {
+    if (await claim.held()) return;
+    throw new UmbelUsageError(`Session ${name} was ended while it was starting.`);
+  };
+
+  const unwind = async (): Promise<void> => {
+    // It holds the worker's environment until the wrapper has read it.
+    await d.tmux.deleteBuffer(envBuffer, env);
+    // After a kill the name can belong to the next worker already.
+    const owner = await d.fs.readMeta(name, env).catch(() => undefined);
+    if (owner !== undefined && owner.createdAt !== session.createdAt) return;
+    const ended = await d.tmux.killSession(name, env).then(
+      () => true,
+      () => false,
+    );
+    // A worker that would not end stays on the list, where a kill can find it. One
+    // that was killed keeps the record its kill left.
+    if (ended && (await claim.held())) await d.fs.rmSession(name, env).catch(() => undefined);
+  };
+
   const startWorker = async (): Promise<void> => {
+    await checkWanted();
     // The remains of an earlier worker of this name, or of the try before.
     await d.tmux.killSession(name, env);
     await d.fs.createSession(name, env);
@@ -195,6 +218,7 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
     if (transcript !== undefined) await d.fs.recordTranscriptPath(name, transcript, env);
     if (confined !== undefined) await d.confine.install(sessionDir, confined);
     await d.launchFiles.write(launch.files);
+    await checkWanted();
     await d.tmux.newSession(
       {
         name,
@@ -209,6 +233,7 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
     if (signIn !== undefined) {
       throw new ProviderNotSignedInError(provider.name, signIn.line, signIn.cause);
     }
+    await checkWanted();
     await assertStarted(d, name, env);
   };
 
@@ -273,8 +298,7 @@ async function started(
     await Bun.sleep(FAKE_WARM_UP_MS);
     return undefined;
   }
-  // What went wrong with a CLI that cannot be watched is read from its pane next.
-  return await watchStartup(d, name, provider, env).catch(() => undefined);
+  return await watchStartup(d, name, provider, env);
 }
 
 // `tmux new-session -d` exits 0 once the server accepts the command, which does

@@ -4,6 +4,7 @@ import { classifyNotification } from '../core/notification.ts';
 import { getProvider } from '../core/providers/registry.ts';
 import type { AgentProvider } from '../core/providers/types.ts';
 import { notificationStands, wantsAnswer } from '../core/turn.ts';
+import type { Session } from '../core/types.ts';
 import { assertAlive, confirmTaken } from './confirm-send.ts';
 import type { Deps } from './deps.ts';
 import { defaultDeps } from './deps.ts';
@@ -20,6 +21,9 @@ export interface SendResult {
   sinceMtime: number;
 }
 
+// Longer than a send takes to have its prompt taken, or to give up on that.
+const OTHER_SEND_LIMIT_MS = 30_000;
+
 // Types a prompt, or the answer to what the worker is asking, and returns once
 // the worker has taken it.
 export async function send(opts: SendOpts): Promise<SendResult> {
@@ -31,12 +35,33 @@ export async function send(opts: SendOpts): Promise<SendResult> {
   const provider = getProvider(meta.provider);
   await assertAlive(d, name, env);
   // Typed now, a prompt could answer a startup dialog or be lost.
-  if ((await d.fs.startState(name, env)) !== undefined) {
+  if ((await d.claims.claimState('spawning', name, env)) !== undefined) {
     throw new UmbelUsageError(
       `${name} has not finished starting. If its spawn was interrupted, end it with umbel kill ${name} and spawn it again.`,
     );
   }
 
+  // One prompt at a time. Two that were typed together arrived as one text, and
+  // both sends reported that theirs was taken.
+  const claim = await d.claims.waitForClaim('sending', name, OTHER_SEND_LIMIT_MS, env);
+  if (claim === undefined) {
+    throw new UmbelUsageError(`${name} is still being sent another prompt. Send this one again.`);
+  }
+  try {
+    return await typeAndConfirm(d, meta, provider, prompt, env);
+  } finally {
+    await claim.release();
+  }
+}
+
+async function typeAndConfirm(
+  d: Deps,
+  meta: Session,
+  provider: AgentProvider,
+  prompt: string,
+  env: Env,
+): Promise<SendResult> {
+  const { name } = meta;
   // Read before typing, so only this prompt's turn can advance them.
   const marks = await readTurnMarks(name, d, env);
   const answering =
