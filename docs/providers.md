@@ -113,7 +113,7 @@ fake under `test/fixtures/`, and record a real transcript to test against.
 ## codex
 
 - **Hooks in a project folder are ignored** inside a linked git worktree
-  ([codex-worktree-hooks.md](codex-worktree-hooks.md)). umbel keeps one `CODEX_HOME`
+  ([codex-worktree-hooks.md](evidence/codex-worktree-hooks.md)). umbel keeps one `CODEX_HOME`
   for all its workers: `auth.json` is a link to the user's, `config.toml` is copied
   once, `hooks.json` is umbel's.
 - **"Hooks need review"** appears whenever umbel's `hooks.json` changed. Its options

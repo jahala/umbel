@@ -41,7 +41,7 @@ umbel read reviewer
 
 A single supervisor can drive workers across providers concurrently. The provider is recorded in `meta.json` per session so `send`/`wait`/`read`/`kill` auto-route — no `--provider` needed after spawn.
 
-Full verb list: `spawn`, `send`, `wait`, `read`, `actions`, `diff`, `status`, `ls`, `kill`, `prune`, `attach`, `capture`, `logs`, `run`, `host`, `mcp`. `umbel VERB --help` explains each one.
+Full verb list: `spawn`, `send`, `wait`, `read`, `actions`, `diff`, `status`, `ls`, `kill`, `prune`, `attach`, `capture`, `logs`, `run`, `host`, `mcp`, `redact`. `umbel VERB --help` explains each one.
 
 ## Workflow mode
 
@@ -53,10 +53,12 @@ workers:
     provider: claude
     model: sonnet
     cwd: ./worktrees/review
+    unattended: true
   fixer:
     provider: codex
     model: o4-mini
     cwd: ./worktrees/fix
+    unattended: true
 
 steps:
   - run: reviewer
@@ -66,22 +68,20 @@ steps:
 
   - run: fixer
     needs: [reviewer]
-    prompt: "Apply these fixes:\n{{ steps.reviewer.outputs.review }}"
-    wait:
-      all:
-        - stop
-        - file: worktrees/fix/tests-passed
+    prompt: "Apply these fixes, then run the tests:\n{{ steps.reviewer.outputs.review }}"
+    outputs:
+      summary: assistant_last_message
 ```
 
 ```bash
 umbel run review-then-fix.yaml
 ```
 
-Steps run in parallel where `needs` allows. Templating is minimal on purpose: `{{ env.X }}` and `{{ steps.NAME.outputs.X }}`. See [docs/workflows.md](docs/workflows.md).
+Steps run in parallel where `needs` allows. `unattended` lets a worker act without asking, so give each one a worktree of its own. Templating is minimal on purpose: `{{ env.X }}` and `{{ steps.NAME.outputs.X }}`. See [docs/workflows.md](docs/workflows.md).
 
-## `umbel -p` — drop-in for `claude -p` / `codex -p` / `gemini -p`
+## `umbel -p` — one prompt, one answer
 
-One prompt in, the answer out, with the provider as a parameter:
+It takes the place of `claude -p`, `codex exec` and `gemini -p`, with the provider as a parameter:
 
 ```bash
 umbel -p "summarise $FILE" --provider claude --model sonnet --allowed-tools Read
@@ -114,6 +114,7 @@ Or take the archive for your machine from the [latest release](https://github.co
   - `claude` (Claude Pro / Max — subscription-billed)
   - `codex` (ChatGPT Plus / Pro / Team / Enterprise — subscription-billed)
   - `gemini` (Google AI Pro / Ultra — subscription-billed). Tested with the real CLI and a stand-in for Google's model, not yet on a Google account
+  - `agy` (Google's Antigravity CLI, on a Google account)
   - `opencode` (no subscription — local via `ollama/…`, free-tier via `opencode/big-pickle`, or API-billed via `anthropic/…` / `openrouter/…` with your own key)
 
 Providers without their binary installed simply can't be selected. `umbel spawn --provider gemini` fails loudly when tmux can't exec `gemini`.

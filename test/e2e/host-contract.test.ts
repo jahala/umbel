@@ -6,9 +6,7 @@
  * a command prefix. The two runs are compared field by field; only the fields
  * that must differ (names, paths, timestamps, the host) are set aside.
  *
- * The exec host is the seam's permanent test (docs/plans/cloud-host.md, check
- * 2): a cloud host later plugs in behind the same seam and must pass the same
- * suite.
+ * Any other kind of host has to pass the same suite.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';

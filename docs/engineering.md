@@ -13,7 +13,9 @@ nothing holds says so.
 | Strict types, no `any`, no unused names | `bun run typecheck`, `bun run lint` |
 | The shell scripts hold up under shellcheck | `bun run lint:shell` |
 | A verb's fields are written once, for the CLI and MCP | `test/unit/verbs.test.ts`, `verb-help.test.ts` |
-| Documented examples, flags and variables exist | `workflow-docs`, `env-docs`, `opencode-config-doc` and `verb-help` tests |
+| Documented examples, flags, exit codes and variables exist | `workflow-docs`, `cli-reference`, `env-docs`, `opencode-config-doc` and `verb-help` tests |
+| A document points only at files that exist | `test/unit/docs-paths.test.ts` |
+| A worker's options are written once and reach a host | `test/unit/host-spawn.test.ts` |
 | Wait reasons and exit codes match the contract with plotplot | `test/unit/runner-contract.test.ts` |
 | `garden.json` states the real version, that release's archives, the tool count and the start-up cost | `test/integration/garden.test.ts` |
 | A secret never reaches a command line | `test/integration/worker-env*.test.ts` |

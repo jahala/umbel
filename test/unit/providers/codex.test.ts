@@ -12,7 +12,7 @@ import { HOOKS, launchOptions } from '../../support/launch.ts';
 
 // codex delivers hooks via a global <stateDir>/codex-home/hooks.json because a
 // project .codex/hooks.json is silently ignored inside linked git worktrees
-// (see docs/codex-worktree-hooks.md). spawn injects stateDir (umbel state root)
+// (see docs/evidence/codex-worktree-hooks.md). spawn injects stateDir (umbel state root)
 // and userCodexHome (the user's real CODEX_HOME — auth/config source).
 const STATE_DIR = '/state';
 const USER_CODEX_HOME = '/home/user/.codex';
