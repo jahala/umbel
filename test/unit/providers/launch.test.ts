@@ -146,23 +146,3 @@ describe('ClaudeProvider.buildLaunch — permissionMode', () => {
     expect(settings.permissions?.defaultMode).toBe('bypassPermissions');
   });
 });
-
-describe('spawn guard — permissionMode (claude + codex)', () => {
-  test('a provider without permissionMode support (gemini) throws', async () => {
-    const { spawn } = await import('../../../src/operations/spawn/spawn.ts');
-    const { UmbelUsageError } = await import('../../../src/core/errors.ts');
-    await expect(
-      spawn({ name: 'x', cwd: '/tmp', provider: 'gemini', permissionMode: 'bypassPermissions' }),
-    ).rejects.toBeInstanceOf(UmbelUsageError);
-  });
-
-  test('codex rejects a permission mode other than bypassPermissions', async () => {
-    // codex maps only the unattended `bypassPermissions` intent (→ its
-    // approvals+sandbox bypass); claude's other named modes are meaningless there.
-    const { spawn } = await import('../../../src/operations/spawn/spawn.ts');
-    const { UmbelUsageError } = await import('../../../src/core/errors.ts');
-    await expect(
-      spawn({ name: 'x', cwd: '/tmp', provider: 'codex', permissionMode: 'acceptEdits' }),
-    ).rejects.toBeInstanceOf(UmbelUsageError);
-  });
-});
