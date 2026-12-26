@@ -53,6 +53,7 @@ A verb that works on one session takes its name as the first word, or as `--name
 |---|---|
 | `name`, `provider`, `cwd`, `createdAt` | What it is, and when it started, in milliseconds since the epoch |
 | `model`, `allowedTools`, `permissionMode` | As asked for at the spawn, and absent when they were not |
+| `bin` | The binary it runs in place of the provider's own (`UMBEL_CLAUDE_BIN`), absent without one |
 | `unattended`, `clean`, `anonymous` | `true` or `false`. An anonymous one was given its name by umbel |
 | `repo`, `baseHead` | The repository's main folder and the commit it stood at. `null` outside git |
 | `scratch` | The one folder a read-only worker may write in, or `null` |

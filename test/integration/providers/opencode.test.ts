@@ -12,7 +12,7 @@ import { status } from '../../../src/operations/views/status.ts';
 import { waitFor } from '../../../src/operations/wait/wait.ts';
 import { bench } from '../../support/bench.ts';
 import { withEnv } from '../../support/cli.ts';
-import { spawnFake } from '../../support/fakes.ts';
+import { FAKE, spawnFake } from '../../support/fakes.ts';
 import { filesWithTheSecret, PLANTED_SECRET } from '../../support/secret.ts';
 
 const at = bench();
@@ -41,12 +41,12 @@ const EXPORT = JSON.stringify({
   ],
 });
 
-// The fake CLI answers prompts; its export is given here, so no test asks an
-// opencode installed on the machine about its own sessions.
+// The fake CLI answers prompts; its export is given here. It is asked of the binary
+// the worker runs: another opencode may be missing, and does not know the session.
 const deps = {
   exec: {
     run: async (argv: readonly string[]): Promise<string> => {
-      if (argv[0] === 'opencode' && argv[1] === 'export') return EXPORT;
+      if (argv[0] === FAKE.opencode && argv[1] === 'export') return EXPORT;
       throw new Error(`unexpected argv: ${argv.join(' ')}`);
     },
   },

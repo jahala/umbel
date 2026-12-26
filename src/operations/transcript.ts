@@ -47,7 +47,8 @@ export async function readOnce(
   if (provider.exportTranscript !== undefined) {
     const id = (await d.fs.readEvent(session.name, 'session-id', env)).trim();
     if (id === '') return undefined;
-    return await runProviderCommand(d, provider, provider.exportTranscript(id), {
+    const asking = provider.exportTranscript(session.bin ?? provider.name, id);
+    return await runProviderCommand(d, provider, asking, {
       cwd: session.cwd,
       timeoutMs: EXPORT_TIMEOUT_MS,
     });

@@ -53,8 +53,8 @@ export const OpenCodeProvider: AgentProvider = {
     return { ...env, OPENCODE_PERMISSION: JSON.stringify({ ...caller, question: 'deny' }) };
   },
 
-  exportTranscript(sessionId: string): readonly string[] {
-    return ['opencode', 'export', sessionId];
+  exportTranscript(bin: string, sessionId: string): readonly string[] {
+    return [bin, 'export', sessionId];
   },
 
   // opencode binds an unknown -m to whatever provider it falls back to, so a

@@ -238,7 +238,7 @@ export interface AgentProvider extends TranscriptReader {
   // SQLite-backed) declare the argv to run to export it as text. PURE — returns
   // the command; the operations layer executes it. Such a provider's hooks name
   // no transcript path.
-  exportTranscript?(sessionId: string): readonly string[];
+  exportTranscript?(bin: string, sessionId: string): readonly string[];
 
   // Optional: interactive startup dialogs this provider's TUI shows on first
   // launch in a fresh cwd (workspace-trust prompts, hook-review prompts).
