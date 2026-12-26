@@ -8,7 +8,7 @@ function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) return sourceFiles(path);
-    return entry.name.endsWith('.ts') ? [path] : [];
+    return /\.(ts|js|sh)$/.test(entry.name) ? [path] : [];
   });
 }
 
@@ -23,12 +23,12 @@ function documentedNames(): string[] {
   );
 }
 
-// Every UMBEL_* name src reads from an environment object.
+// Every UMBEL_* name src reads, from an environment object or in a shell script.
 function readNames(): string[] {
   const names = new Set<string>();
   for (const file of sourceFiles(join(ROOT, 'src'))) {
     const text = readFileSync(file, 'utf8');
-    for (const match of text.matchAll(/(?:process\.env|env)\??\.(UMBEL_[A-Z0-9_]+)/g)) {
+    for (const match of text.matchAll(/(?:\benv\??\.|\$\{?)(UMBEL_[A-Z0-9_]+)/g)) {
       if (match[1] !== undefined) names.add(match[1]);
     }
   }
