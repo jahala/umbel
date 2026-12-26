@@ -2,7 +2,7 @@
   "name": "umbel",
   "summary": "Runs one unit of agent work in an interactive agent CLI over tmux, and hands back a result the caller can branch on.",
   "kind": ["conductor", "channel"],
-  "version": "0.0.1",
+  "version": "0.1.0",
   "install": {
     "git": {
       "url": "https://github.com/jahala/umbel",
