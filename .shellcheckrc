@@ -1,0 +1,4 @@
+external-sources=true
+source-path=SCRIPTDIR
+# One redirect for each line written: every line is an event of its own.
+disable=SC2129

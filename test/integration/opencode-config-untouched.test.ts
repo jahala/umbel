@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
-import { PLUGIN_SOURCE } from '../../src/core/providers/opencode-plugin.ts';
+import plugin from '../../src/core/providers/opencode-plugin.js' with { type: 'text' };
 import { spawn } from '../../src/operations/spawn.ts';
 
 const RUN_ID = randomBytes(4).toString('hex');
@@ -108,7 +108,7 @@ describe('the umbel opencode plugin', () => {
     expect(await readFile(cfgPath, 'utf8')).toBe(config);
     expect((await stat(cfgPath)).mtimeMs).toBe(mtimeBefore);
     expect(await readdir(join(xdg, 'opencode', 'plugin'))).toEqual([PLUGIN_FILE]);
-    expect(await readFile(pluginPath, 'utf8')).toBe(PLUGIN_SOURCE);
+    expect(await readFile(pluginPath, 'utf8')).toBe(plugin);
   });
 
   test('another version of the plugin is replaced', async () => {
@@ -118,7 +118,7 @@ describe('the umbel opencode plugin', () => {
 
     await spawnOpencode({ UMBEL_STATE: stateA, XDG_CONFIG_HOME: xdg }, cwd, sessionName('d'));
 
-    expect(await readFile(pluginPath, 'utf8')).toBe(PLUGIN_SOURCE);
+    expect(await readFile(pluginPath, 'utf8')).toBe(plugin);
   });
 
   test('with no config, spawn writes the plugin and creates no opencode.jsonc', async () => {
@@ -126,7 +126,7 @@ describe('the umbel opencode plugin', () => {
 
     await spawnOpencode({ UMBEL_STATE: stateA, XDG_CONFIG_HOME: xdg }, cwd, sessionName('e'));
 
-    expect(await readFile(pluginPath, 'utf8')).toBe(PLUGIN_SOURCE);
+    expect(await readFile(pluginPath, 'utf8')).toBe(plugin);
     expect(await exists(cfgPath)).toBe(false);
   });
 });

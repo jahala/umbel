@@ -23,8 +23,9 @@
     "test:smoke:agy": "bun test ./test/smoke/agy/*.smoke.ts",
     "lint": "biome check src test scripts",
     "lint:fix": "biome check --write src test scripts",
+    "lint:shell": "shellcheck $(git ls-files '*.sh' .githooks)",
     "typecheck": "tsc --noEmit",
-    "check": "bun run typecheck && bun run lint && bun run test"
+    "check": "bun run typecheck && bun run lint && bun run lint:shell && bun run test"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

@@ -59,7 +59,7 @@ Where to look:
 | When is a wait over? | `operations/wait.ts`, with `wait-input`, `wait-idle` and `wait-death` |
 | Which exit code? | `core/wait-reasons.ts` for waits, `core/errors.ts` for the rest |
 | What does a provider have to answer? | `core/providers/types.ts` |
-| What do the hooks write? | `adapters/hooks.ts` for the scripts, `adapters/fs-state.ts` for the files |
+| What do the hooks write? | the scripts in `adapters/hooks/`, `adapters/fs-state.ts` for the files |
 
 ## State on disk
 

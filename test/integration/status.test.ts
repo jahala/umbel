@@ -12,7 +12,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ensureGlobalHooks } from '../../src/adapters/hooks.ts';
+import { ensureGlobalHooks } from '../../src/adapters/hooks/install.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { SessionNotFoundError } from '../../src/core/errors.ts';
 import { kill } from '../../src/operations/kill.ts';

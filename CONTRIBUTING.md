@@ -4,7 +4,7 @@
 
 ```sh
 bun install
-brew install tmux   # macOS; on Linux: sudo apt-get install -y tmux jq
+brew install tmux shellcheck   # macOS; on Linux: sudo apt-get install -y tmux jq shellcheck
 git config core.hooksPath .githooks
 bun run check       # types, lint and every test
 ```

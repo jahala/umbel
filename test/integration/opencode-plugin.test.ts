@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ensureGlobalHooks } from '../../src/adapters/hooks.ts';
+import { ensureGlobalHooks } from '../../src/adapters/hooks/install.ts';
 import { OpenCodeProvider } from '../../src/core/providers/opencode.ts';
 import { filesWithTheSecret, PLANTED_SECRET } from '../support/secret.ts';
 

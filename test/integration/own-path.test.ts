@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ownPath } from '../../src/adapters/own-path.ts';
+import { ownPath } from '../../src/adapters/hooks/own-path.ts';
 
 // Homebrew keeps each version in a folder of its own, clears the old one away on an
 // upgrade, and leaves a link that always leads to the newest (umbel#214).
