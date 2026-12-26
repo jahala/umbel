@@ -2,13 +2,13 @@
   "name": "umbel",
   "summary": "Runs one unit of agent work in an interactive agent CLI over tmux, and hands back a result the caller can branch on.",
   "kind": ["conductor", "channel"],
-  "version": "0.2.0",
+  "version": "0.3.0",
   "install": {
     "binaries": {
-      "aarch64-apple-darwin": "https://github.com/jahala/umbel/releases/download/v0.2.0/umbel-darwin-arm64.tar.gz",
-      "x86_64-apple-darwin": "https://github.com/jahala/umbel/releases/download/v0.2.0/umbel-darwin-x64.tar.gz",
-      "aarch64-unknown-linux-gnu": "https://github.com/jahala/umbel/releases/download/v0.2.0/umbel-linux-arm64.tar.gz",
-      "x86_64-unknown-linux-gnu": "https://github.com/jahala/umbel/releases/download/v0.2.0/umbel-linux-x64.tar.gz"
+      "aarch64-apple-darwin": "https://github.com/jahala/umbel/releases/download/v0.3.0/umbel-darwin-arm64.tar.gz",
+      "x86_64-apple-darwin": "https://github.com/jahala/umbel/releases/download/v0.3.0/umbel-darwin-x64.tar.gz",
+      "aarch64-unknown-linux-gnu": "https://github.com/jahala/umbel/releases/download/v0.3.0/umbel-linux-arm64.tar.gz",
+      "x86_64-unknown-linux-gnu": "https://github.com/jahala/umbel/releases/download/v0.3.0/umbel-linux-x64.tar.gz"
     }
   },
   "faces": {
