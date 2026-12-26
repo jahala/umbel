@@ -288,6 +288,11 @@ describe('kill during a spawn', () => {
             lastWords: async () => '',
             newSession: async (...args: Parameters<typeof tmux.newSession>) => {
               await tmux.newSession(...args);
+              // Until it is up it can still lose its environment to the unwind, and end.
+              const by = Date.now() + 30_000;
+              while (!(await tmux.capturePane(name, 0, env)).includes('❯') && Date.now() < by) {
+                await Bun.sleep(20);
+              }
               throw new Error('the server went quiet');
             },
             // The first clears what an earlier worker of the name left.

@@ -86,7 +86,7 @@ export const CodexProvider: AgentProvider = {
   buildLaunch(opts): ProviderLaunchSpec {
     // Hook delivery via a global $CODEX_HOME/hooks.json — NOT <cwd>/.codex/hooks.json,
     // which codex silently ignores inside linked git worktrees (verified against
-    // 0.133.0; see docs/codex-worktree-hooks.md). umbel points the worker at an
+    // 0.133.0; see docs/evidence/codex-worktree-hooks.md). umbel points the worker at an
     // isolated, shared CODEX_HOME under the state dir: auth.json is symlinked from
     // the user's real CODEX_HOME (no secret copy; token refresh shared) and
     // config.toml is copied once (carries model/endpoint/MCP, kept isolated so

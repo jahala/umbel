@@ -20,13 +20,13 @@ Only the latest minor release receives security updates. Older versions don't.
 - installs its hook scripts in `$UMBEL_STATE/hooks/` (default `~/.umbel/`) and keeps each session's record in `$UMBEL_STATE/sessions/<name>/`;
 - keeps a `CODEX_HOME` for its codex workers in `$UMBEL_STATE/codex-home/`, with a link to your `auth.json`;
 - writes one plugin file in opencode's global plugin directory, which does nothing for an opencode you start yourself;
-- writes `<cwd>/.gemini/settings.json` for a gemini worker and removes it on `kill`. A file of your own there is overwritten.
+- gives its gemini workers a settings file of their own in `$UMBEL_STATE/gemini/`. It changes none of yours.
 
 **What umbel protects.** A worker inherits a short, named list of your environment variables. The values reach it through a tmux buffer, never on a command line, and are never written to disk.
 
-What umbel itself writes of a worker's output (its last screen, a permission prompt, a workflow's outputs) loses its secrets first. A secret is known by its shape or by the name beside it, so one in disguise, such as a password in base64, is missed. The CLIs' own transcripts are theirs, and hold whatever the worker saw.
+What umbel itself writes of a worker's output (its last screen, a permission prompt, a workflow's outputs) loses its secrets first. A secret is known by its shape or by the name beside it, so one in disguise, such as a password in base64, is missed. So is a value you passed with `--env`, if the worker prints it and nothing about it looks like a secret. The CLIs' own transcripts are theirs, and hold whatever the worker saw.
 
-A worker spawned with `--read-only` cannot change your repository or your other projects: the operating system refuses the write. That stops an agent that oversteps. It is no jail for hostile code, which could ask another program of yours to write for it.
+A worker spawned with `--read-only` cannot change your repository or your other projects: the operating system refuses the write. That stops an agent that oversteps. It is no jail for hostile code, which could ask another program of yours to write for it, or rename a folder above the repository.
 
 **What it does not protect.** Any other worker is not sandboxed. It can do what your user can do. `--unattended` turns off the CLI's own permission prompts, so give such a worker a disposable worktree and check its work before you use it. A host added with `umbel host add` is a command umbel runs, so add only ones you trust.
 

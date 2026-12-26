@@ -12,7 +12,7 @@ umbel --help                     Show the global usage
 umbel --version                  Show version
 ```
 
-`umbel <verb> --help` (or `-h`) prints that verb's page and exits 0 without running it: its synopsis, its flags with one line each, and its exit codes where they differ from the global table below. The flag list is generated from the per-verb table in `src/faces/verbs.ts` and a test compares it with the flags each CLI handler reads, so a flag the parser accepts cannot be missing from the help.
+`umbel <verb> --help` (or `-h`) prints that verb's page and exits 0 without running it: its synopsis, its flags with one line each, and its exit codes where they differ from the global table below. The page and the parser read the same table, `src/faces/verb-help.ts`, so a flag the parser accepts cannot be missing from the help. `test/unit/cli-reference.test.ts` holds this document to it.
 
 ## Exit codes
 
@@ -29,7 +29,7 @@ umbel --version                  Show version
 | 126 | `wait` input — worker is blocked waiting for input (permission prompt / elicitation). Also `spawn` refused because the CLI needs a person to sign in: the same class, blocked. |
 | 130 | SIGINT — operation aborted by the user |
 
-The mapping lives in `errorExitCode` (`src/faces/cli.ts`), `WAIT_EXIT_CODES` (`src/core/wait-reasons.ts`), `SPAWN_EXIT_CODES` (`src/core/spawn-refusals.ts`) and `HOST_UNREACHABLE_EXIT_CODE` (`src/core/errors.ts`).
+The mapping lives in `errorExitCode` (`src/faces/output.ts`), `WAIT_EXIT_CODES` (`src/core/wait-reasons.ts`), `SPAWN_EXIT_CODES` (`src/core/spawn-refusals.ts`) and `HOST_UNREACHABLE_EXIT_CODE` (`src/core/errors.ts`).
 
 With `--json`, or `--output-format json` for `-p`, a verb that fails prints one line on stderr instead of `umbel: <message>`: `{"error": "<class>", "message": "..."}`, where `<class>` is the error's name, such as `SessionNotFoundError`. The exit code is the same. This is how umbel reads a failure back from a host: exit code 1 is shared by most error classes, so the name says which one it was. `WAIT_EXIT_CODES` is tested against the runner contract in jahala/plotplot; the wait section says how its pin is updated.
 
@@ -44,6 +44,19 @@ A worker's pane is kept after its death. `remain-on-exit` is set on the tmux ses
 ## Verbs
 
 Every verb answers `umbel <verb> --help` with its own page. The sections below are the fuller reference.
+
+A verb that works on one session takes its name as the first word, or as `--name NAME`.
+
+**A session in JSON.** `spawn --json` prints it under `session`, and each `status` entry begins with it:
+
+| Field | Holds |
+|---|---|
+| `name`, `provider`, `cwd`, `createdAt` | What it is, and when it started, in milliseconds since the epoch |
+| `model`, `allowedTools`, `permissionMode` | As asked for at the spawn, and absent when they were not |
+| `unattended`, `clean`, `anonymous` | `true` or `false`. An anonymous one was given its name by umbel |
+| `repo`, `baseHead` | The repository's main folder and the commit it stood at. `null` outside git |
+| `scratch` | The one folder a read-only worker may write in, or `null` |
+| `baseUrl` | The custom model endpoint, without its password, or `null` |
 
 ### spawn
 
@@ -325,7 +338,7 @@ umbel status [name] [--all] [--repo PATH] [--json]
 
 A listing holds the local sessions, then the sessions on each host that this state root spawned there. Every entry carries `host`: `local`, or the host's name.
 
-Each entry adds `state`, `needsInput`, `needsInputReason` (`permission` \| `idle` \| `question`), and `pendingTool` to the persisted session fields.
+Each entry adds to the [session's own fields](#verbs): `host`, `alive`, `state`, `needsInput`, `workspace`, and, when there is something to say, `needsInputReason` (`permission` \| `idle` \| `question`), `pendingTool`, `lastActivityAt`, `reportedModel`, `awaitingProviderSince`, `runningCommands`, `quota` and `dead` (`{exitCode, at}`).
 
 `state` is one word for what the worker is doing. `starting` means its `spawn` has not finished. One that stays so was interrupted: the worker may be running with nobody watching it, `send` refuses it, and `umbel kill` ends it. `busy` means a turn is open: the newer of the worker's turn-start and `events/sent` (written by every `send` that opens a turn) is newer than its newest stop. `idle` means no turn is open, including a worker whose only notification is the done-and-idle prompt (`needsInputReason: idle`). `input` means it is waiting on a person: a permission prompt or a question. `dead` means it is gone. A worker umbel has sent no prompt to, on a provider that signals no turn start (codex, gemini, agy), answers `alive`, since busy and idle cannot be told apart yet. The same word drives the table's STATUS column.
 
@@ -771,7 +784,7 @@ umbel host ls [--json]
 umbel host rm NAME [--force]
 ```
 
-Everything after `--command` is the host's command, kept as given; its own flags are not umbel's. Hosts live in `$UMBEL_STATE/hosts.json`. The name `local` is this machine and cannot be added. `host rm` refuses a host that still holds sessions; remove them first with `kill --purge` or `prune`. An action refuses what it does not take. For a host that is gone for good, `host rm --force` drops those sessions' records here and leaves the host alone, since it cannot be reached.
+Everything after `--command` is the host's command, kept as given; its own flags are not umbel's. Hosts live in `$UMBEL_STATE/hosts.json`. The name `local` is this machine and cannot be added. `host rm` refuses a host that still holds sessions; remove them first with `kill --purge` or `prune`. An action refuses what it does not take. `host ls --json` prints a list of `{kind, name, command}`, where `kind` is `exec`. For a host that is gone for good, `host rm --force` drops those sessions' records here and leaves the host alone, since it cannot be reached.
 
 `ls` and `status` with no name list every host that answers. A host that does not is named on stderr (with `--json`, as an error line), its sessions are left out, and the exit code is 69; the rest of the listing still prints. Over MCP, the listing's second content item names it.
 
@@ -817,7 +830,7 @@ If `PROMPT` is omitted and stdin is not a TTY, the prompt is read from stdin.
 | `--resume NAME` | — | Continue this session, which must exist. It stays alive afterwards. |
 | `--cwd PATH` | `$PWD` | Working directory. |
 | `--provider claude\|codex\|gemini\|opencode\|agy` | `claude` | Which CLI to launch. Unknown values → exit 2 with a message listing valid providers. |
-| `--model MODEL` | provider default | Free-form model string passed to the provider. Each provider validates its own model names at launch time. For `opencode`, a model `opencode models` does not list is refused (exit 2) before a worker exists. |
+| `--model MODEL` | provider default | Free-form model string passed to the provider. Each provider validates its own model names at launch time. For `opencode` and `agy`, a model the CLI does not list is refused (exit 2) before a worker exists. |
 | `--allowed-tools`, `--permission-mode`, `--unattended`, `--read-only`, `--clean`, `--host` | — | As for [`spawn`](#spawn). |
 | `--env KEY=VALUE`, `--env KEY` | — | Give the worker a variable (repeatable), as for [`spawn`](#worker-environment). |
 | `--output-format text\|json` | `text` | `json` emits `{"text": "...", "sessionName": "..."}`. |

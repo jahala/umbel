@@ -125,8 +125,8 @@ describe('fake-opencode.sh — fixture mechanics (must PASS)', () => {
 // validation / ProviderUnknownError about 'opencode' being an unknown provider.
 // ---------------------------------------------------------------------------
 
-// Minimal sample opencode-export JSON matching the real shape from §4 of
-// docs/research/opencode-surface.md. The assistant text is OPENCODE_OK.
+// A small example of what `opencode export` prints. The assistant text is
+// OPENCODE_OK.
 const SAMPLE_EXPORT_JSON = JSON.stringify({
   info: {
     id: 'ses_fake123',

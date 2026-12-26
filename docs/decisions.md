@@ -17,7 +17,7 @@ interfaces. Everything umbel hands back as an answer comes from the transcript.
 ## D-3 · codex workers share one CODEX_HOME that umbel manages (13 June 2026)
 
 codex ignores project hooks inside a linked worktree, which is where most workers
-run. Evidence: [codex-worktree-hooks.md](codex-worktree-hooks.md).
+run. Evidence: [codex-worktree-hooks.md](evidence/codex-worktree-hooks.md).
 
 ## D-4 · Every state root has its own tmux server (20 August 2026)
 
@@ -30,7 +30,7 @@ pleach decides by them. A new reason lands in the contract first (#84).
 ## D-6 · A worker inherits a named list of variables, through a tmux buffer (18 September 2026)
 
 Keys were readable in the process list. Evidence:
-[worker-env-93.md](worker-env-93.md).
+[worker-env-93.md](evidence/worker-env-93.md).
 
 ## D-7 · agy runs in its streaming mode (24 September 2026)
 
@@ -126,3 +126,15 @@ each tool does its own and proves it on the contract's table of cases.
 0.1.0, byte for byte, on 356 texts (17.5 MB of this repository and of real transcripts),
 once the one rule newer than that release was set aside. A pattern changes here only with
 a row in the shared table.
+
+## D-18 · umbel processes take turns through files, and a kill leaves nothing running (26 December 2026)
+
+Two sends at once reached a worker as one prompt, and a kill could not stop a spawn that
+had no worker yet. With no daemon there is nobody to ask, so what only one process may do
+is a claim: a file that names the process, taken by a hard link, free again when that
+process is gone or ten minutes have passed. A second send waits up to 30 seconds and then
+says so.
+
+A kill also ends the commands the worker left in the background. The caller takes the
+worktree for quiet once the worker is gone, and a build that goes on writing to it breaks
+that. A server that is to outlive its worker has to be started by the caller.
