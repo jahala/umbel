@@ -73,11 +73,13 @@ the exact code.
 ### The tests
 
 19. **The suite writes transcripts into the person's own `~/.claude/projects`**
-    (`integration/cli-inproc.test.ts:124` and five more). Open, T1 below.
+    (`integration/cli-inproc.test.ts:124` and five more). *Fixed, #226.* A run has a home
+    folder of its own, and a test fails when anything lands in the real one.
 20. **Ten deliberate breaks of risky behaviour left every test green.** The code is right,
-    and nothing would notice if it stopped being so. Open, T2 below.
+    and nothing would notice if it stopped being so. *Fixed, #226.* Each break now turns a
+    named test red.
 21. **Some tests claim what they never check, and set-up is copied into dozens of files.**
-    Open, T3 and T4 below.
+    The claims are *fixed, #226*. The set-up is open, T4 below.
 
 ## What is good, and to be protected
 
@@ -96,9 +98,6 @@ the exact code.
 
 | | Work | Owner | Done when |
 |---|---|---|---|
-| T1 | A test run keeps out of the person's home | executable now | a run with a fresh home leaves it empty, and a test holds that |
-| T2 | A test for each of the ten breaks | executable now | each break turns a named test red |
-| T3 | Tests assert what their names say | executable now | the list in finding 21 is empty |
 | T4 | Shared test set-up, and test files named after their subject | executable now | one command runner, one state set-up and one fake set-up in `test/support/` |
 | T5 | agy on its real CLI with the new way of typing | needs agy's quota | `UMBEL_SMOKE=1 bun run test:smoke:agy` passes |
 | T6 | gemini on a real account | needs an account Google accepts | the gemini smoke tests pass |
