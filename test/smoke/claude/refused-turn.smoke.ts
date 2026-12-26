@@ -41,9 +41,9 @@ smokeDescribe('claude', 'claude: a turn the provider refuses', () => {
       status = refusal;
       const name = `refused-${refusal}`;
       // claude tries ten times by default, waiting longer each time.
-    const once = ['--env', 'CLAUDE_CODE_MAX_RETRIES=1'];
-    const spawned = await b.umbel(['spawn', '--name', name, '--cwd', b.cwd, ...once]);
-    expect(spawned).toMatchObject({ code: 0 });
+      const once = ['--env', 'CLAUDE_CODE_MAX_RETRIES=1'];
+      const spawned = await b.umbel(['spawn', '--name', name, '--cwd', b.cwd, ...once]);
+      expect(spawned).toMatchObject({ code: 0 });
       expect(await b.umbel(['send', name, 'Say OK'])).toMatchObject({ code: 0 });
       const waited = await b.umbel(['wait', name, '--timeout', '30s', '--json']);
       expect(waited.code).toBe(code);
