@@ -10,118 +10,31 @@
  * the stop alone returns within milliseconds; one that reads the export waits
  * for the handback.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
-import { randomBytes } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { killSession } from '../../src/adapters/tmux.ts';
+import { bench } from '../support/bench.ts';
+import { sendFrom, umbel } from '../support/cli.ts';
+import { type FakeWorker, FIXTURES, spawnWorker } from '../support/fakes.ts';
 
-const MAIN = join(import.meta.dir, '../../src/main.ts');
-const FIXTURES = join(import.meta.dir, '..', 'fixtures');
-const FAKE_OPENCODE = join(FIXTURES, 'fake-opencode.sh');
-const RUN_ID = randomBytes(4).toString('hex');
+const at = bench();
 
 // Longer than the time a stop alone would take to settle, and longer than the
 // read-at-stop poll, so a wait that reads the export cannot return before it.
 const FINAL_AFTER_MS = 1500;
 
-interface RunResult {
-  code: number;
-  stdout: string;
-  stderr: string;
-}
-
-async function runCli(args: string[], env: Record<string, string>): Promise<RunResult> {
-  const proc = Bun.spawn(['bun', 'run', MAIN, ...args], {
-    stdin: 'ignore',
-    stdout: 'pipe',
-    stderr: 'pipe',
-    env: { ...process.env, ...env },
-  });
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  return { code: code ?? 1, stdout, stderr };
-}
-
-interface Worker {
-  name: string;
-  env: Record<string, string>;
-  root: string;
-}
-
-const CREATED: Worker[] = [];
-
-afterEach(async () => {
-  await Promise.all(
-    CREATED.splice(0).map(async (w) => {
-      await killSession(w.name, w.env).catch(() => undefined);
-      await rm(w.root, { recursive: true, force: true });
-    }),
-  );
-});
-
-async function spawnOpencode(fakeEnv: Record<string, string> = {}): Promise<Worker> {
-  const root = await mkdtemp(join(tmpdir(), 'umbel-oc-turn-end-'));
-  const state = join(root, 'state');
-  const cwd = join(root, 'cwd');
-  const xdg = join(root, 'xdg');
-  const bin = join(root, 'bin');
-  await Promise.all([mkdir(state), mkdir(cwd), mkdir(xdg), mkdir(bin)]);
-
-  // `opencode export` runs from this CLI process, not from the worker, so the
-  // export path is served by a shim on PATH rather than by the worker binary.
-  const shim = join(bin, 'opencode');
-  await Bun.write(shim, `#!/usr/bin/env bash\nexec "${FAKE_OPENCODE}" "$@"\n`);
-  await chmod(shim, 0o755);
-
-  const exportFile = join(root, 'export.json');
-  const name = `t${RUN_ID}${CREATED.length}`;
-  const env: Record<string, string> = {
-    UMBEL_STATE: state,
-    XDG_CONFIG_HOME: xdg,
-    UMBEL_CLAUDE_BIN: FAKE_OPENCODE,
-    FAKE_OPENCODE_EXPORT_FILE: exportFile,
-    PATH: `${bin}:${process.env.PATH ?? ''}`,
-  };
-  // The worker inherits no FAKE_* variable on its own (umbel#93), so the two it
-  // needs ride in by name.
-  const workerVars = { FAKE_OPENCODE_EXPORT_FILE: exportFile, ...fakeEnv };
-  const envFlags = Object.entries(workerVars).flatMap(([k, v]) => ['--env', `${k}=${v}`]);
-
-  const spawned = await runCli(
-    ['spawn', '--provider', 'opencode', '--name', name, '--cwd', cwd, ...envFlags],
-    env,
-  );
-  expect(spawned.stderr).toBe('');
-  expect(spawned.code).toBe(0);
-  const worker = { name, env, root };
-  CREATED.push(worker);
-  return worker;
-}
-
+const spawnOpencode = (fake: Record<string, string>): Promise<FakeWorker> =>
+  spawnWorker(at, { provider: 'opencode', fake });
 interface WaitPayload {
   reason?: string;
   message?: string;
 }
 
-async function waitForTurn(
-  w: Worker,
-): Promise<{ code: number; payload: WaitPayload; elapsedMs: number }> {
-  const sent = await runCli(['send', '--json', w.name, 'do the work'], w.env);
-  expect(sent.code).toBe(0);
-  const { sinceMtime } = JSON.parse(sent.stdout) as { sinceMtime: number };
-
+async function waitForTurn(w: FakeWorker) {
+  const since = await sendFrom(w.name, 'do the work', w.env);
   const started = Date.now();
-  const waited = await runCli(
-    ['wait', '--json', '--since', String(sinceMtime), '--timeout', '20s', w.name],
-    w.env,
-  );
-  const elapsedMs = Date.now() - started;
-  return { code: waited.code, payload: JSON.parse(waited.stdout.trim()) as WaitPayload, elapsedMs };
+  const waited = await umbel(['wait', '--json', w.name, '--since', String(since)], w.env);
+  const payload = JSON.parse(waited.stdout) as WaitPayload;
+  return { code: waited.code, payload, elapsedMs: Date.now() - started };
 }
 
 describe('umbel wait on an opencode stop that precedes the handback', () => {
@@ -138,13 +51,13 @@ describe('umbel wait on an opencode stop that precedes the handback', () => {
     // appears only after the delay, so the wait cannot have returned before it.
     expect(elapsedMs).toBeGreaterThanOrEqual(FINAL_AFTER_MS - 500);
 
-    const read = await runCli(['read', w.name], w.env);
+    const read = await umbel(['read', w.name], w.env);
     expect(read.code).toBe(0);
     expect(read.stdout).toContain('the final report');
-  }, 60_000);
+  });
 
   test('a turn that ends with no final message is reported, not handed back as done', async () => {
-    const w = await spawnOpencode();
+    const w = await spawnOpencode({ FAKE_OPENCODE_FINAL_AFTER_MS: '0' });
 
     const { code, payload, elapsedMs } = await waitForTurn(w);
 
@@ -153,7 +66,7 @@ describe('umbel wait on an opencode stop that precedes the handback', () => {
     expect(payload.message).toContain('not in the transcript');
     // It held for the whole settle window rather than trusting the stop.
     expect(elapsedMs).toBeGreaterThanOrEqual(4000);
-  }, 60_000);
+  });
 
   // A provider that answers 402 ends the turn, and opencode goes idle as it does
   // after a good one. Trusting that stop told the caller the work was done.
@@ -165,5 +78,5 @@ describe('umbel wait on an opencode stop that precedes the handback', () => {
 
     expect(payload).toMatchObject({ reason: 'provider-error', message: 'Insufficient balance' });
     expect(code).toBe(122);
-  }, 60_000);
+  });
 });

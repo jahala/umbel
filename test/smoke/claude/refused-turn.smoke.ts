@@ -1,14 +1,14 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import type { Server } from 'bun';
-import { bench, smokeDescribe } from '../helpers.ts';
+import { smokeBench, smokeDescribe } from '../helpers.ts';
 
 // claude's own names for a refused turn decide what `wait` says (umbel#207), and
 // only the installed claude can say whether it still uses them. The model is a
 // server that refuses everything, so this costs nobody a subscription.
 
 smokeDescribe('claude', 'claude: a turn the provider refuses', () => {
-  const b = bench(['CLAUDE_CONFIG_DIR']);
+  const b = smokeBench(['CLAUDE_CONFIG_DIR']);
   let model: Server<undefined>;
   let status = 0;
 

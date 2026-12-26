@@ -18,360 +18,156 @@
  * Driven through the CLI face, because the flags and the per-session report are
  * the contract the conductors read.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
-import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { run } from '../../src/adapters/exec.ts';
+import { listSessionNames } from '../../src/adapters/state/index.ts';
 import * as tmux from '../../src/adapters/tmux.ts';
 import { TmuxError } from '../../src/core/errors.ts';
-import { runCli } from '../../src/faces/cli.ts';
 import { killMany } from '../../src/operations/cleanup/kill.ts';
-import { spawn } from '../../src/operations/spawn/spawn.ts';
+import { bench } from '../support/bench.ts';
+import { umbelHere } from '../support/cli.ts';
+import { gitRepo } from '../support/git.ts';
 import { bareSession } from '../support/session.ts';
-import { hasSession } from '../support/tmux.ts';
+import { listSessions } from '../support/tmux.ts';
 
-// ---------------------------------------------------------------------------
-// Test isolation
-// ---------------------------------------------------------------------------
+const at = bench();
 
-const RUN_ID = randomBytes(3).toString('hex');
-
-let root = '';
-let state = '';
-let restoreState: (() => void) | undefined;
-const CREATED: string[] = [];
-let sequence = 0;
-
-// A fresh state root per test, and the CLI reads it from the real environment:
-// getCliEnv forwards only UMBEL_STATE, so both places have to agree.
-async function workspace(): Promise<void> {
-  root = await mkdtemp(join(tmpdir(), 'umbel-kill-many-'));
-  state = join(root, 'state');
-  const previous = process.env.UMBEL_STATE;
-  restoreState = () => {
-    if (previous === undefined) delete process.env.UMBEL_STATE;
-    else process.env.UMBEL_STATE = previous;
-  };
-  process.env.UMBEL_STATE = state;
-}
-
-function env(): Record<string, string | undefined> {
-  return {
-    UMBEL_STATE: state,
-    FAKE_CLAUDE_JSONL_DIR: join(state, 'projects'),
-    FAKE_CLAUDE_HOOK: join(state, 'hooks', 'stop.sh'),
-  };
-}
-
-async function spawnIn(cwd: string, name: string): Promise<string> {
-  const { session } = await spawn({
-    name,
-    cwd,
-    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
-    env: env(),
-  });
-  CREATED.push(session.name);
-  return session.name;
-}
-
-// `pl-<run id><n>`: a prefix unique to this run, so a selector cannot reach
-// another worker on the shared machine even by accident.
-function nameOf(base: string): string {
-  sequence += 1;
-  return `${base}-${RUN_ID}${sequence}`;
-}
-
-const PREFIX = `pl-${RUN_ID}`;
-
-async function gitRepo(path: string): Promise<void> {
-  await run(['git', 'init', '-q', path]);
-  await run([
-    'git',
-    '-C',
-    path,
-    '-c',
-    'user.email=umbel@example.invalid',
-    '-c',
-    'user.name=umbel',
-    'commit',
-    '-q',
-    '--allow-empty',
-    '-m',
-    'init',
-  ]);
-}
-
-afterEach(async () => {
-  await Promise.all(CREATED.splice(0).map((n) => tmux.killSession(n).catch(() => undefined)));
-  restoreState?.();
-  restoreState = undefined;
-  if (root !== '') {
-    await rm(root, { recursive: true, force: true });
-    root = '';
-    state = '';
-  }
-});
-
-// ---------------------------------------------------------------------------
-// CLI capture
-// ---------------------------------------------------------------------------
-
-type WriteType = typeof process.stdout.write;
-
-async function cli(argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
-  let stdout = '';
-  let stderr = '';
-  const origStdout = process.stdout.write.bind(process.stdout) as WriteType;
-  const origStderr = process.stderr.write.bind(process.stderr) as WriteType;
-  (process.stdout as { write: unknown }).write = (chunk: unknown) => {
-    stdout += typeof chunk === 'string' ? chunk : String(chunk);
-    return true;
-  };
-  (process.stderr as { write: unknown }).write = (chunk: unknown) => {
-    stderr += typeof chunk === 'string' ? chunk : String(chunk);
-    return true;
-  };
-  let code = 1;
-  try {
-    code = await runCli(argv);
-  } finally {
-    process.stdout.write = origStdout;
-    process.stderr.write = origStderr;
-  }
-  return { code, stdout, stderr };
-}
-
-// ---------------------------------------------------------------------------
-// kill — many names
-// ---------------------------------------------------------------------------
+const workers = async (names: string[], repo: string | null = null): Promise<void> => {
+  for (const name of names) await bareSession(name, at.env, ['bash'], { repo });
+};
+const cli = (...args: string[]) => umbelHere(args, at.env);
+const running = async (): Promise<string[]> => (await listSessions()).sort();
 
 describe('kill — many names', () => {
   test('one call kills three and reports each', async () => {
-    await workspace();
-    const names = [
-      await spawnIn(root, nameOf('a')),
-      await spawnIn(root, nameOf('b')),
-      await spawnIn(root, nameOf('c')),
-    ];
-
-    const { code, stdout } = await cli(['kill', ...names]);
-
+    await workers(['a', 'b', 'c']);
+    const { code, stdout } = await cli('kill', 'a', 'b', 'c');
     expect(code).toBe(0);
-    for (const name of names) {
-      expect(stdout).toContain(`killed ${name}`);
-      expect(await hasSession(name, env())).toBe(false);
-    }
-  }, 60_000);
+    for (const name of ['a', 'b', 'c']) expect(stdout).toContain(`killed ${name}`);
+    expect(await running()).toEqual([]);
+  });
 
   test('an unknown name is reported without stopping the others, and exits non-zero', async () => {
-    await workspace();
-    const first = await spawnIn(root, nameOf('a'));
-    const second = await spawnIn(root, nameOf('b'));
-    const ghost = `ghost-${RUN_ID}${sequence}`;
-
-    const { code, stdout } = await cli(['kill', first, ghost, second]);
-
+    await workers(['a', 'b']);
+    const { code, stdout } = await cli('kill', 'a', 'ghost', 'b');
     expect(code).not.toBe(0);
-    expect(stdout).toContain(`killed ${first}`);
-    expect(stdout).toContain(`not found ${ghost}`);
-    expect(stdout).toContain(`killed ${second}`);
-    expect(await hasSession(first, env())).toBe(false);
-    expect(await hasSession(second, env())).toBe(false);
-  }, 60_000);
+    for (const line of ['killed a', 'not found ghost', 'killed b']) expect(stdout).toContain(line);
+    expect(await running()).toEqual([]);
+  });
 
   test('one that cannot be ended is reported, and the rest of the fleet still goes', async () => {
-    await workspace();
-    const names = [nameOf('a'), nameOf('stuck'), nameOf('c')];
-    const [first, stuck, last] = names as [string, string, string];
-    for (const name of names) await bareSession(name, env());
-    CREATED.push(...names);
-    const killAllButOne: typeof tmux.killSession = async (name, at) => {
-      if (name === stuck) throw new TmuxError('kill-session', 'tmux did not answer within 5s');
-      await tmux.killSession(name, at);
+    const names = ['a', 'stuck', 'c'];
+    await workers(names);
+    const killAllButOne: typeof tmux.killSession = async (name, env) => {
+      if (name === 'stuck') throw new TmuxError('kill-session', 'tmux did not answer within 5s');
+      await tmux.killSession(name, env);
     };
 
     const results = await killMany({
       names,
-      env: env(),
+      env: at.env,
       deps: { tmux: { ...tmux, killSession: killAllButOne } },
     });
 
     expect(results).toEqual([
-      { name: first, outcome: 'killed' },
-      { name: stuck, outcome: 'failed', error: expect.stringContaining('did not answer') },
-      { name: last, outcome: 'killed' },
+      { name: 'a', outcome: 'killed' },
+      { name: 'stuck', outcome: 'failed', error: expect.stringContaining('did not answer') },
+      { name: 'c', outcome: 'killed' },
     ]);
-    expect(await hasSession(first, env())).toBe(false);
-    expect(await hasSession(last, env())).toBe(false);
-  }, 60_000);
+    expect(await running()).toEqual(['stuck']);
+  });
 
   test('a session that is already gone is reported as already dead', async () => {
-    await workspace();
-    const name = await spawnIn(root, nameOf('gone'));
-
-    expect((await cli(['kill', name])).code).toBe(0);
-    const again = await cli(['kill', name]);
-
+    await workers(['gone']);
+    expect((await cli('kill', 'gone')).code).toBe(0);
+    const again = await cli('kill', 'gone');
     expect(again.code).toBe(0);
-    expect(again.stdout).toContain(`already dead ${name}`);
-  }, 60_000);
+    expect(again.stdout).toContain('already dead gone');
+  });
 });
-
-// ---------------------------------------------------------------------------
-// kill — the --prefix selector (the acceptance case)
-// ---------------------------------------------------------------------------
 
 describe('kill — --prefix', () => {
   test('--dry-run lists the matches; the real run kills them and leaves the rest', async () => {
-    await workspace();
-    const matches = [
-      await spawnIn(root, nameOf('pl')),
-      await spawnIn(root, nameOf('pl')),
-      await spawnIn(root, nameOf('pl')),
-    ];
-    const probe = await spawnIn(root, nameOf('probe'));
+    const matches = ['pl-1', 'pl-2', 'pl-3'];
+    await workers([...matches, 'probe']);
 
-    const dry = await cli(['kill', '--prefix', PREFIX, '--dry-run']);
+    const dry = await cli('kill', '--prefix', 'pl-', '--dry-run');
     expect(dry.code).toBe(0);
-    for (const name of matches) {
-      expect(dry.stdout).toContain(`would kill ${name}`);
-      expect(await hasSession(name, env())).toBe(true);
-    }
-    expect(dry.stdout).not.toContain(probe);
-    expect(await hasSession(probe, env())).toBe(true);
+    for (const name of matches) expect(dry.stdout).toContain(`would kill ${name}`);
+    expect(dry.stdout).not.toContain('probe');
+    expect(await running()).toEqual([...matches, 'probe']);
 
-    const real = await cli(['kill', '--prefix', PREFIX]);
+    const real = await cli('kill', '--prefix', 'pl-');
     expect(real.code).toBe(0);
-    for (const name of matches) {
-      expect(real.stdout).toContain(`killed ${name}`);
-      expect(await hasSession(name, env())).toBe(false);
-    }
-    expect(await hasSession(probe, env())).toBe(true);
+    for (const name of matches) expect(real.stdout).toContain(`killed ${name}`);
+    expect(await running()).toEqual(['probe']);
 
-    // The table and the JSON listing agree: only the probe is left.
-    const listed = await cli(['ls']);
-    expect(listed.stdout).toContain(probe);
+    // The table agrees: only the probe is left.
+    const listed = await cli('ls');
+    expect(listed.stdout).toContain('probe');
     for (const name of matches) expect(listed.stdout).not.toContain(name);
-  }, 60_000);
+  });
 
   test('a selector that matches nothing kills nothing and says so', async () => {
-    await workspace();
-    const probe = await spawnIn(root, nameOf('probe'));
-
-    const { code, stdout } = await cli(['kill', '--prefix', PREFIX]);
-
+    await workers(['probe']);
+    const { code, stdout } = await cli('kill', '--prefix', 'pl-');
     expect(code).toBe(0);
     expect(stdout).toContain('no live sessions matched');
-    expect(await hasSession(probe, env())).toBe(true);
-  }, 60_000);
+    expect(await running()).toEqual(['probe']);
+  });
 
   test('--purge applies to every selected session', async () => {
-    await workspace();
-    const names = [await spawnIn(root, nameOf('pl')), await spawnIn(root, nameOf('pl'))];
-
-    const { code } = await cli(['kill', '--prefix', PREFIX, '--purge']);
-
-    expect(code).toBe(0);
-    for (const name of names) {
-      expect(await hasSession(name, env())).toBe(false);
-      expect(existsSync(join(state, 'sessions', name))).toBe(false);
-    }
-  }, 60_000);
+    await workers(['pl-1', 'pl-2']);
+    expect((await cli('kill', '--prefix', 'pl-', '--purge')).code).toBe(0);
+    expect(await running()).toEqual([]);
+    expect(await listSessionNames(at.env)).toEqual([]);
+  });
 });
-
-// ---------------------------------------------------------------------------
-// kill — --prefix with --repo
-// ---------------------------------------------------------------------------
 
 describe('kill — --prefix with --repo', () => {
   test("kills only that repository's matches", async () => {
-    await workspace();
-    const repoA = join(root, 'repo-a');
-    const repoB = join(root, 'repo-b');
-    await gitRepo(repoA);
-    await gitRepo(repoB);
+    const mine = await gitRepo(join(at.root, 'mine'));
+    const theirs = await gitRepo(join(at.root, 'theirs'));
+    await workers(['pl-1', 'pl-2'], mine);
+    await workers(['pl-3', 'pl-4'], theirs);
 
-    const inA = [await spawnIn(repoA, nameOf('pl')), await spawnIn(repoA, nameOf('pl'))];
-    const inB = [await spawnIn(repoB, nameOf('pl')), await spawnIn(repoB, nameOf('pl'))];
-
-    const { code, stdout } = await cli(['kill', '--prefix', PREFIX, '--repo', repoA]);
+    const { code, stdout } = await cli('kill', '--prefix', 'pl-', '--repo', mine);
 
     expect(code).toBe(0);
-    for (const name of inA) {
-      expect(stdout).toContain(`killed ${name}`);
-      expect(await hasSession(name, env())).toBe(false);
-    }
-    for (const name of inB) {
-      expect(stdout).not.toContain(name);
-      expect(await hasSession(name, env())).toBe(true);
-    }
-  }, 60_000);
+    for (const name of ['pl-1', 'pl-2']) expect(stdout).toContain(`killed ${name}`);
+    for (const name of ['pl-3', 'pl-4']) expect(stdout).not.toContain(name);
+    expect(await running()).toEqual(['pl-3', 'pl-4']);
+  });
 });
-
-// ---------------------------------------------------------------------------
-// kill — usage
-// ---------------------------------------------------------------------------
 
 describe('kill — usage', () => {
-  test('names and selectors cannot be mixed', async () => {
-    await workspace();
-
-    const { code, stderr } = await cli(['kill', `probe-${RUN_ID}`, '--prefix', PREFIX]);
-
-    expect(code).toBe(2);
-    expect(stderr).toContain('kill:');
-  });
-
-  test('no names and no selector is a usage error', async () => {
-    await workspace();
-
-    const { code, stderr } = await cli(['kill']);
-
+  test.each([
+    ['names and selectors cannot be mixed', ['probe', '--prefix', 'pl-']],
+    ['no names and no selector is a usage error', []],
+  ])('%s', async (_what, args) => {
+    const { code, stderr } = await cli('kill', ...args);
     expect(code).toBe(2);
     expect(stderr).toContain('kill:');
   });
 });
-
-// ---------------------------------------------------------------------------
-// ls --json — the loop-free listing
-// ---------------------------------------------------------------------------
 
 describe('ls --json', () => {
   test('agrees with the table, and --all adds the dead', async () => {
-    await workspace();
-    const first = await spawnIn(root, nameOf('probe'));
-    const second = await spawnIn(root, nameOf('probe'));
+    const listed = async (...flags: string[]): Promise<string[]> => {
+      const { code, stdout } = await cli('ls', '--json', ...flags);
+      expect(code).toBe(0);
+      return (JSON.parse(stdout) as Array<{ name: string }>).map((entry) => entry.name).sort();
+    };
+    await workers(['first', 'second']);
 
-    const table = await cli(['ls']);
+    const table = await cli('ls');
     expect(table.code).toBe(0);
-    const tableNames = table.stdout
-      .trim()
-      .split('\n')
-      .slice(1)
-      .map((line) => line.split(/\s{2,}/)[0] ?? '')
-      .filter((name) => name !== '');
+    const [, ...rows] = table.stdout.trim().split('\n');
+    expect(rows.map((row) => row.split(/\s{2,}/)[0]).sort()).toEqual(['first', 'second']);
+    expect(await listed()).toEqual(['first', 'second']);
 
-    const live = await cli(['ls', '--json']);
-    expect(live.code).toBe(0);
-    const liveNames = (JSON.parse(live.stdout) as Array<{ name: string }>).map((e) => e.name);
-    expect(liveNames.sort()).toEqual([...tableNames].sort());
-
-    expect((await cli(['kill', first])).code).toBe(0);
-
-    const afterKill = (
-      JSON.parse((await cli(['ls', '--json'])).stdout) as Array<{ name: string }>
-    ).map((e) => e.name);
-    expect(afterKill).not.toContain(first);
-    expect(afterKill).toContain(second);
-
-    const every = (
-      JSON.parse((await cli(['ls', '--json', '--all'])).stdout) as Array<{
-        name: string;
-      }>
-    ).map((e) => e.name);
-    expect(every).toContain(first);
-  }, 60_000);
+    expect((await cli('kill', 'first')).code).toBe(0);
+    expect(await listed()).toEqual(['second']);
+    expect(await listed('--all')).toEqual(['first', 'second']);
+  });
 });

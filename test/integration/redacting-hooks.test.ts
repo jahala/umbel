@@ -1,38 +1,31 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ensureGlobalHooks } from '../../src/adapters/hooks/install.ts';
+import { eventPath, eventsDir, sessionDir } from '../../src/adapters/state/index.ts';
 import type { HookScripts } from '../../src/core/providers/types.ts';
+import { bench } from '../support/bench.ts';
+import { linesOf } from '../support/fakes.ts';
 import { filesWithTheSecret, PLANTED_SECRET } from '../support/secret.ts';
 
 // The scripts umbel puts between a worker and the disk (umbel#82), run as a CLI
 // runs them: in the worker's directory, with a payload on stdin.
 
-let root = '';
-let cwd = '';
-let events = '';
+const at = bench();
+const worker = 'worker';
 let hooks: HookScripts;
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'umbel-redacting-'));
-  cwd = join(root, 'cwd');
-  events = join(root, 'sessions', 'worker', 'events');
-  await Promise.all([mkdir(cwd), mkdir(events, { recursive: true })]);
-  hooks = await ensureGlobalHooks({ UMBEL_STATE: root });
+  await mkdir(eventsDir(worker, at.env), { recursive: true });
+  hooks = await ensureGlobalHooks(at.env);
 });
-
-afterEach(async () => {
-  await rm(root, { recursive: true, force: true });
-});
-
 async function run(cmd: string[], stdin: string | Uint8Array<ArrayBuffer> = '') {
   const proc = Bun.spawn(cmd, {
-    cwd,
+    cwd: at.cwd,
     stdin: new Blob([stdin]),
     stdout: 'pipe',
     stderr: 'pipe',
-    env: { ...process.env, UMBEL_STATE: root, UMBEL_SESSION_ID: 'worker' },
+    env: { ...process.env, ...at.env, UMBEL_SESSION_ID: worker },
   });
   const [stdout, stderr, code] = await Promise.all([
     new Response(proc.stdout).text(),
@@ -42,7 +35,7 @@ async function run(cmd: string[], stdin: string | Uint8Array<ArrayBuffer> = '') 
   return { stdout, stderr, code };
 }
 
-const redactScript = (): string => join(root, 'hooks', 'redact.sh');
+const redactScript = (): string => join(at.state, 'hooks', 'redact.sh');
 const breakRedaction = async (): Promise<void> =>
   await writeFile(redactScript(), '#!/usr/bin/env bash\ncat\nexit 1\n');
 
@@ -50,11 +43,11 @@ describe('redact.sh', () => {
   // Every spawn installs the scripts again, under the hooks of running workers.
   test('is replaced by a new file, never rewritten under a hook that reads it', async () => {
     const before = await stat(redactScript());
-    await ensureGlobalHooks({ UMBEL_STATE: root });
+    await ensureGlobalHooks(at.env);
     expect((await stat(redactScript())).ino).not.toBe(before.ino);
-    expect((await readdir(join(root, 'hooks'))).filter((file) => file.includes('.tmp.'))).toEqual(
-      [],
-    );
+    expect(
+      (await readdir(join(at.state, 'hooks'))).filter((file) => file.includes('.tmp.')),
+    ).toEqual([]);
   });
 
   test('gives a large value back whole, without its secrets', async () => {
@@ -76,8 +69,8 @@ describe('redact.sh', () => {
   });
 
   test('reads no settings from the directory the worker is in', async () => {
-    await writeFile(join(cwd, 'bunfig.toml'), 'preload = ["./planted.ts"]\n');
-    await writeFile(join(cwd, 'planted.ts'), 'console.log("planted");\n');
+    await writeFile(join(at.cwd, 'bunfig.toml'), 'preload = ["./planted.ts"]\n');
+    await writeFile(join(at.cwd, 'planted.ts'), 'console.log("planted");\n');
     expect(await run([redactScript()], '"fine"')).toEqual({
       code: 0,
       stdout: '"fine"\n',
@@ -95,36 +88,34 @@ describe('notify.sh', () => {
       tool_input: { command: `echo ${PLANTED_SECRET}` },
     };
     expect(await run([hooks.notifyScriptPath], JSON.stringify(asked))).toMatchObject({ code: 0 });
-    expect(JSON.parse(await readFile(join(events, 'notification'), 'utf8'))).toMatchObject({
+    expect(
+      JSON.parse(await readFile(eventPath(worker, 'notification', at.env), 'utf8')),
+    ).toMatchObject({
       hook_event_name: 'PermissionRequest',
       tool_name: 'Bash',
       message: null,
       tool_input: null,
     });
-    expect(await filesWithTheSecret(root)).toEqual([]);
+    expect(await filesWithTheSecret(at.root)).toEqual([]);
   });
 });
 
 describe('stream.sh', () => {
   const stream = async (lines: object[]) => {
-    const transcript = join(root, 'sessions', 'worker', 'transcript.jsonl');
+    const transcript = join(sessionDir(worker, at.env), 'transcript.jsonl');
     const output = lines.map((line) => `${JSON.stringify(line)}\n`).join('');
-    await writeFile(join(cwd, 'output'), output);
+    await writeFile(join(at.cwd, 'output'), output);
     const shown = await run([
       hooks.streamScriptPath,
       transcript,
       '{"event":"result"',
       hooks.stopScriptPath,
       'cat',
-      join(cwd, 'output'),
+      join(at.cwd, 'output'),
     ]);
-    await rm(join(cwd, 'output'));
+    await rm(join(at.cwd, 'output'));
     expect(shown.stdout).toBe(output);
-    const kept = await readFile(transcript, 'utf8').catch(() => '');
-    return kept
-      .split('\n')
-      .filter((line) => line !== '')
-      .map((line) => JSON.parse(line));
+    return (await linesOf(transcript)).map((line) => JSON.parse(line));
   };
   const half = PLANTED_SECRET.length / 2;
   const piece = (text: string) => ({
@@ -141,14 +132,14 @@ describe('stream.sh', () => {
     expect(kept).toEqual([
       { event: 'result', result: { status: 'SUCCESS', response: '[REDACTED]' } },
     ]);
-    expect(await filesWithTheSecret(root)).toEqual([]);
+    expect(await filesWithTheSecret(at.root)).toEqual([]);
   });
 
   test('ends the turn and keeps no line when redaction fails', async () => {
     await breakRedaction();
     const result = { event: 'result', result: { status: 'SUCCESS', response: PLANTED_SECRET } };
     expect(await stream([result])).toEqual([]);
-    expect(await Bun.file(join(events, 'stop')).exists()).toBe(true);
-    expect(await filesWithTheSecret(root)).toEqual([]);
+    expect(await Bun.file(eventPath(worker, 'stop', at.env)).exists()).toBe(true);
+    expect(await filesWithTheSecret(at.root)).toEqual([]);
   });
 });

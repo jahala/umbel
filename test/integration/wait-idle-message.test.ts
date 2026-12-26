@@ -1,11 +1,12 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { killSession } from '../../src/adapters/tmux.ts';
+import { describe, expect, test } from 'bun:test';
 import { send } from '../../src/operations/send/send.ts';
-import { spawn } from '../../src/operations/spawn/spawn.ts';
+import type { SpawnOpts } from '../../src/operations/spawn/spawn.ts';
+import type { WaitResult } from '../../src/operations/wait/result.ts';
 import { waitFor } from '../../src/operations/wait/wait.ts';
+import { bench } from '../support/bench.ts';
+import { spawnFake } from '../support/fakes.ts';
+
+const at = bench();
 
 // An idle result must say what stayed still and for how long, so a conductor
 // can judge a wedged worker without watching its pane. Every source is named;
@@ -13,69 +14,23 @@ import { waitFor } from '../../src/operations/wait/wait.ts';
 
 const IDLE_MS = 1500;
 
-let tmpDir = '';
-const CREATED: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(CREATED.splice(0).map((n) => killSession(n).catch(() => undefined)));
-  if (tmpDir) {
-    await rm(tmpDir, { recursive: true, force: true });
-    tmpDir = '';
-  }
-});
-
 function stillSeconds(message: string, source: string): number {
   const match = new RegExp(`\\b${source} still (\\d+(?:\\.\\d+)?)s\\b`).exec(message);
   expect(match).not.toBeNull();
   return Number(match?.[1]);
 }
 
-async function hungClaude() {
-  tmpDir = await mkdtemp(join(tmpdir(), 'umbel-idle-message-'));
-  const projectsDir = join(tmpDir, 'projects');
-  const env = { UMBEL_STATE: tmpDir };
-  const cwd = '/tmp';
-  const { session } = await spawn({
-    cwd,
-    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
-    env: {
-      ...env,
-      FAKE_CLAUDE_HANG_MS: '6000',
-      FAKE_CLAUDE_JSONL_DIR: join(projectsDir, 'work'),
-      FAKE_CLAUDE_HOOK: join(tmpDir, 'hooks', 'stop.sh'),
-    },
-  });
-  CREATED.push(session.name);
-  const { sinceMtime } = await send({ name: session.name, prompt: 'go', env });
-  return { name: session.name, env, sinceMtime };
-}
-
-async function silentOpencode() {
-  tmpDir = await mkdtemp(join(tmpdir(), 'umbel-idle-message-oc-'));
-  // Isolate the opencode config dir so the global plugin never touches ~/.config.
-  const env = { UMBEL_STATE: tmpDir, XDG_CONFIG_HOME: join(tmpDir, 'xdg') };
-  const { session } = await spawn({
-    cwd: tmpDir,
-    provider: 'opencode',
-    bin: join(import.meta.dir, '../fixtures/fake-opencode.sh'),
-    env: { ...env, FAKE_OPENCODE_DELAY: '6000' },
-  });
-  CREATED.push(session.name);
-  const { sinceMtime } = await send({ name: session.name, prompt: 'go', env });
-  return { name: session.name, env, sinceMtime };
+// Waits, with the idle net set, on a turn that goes nowhere.
+async function idleOn(worker: Partial<SpawnOpts>): Promise<WaitResult> {
+  const { name } = await spawnFake(at, worker);
+  const { sinceMtime } = await send({ name, prompt: 'go', env: at.env });
+  const idle = { idleTimeoutMs: IDLE_MS, timeoutMs: 60_000 };
+  return await waitFor({ name, sinceMtime, env: at.env, ...idle });
 }
 
 describe('waitFor — idle message names every source and its stillness', () => {
   test('a hung claude worker names pane, events, transcript and subagents with numbers', async () => {
-    const w = await hungClaude();
-
-    const result = await waitFor({
-      name: w.name,
-      sinceMtime: w.sinceMtime,
-      idleTimeoutMs: IDLE_MS,
-      env: w.env,
-      timeoutMs: 15_000,
-    });
+    const result = await idleOn({ env: { FAKE_CLAUDE_HANG_MS: '600000' } });
 
     expect(result.reason).toBe('idle');
     const message = result.message ?? '';
@@ -85,23 +40,16 @@ describe('waitFor — idle message names every source and its stillness', () => 
     }
     expect(message).toMatch(/\bsubagents (none|still \d+(?:\.\d+)?s)\b/);
     expect(message).not.toContain('unresolved');
-  }, 20_000);
+  });
 
   test('an opencode worker, which has no transcript file, reads transcript unresolved', async () => {
-    const w = await silentOpencode();
-
-    const result = await waitFor({
-      name: w.name,
-      sinceMtime: w.sinceMtime,
-      idleTimeoutMs: IDLE_MS,
-      env: w.env,
-      timeoutMs: 15_000,
-    });
+    const env = { FAKE_OPENCODE_DELAY: '600000' };
+    const result = await idleOn({ provider: 'opencode', env });
 
     expect(result.reason).toBe('idle');
     const message = result.message ?? '';
     expect(stillSeconds(message, 'pane')).toBeGreaterThanOrEqual(IDLE_MS / 1000);
     expect(stillSeconds(message, 'events')).toBeGreaterThanOrEqual(IDLE_MS / 1000);
     expect(message).toMatch(/\btranscript unresolved\b/);
-  }, 20_000);
+  });
 });

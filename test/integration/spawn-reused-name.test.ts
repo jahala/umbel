@@ -1,6 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { paneState } from '../../src/adapters/tmux.ts';
 import { UmbelUsageError } from '../../src/core/errors.ts';
@@ -10,73 +9,58 @@ import { spawn } from '../../src/operations/spawn/spawn.ts';
 import { read } from '../../src/operations/views/read.ts';
 import { status } from '../../src/operations/views/status.ts';
 import { waitFor } from '../../src/operations/wait/wait.ts';
+import { bench } from '../support/bench.ts';
+import { fakeOpts, spawnFake } from '../support/fakes.ts';
+import { endedPid } from '../support/procs.ts';
 
-const FAKE_CODEX = join(import.meta.dir, '../fixtures/fake-codex.sh');
-const FAKE_CLAUDE = join(import.meta.dir, '../fixtures/fake-claude.sh');
-
-let root: string;
-let env: Record<string, string>;
+const at = bench();
 const name = 'reused';
 
-beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'umbel-reuse-'));
-  env = { UMBEL_STATE: join(root, 'state') };
-});
-
-afterEach(async () => {
-  await kill({ name, env });
-  await rm(root, { recursive: true, force: true });
-});
+async function answerTo(prompt: string): Promise<string> {
+  const { sinceMtime } = await send({ name, prompt, env: at.env });
+  const result = await waitFor({ name, sinceMtime, env: at.env, timeoutMs: 30_000 });
+  expect(result.reason).toBe('stop');
+  return (await read({ name, env: at.env })).text;
+}
 
 describe('spawn under a name that was used before', () => {
   test('refuses a name whose worker is running, and leaves that worker alone', async () => {
-    await spawn({ name, cwd: root, env, bin: FAKE_CLAUDE });
-    const running = await paneState(name, env);
+    await spawnFake(at, { name });
+    const running = await paneState(name);
 
-    await expect(spawn({ name, cwd: root, env, bin: FAKE_CLAUDE })).rejects.toThrow(
-      UmbelUsageError,
-    );
+    await expect(spawn(fakeOpts(at, { name }))).rejects.toThrow(UmbelUsageError);
 
-    expect(await paneState(name, env)).toEqual(running);
-    expect((await status({ name, env }))[0]?.alive).toBe(true);
-  }, 30_000);
+    expect(await paneState(name)).toEqual(running);
+    expect((await status({ name, env: at.env }))[0]?.alive).toBe(true);
+  });
 
   test('a killed worker leaves nothing its successor could be mistaken for', async () => {
-    const turn = async (prompt: string): Promise<string> => {
-      const { sinceMtime } = await send({ name, prompt, env });
-      const result = await waitFor({ name, sinceMtime, env, idleTimeoutMs: 6000 });
-      expect(result.reason).toBe('stop');
-      return (await read({ name, env })).text;
-    };
-    await spawn({ name, cwd: root, env, provider: 'codex', bin: FAKE_CODEX });
-    expect(await turn('first worker')).toContain('first worker');
-    await kill({ name, env });
+    await spawnFake(at, { name, provider: 'codex' });
+    expect(await answerTo('first worker')).toContain('first worker');
+    await kill({ name, env: at.env });
 
-    await spawn({ name, cwd: root, env, provider: 'codex', bin: FAKE_CODEX });
-    const [fresh] = await status({ name, env });
+    await spawnFake(at, { name, provider: 'codex' });
+    const [fresh] = await status({ name, env: at.env });
     expect(fresh?.dead).toBeUndefined();
     expect(fresh?.state).toBe('alive');
-    expect(await turn('second worker')).toContain('second worker');
-  }, 60_000);
+    expect(await answerTo('second worker')).toContain('second worker');
+  });
 
   test('of two spawns racing for it, one gets a running worker and the other is refused', async () => {
     const settled = await Promise.allSettled(
-      [0, 1].map(() => spawn({ name, cwd: root, env, provider: 'codex', bin: FAKE_CODEX })),
+      [0, 1].map(() => spawnFake(at, { name, provider: 'codex' })),
     );
     expect(settled.map((s) => s.status).sort()).toEqual(['fulfilled', 'rejected']);
-    const [worker] = await status({ name, env });
-    expect(worker?.alive).toBe(true);
-    const { sinceMtime } = await send({ name, prompt: 'still here', env });
-    expect((await waitFor({ name, sinceMtime, env, timeoutMs: 30_000 })).reason).toBe('stop');
+    expect((await status({ name, env: at.env }))[0]?.alive).toBe(true);
+    expect(await answerTo('still here')).toContain('still here');
   });
 
   test('a spawn that was killed while starting does not hold its name', async () => {
-    const killed = Bun.spawn(['true']);
-    await killed.exited;
-    await mkdir(join(env.UMBEL_STATE ?? '', 'spawning'), { recursive: true });
-    await writeFile(join(env.UMBEL_STATE ?? '', 'spawning', name), `${killed.pid}`);
-    await spawn({ name, cwd: root, env, bin: FAKE_CLAUDE });
-    expect((await status({ name, env }))[0]?.alive).toBe(true);
-    expect(await readdir(join(env.UMBEL_STATE ?? '', 'spawning'))).toEqual([]);
+    const spawning = join(at.state, 'spawning');
+    await mkdir(spawning, { recursive: true });
+    await writeFile(join(spawning, name), `${await endedPid()}`);
+    await spawnFake(at, { name });
+    expect((await status({ name, env: at.env }))[0]?.alive).toBe(true);
+    expect(await readdir(spawning)).toEqual([]);
   });
 });

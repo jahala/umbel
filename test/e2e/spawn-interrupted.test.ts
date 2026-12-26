@@ -1,80 +1,54 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { randomBytes } from 'node:crypto';
-import { chmod, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { beforeEach, expect, test } from 'bun:test';
+import { readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { paneState } from '../../src/adapters/tmux.ts';
+import { bench } from '../support/bench.ts';
+import { startUmbel, umbel } from '../support/cli.ts';
+import { until } from '../support/until.ts';
 
 // umbel#205: spawn starts the worker, then watches it for up to 30 s. One that was
 // killed in between left a worker running that no list showed, and only someone
 // who still knew its name could end it. SIGKILL stands for every way to go, since
 // no program can catch it.
 
-const MAIN = join(import.meta.dir, '../../src/main.ts');
-const name = `cut${randomBytes(4).toString('hex')}`;
-
-let root = '';
-let env: Record<string, string> = {};
-
-function umbel(...args: string[]) {
-  return Bun.spawn(['bun', 'run', MAIN, ...args], {
-    stdin: 'ignore',
-    stdout: 'pipe',
-    stderr: 'pipe',
-    env: { ...process.env, ...env },
-  });
-}
-
-async function run(...args: string[]) {
-  const proc = umbel(...args);
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  return { stdout, stderr, code };
-}
+const at = bench();
+const name = 'cut';
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'umbel-interrupted-'));
   // A CLI that never shows its ready screen, so spawn is still watching.
-  const bin = join(root, 'never-ready.sh');
-  await writeFile(bin, '#!/bin/sh\nwhile read -r _; do :; done\n');
-  await chmod(bin, 0o755);
-  env = { UMBEL_STATE: join(root, 'state'), UMBEL_CLAUDE_BIN: bin };
+  const bin = join(at.root, 'never-ready.sh');
+  await writeFile(bin, '#!/bin/sh\nwhile read -r _; do :; done\n', { mode: 0o755 });
 
-  const spawn = umbel('spawn', '--name', name, '--cwd', root);
-  while (!(await paneState(name, env)).exists) {
+  const spawn = startUmbel(['spawn', '--name', name, '--cwd', at.cwd], {
+    ...at.env,
+    UMBEL_CLAUDE_BIN: bin,
+  });
+  await until('the worker is there', async () => {
     expect(spawn.exitCode).toBeNull();
-    await Bun.sleep(50);
-  }
+    return (await paneState(name, at.env)).exists;
+  });
   spawn.kill('SIGKILL');
   await spawn.exited;
-}, 30_000);
-
-afterEach(async () => {
-  await run('kill', name);
-  await rm(root, { recursive: true, force: true });
-}, 30_000);
+});
 
 test('the worker of an interrupted spawn is listed, as one that is still starting', async () => {
-  const listed = JSON.parse((await run('ls', '--json')).stdout);
-  expect(listed).toMatchObject([{ name, alive: true, state: 'starting', cwd: root }]);
+  const listed = JSON.parse((await umbel(['ls', '--json'], at.env)).stdout);
+  expect(listed).toMatchObject([{ name, alive: true, state: 'starting', cwd: at.cwd }]);
 
-  const named = await run('status', name);
+  const named = await umbel(['status', name], at.env);
   expect(named.code).toBe(0);
   expect(named.stdout).toContain('starting');
-}, 30_000);
+});
 
 test('it takes no prompt, since nobody saw its CLI come up', async () => {
-  const sent = await run('send', name, 'hello');
+  const sent = await umbel(['send', name, 'hello'], at.env);
   expect(sent.code).toBe(2);
   expect(sent.stderr).toContain('not finished starting');
-}, 30_000);
+});
 
 test('kill finds it by selector, and leaves no claim on the name', async () => {
-  const killed = await run('kill', '--prefix', name);
+  const killed = await umbel(['kill', '--prefix', name], at.env);
   expect(killed.stdout).toContain(`killed ${name}`);
-  expect((await paneState(name, env)).exists).toBe(false);
-  expect(await readdir(join(root, 'state/spawning'))).toEqual([]);
-}, 30_000);
+  expect((await paneState(name, at.env)).exists).toBe(false);
+  expect(await readdir(join(at.state, 'spawning'))).toEqual([]);
+});

@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, open, readdir, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { existsSync, statSync } from 'node:fs';
+import { open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   createSession,
@@ -16,21 +16,9 @@ import {
 } from '../../src/adapters/state/index.ts';
 import { SessionNotFoundError } from '../../src/core/errors.ts';
 import type { Session } from '../../src/core/session.ts';
+import { bench } from '../support/bench.ts';
 
-// Each test gets an isolated temp state dir
-let tmpDir: string;
-
-async function setup(): Promise<Record<string, string | undefined>> {
-  tmpDir = await mkdtemp(join(tmpdir(), 'umbel-fs-state-test-'));
-  return { UMBEL_STATE: tmpDir };
-}
-
-afterEach(async () => {
-  if (tmpDir) {
-    await rm(tmpDir, { recursive: true, force: true });
-  }
-});
-
+const at = bench();
 function makeSession(name: string): Session {
   return {
     name: name as Session['name'],
@@ -61,51 +49,45 @@ describe('stateDir', () => {
 
 describe('sessionDir', () => {
   test('returns correct path', async () => {
-    const env = await setup();
-    const result = sessionDir('mysession', env);
-    expect(result).toBe(join(tmpDir, 'sessions', 'mysession'));
+    const result = sessionDir('mysession', at.env);
+    expect(result).toBe(join(at.state, 'sessions', 'mysession'));
   });
 });
 
 describe('eventsDir', () => {
   test('returns correct path under session dir', async () => {
-    const env = await setup();
-    const result = eventsDir('mysession', env);
-    expect(result).toBe(join(tmpDir, 'sessions', 'mysession', 'events'));
+    const result = eventsDir('mysession', at.env);
+    expect(result).toBe(join(at.state, 'sessions', 'mysession', 'events'));
   });
 });
 
 describe('createSession', () => {
   test('creates session dir and events subdir', async () => {
-    const env = await setup();
-    await createSession('newsession', env);
-    const { statSync } = await import('node:fs');
-    expect(statSync(join(tmpDir, 'sessions', 'newsession')).isDirectory()).toBe(true);
+    await createSession('newsession', at.env);
+    expect(statSync(join(at.state, 'sessions', 'newsession')).isDirectory()).toBe(true);
   });
 
   // A name used before must not hand its next worker the old one's death, its
   // transcript or its bound session id.
   test('starts a name that was used before from nothing', async () => {
-    const env = await setup();
-    await createSession('again', env);
-    await writeMeta('again', makeSession('again'), env);
-    await writeDead('again', { at: 1 }, env);
+    await createSession('again', at.env);
+    await writeMeta('again', makeSession('again'), at.env);
+    await writeDead('again', { at: 1 }, at.env);
 
-    await createSession('again', env);
+    await createSession('again', at.env);
 
-    expect(await readdir(join(tmpDir, 'sessions', 'again'))).toEqual(['events']);
-    expect(await readDead('again', env)).toBeNull();
+    expect(await readdir(join(at.state, 'sessions', 'again'))).toEqual(['events']);
+    expect(await readDead('again', at.env)).toBeNull();
   });
 });
 
 describe('writeMeta + readMeta', () => {
   test('round-trip: written data matches read data', async () => {
-    const env = await setup();
     const name = 'roundtrip';
     const session = makeSession(name);
-    await createSession(name, env);
-    await writeMeta(name, session, env);
-    const read = await readMeta(name, env);
+    await createSession(name, at.env);
+    await writeMeta(name, session, at.env);
+    const read = await readMeta(name, at.env);
     expect(read.name).toBe(session.name);
     expect(read.cwd).toBe(session.cwd);
     expect(read.anonymous).toBe(session.anonymous);
@@ -115,71 +97,63 @@ describe('writeMeta + readMeta', () => {
   // Readers are other umbel processes and take no lock. One that opened the record
   // just before a write must still read a whole one.
   test('a reader that is halfway through the record is not cut off by a write', async () => {
-    const env = await setup();
     const name = 'atomic';
     const session = makeSession(name);
-    await createSession(name, env);
-    await writeMeta(name, session, env);
-    const reader = await open(join(sessionDir(name, env), 'meta.json'));
+    await createSession(name, at.env);
+    await writeMeta(name, session, at.env);
+    const reader = await open(join(sessionDir(name, at.env), 'meta.json'));
 
-    await writeMeta(name, { ...session, cwd: '/updated/path' }, env);
+    await writeMeta(name, { ...session, cwd: '/updated/path' }, at.env);
 
     expect(JSON.parse(await reader.readFile('utf8')).cwd).toBe('/tmp/test');
     await reader.close();
-    expect((await readMeta(name, env)).cwd).toBe('/updated/path');
-    expect((await readdir(sessionDir(name, env))).sort()).toEqual(['events', 'meta.json']);
+    expect((await readMeta(name, at.env)).cwd).toBe('/updated/path');
+    expect((await readdir(sessionDir(name, at.env))).sort()).toEqual(['events', 'meta.json']);
   });
 
   test('readMeta throws SessionNotFoundError if missing', async () => {
-    const env = await setup();
-    await expect(readMeta('doesnotexist', env)).rejects.toBeInstanceOf(SessionNotFoundError);
+    await expect(readMeta('doesnotexist', at.env)).rejects.toBeInstanceOf(SessionNotFoundError);
   });
 });
 
 describe('rmSession', () => {
   test('removes the session directory', async () => {
-    const env = await setup();
     const name = 'todelete';
-    await createSession(name, env);
-    await writeMeta(name, makeSession(name), env);
-    await rmSession(name, env);
-    const { existsSync } = await import('node:fs');
-    expect(existsSync(join(tmpDir, 'sessions', name))).toBe(false);
+    await createSession(name, at.env);
+    await writeMeta(name, makeSession(name), at.env);
+    await rmSession(name, at.env);
+    expect(existsSync(join(at.state, 'sessions', name))).toBe(false);
   });
 
   test('is idempotent — no error if already gone', async () => {
-    const env = await setup();
-    await expect(rmSession('nevercreated', env)).resolves.toBeUndefined();
+    await expect(rmSession('nevercreated', at.env)).resolves.toBeUndefined();
   });
 });
 
 describe('listSessionNames', () => {
   test('returns empty array when no sessions', async () => {
-    const env = await setup();
-    const names = await listSessionNames(env);
+    const names = await listSessionNames(at.env);
     expect(names).toEqual([]);
   });
 
   test('returns all session names', async () => {
-    const env = await setup();
     const names = ['alpha', 'beta', 'gamma'];
     for (const n of names) {
-      await createSession(n, env);
-      await writeMeta(n, makeSession(n), env);
+      await createSession(n, at.env);
+      await writeMeta(n, makeSession(n), at.env);
     }
-    const result = await listSessionNames(env);
+    const result = await listSessionNames(at.env);
     expect(result.sort()).toEqual(names.sort());
   });
 
   test('is deterministic (sorted)', async () => {
-    const env = await setup();
     const names = ['charlie', 'alice', 'bob'];
     for (const n of names) {
-      await createSession(n, env);
-      await writeMeta(n, makeSession(n), env);
+      await createSession(n, at.env);
+      await writeMeta(n, makeSession(n), at.env);
     }
-    const result1 = await listSessionNames(env);
-    const result2 = await listSessionNames(env);
+    const result1 = await listSessionNames(at.env);
+    const result2 = await listSessionNames(at.env);
     expect(result1).toEqual(result2);
   });
 });

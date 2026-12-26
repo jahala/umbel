@@ -1,67 +1,29 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { createSession, writeMeta } from '../../src/adapters/state/index.ts';
-import { killSession, newSession } from '../../src/adapters/tmux.ts';
-import { SessionSchema } from '../../src/core/session.ts';
+import { bench } from '../support/bench.ts';
+import { umbel } from '../support/cli.ts';
+import { FIXTURES } from '../support/fakes.ts';
+import { bareSession } from '../support/session.ts';
 
-// ---------------------------------------------------------------------------
 // umbel#105 through the CLI a conductor calls: a worker on its CLI's sign-in
 // screen ends `wait --json` as input (exit 126), and the JSON says it is a
 // sign-in. The MCP face carried inputReason; the CLI's JSON did not.
-// ---------------------------------------------------------------------------
 
-const MAIN = join(import.meta.dir, '../../src/main.ts');
-const SIGN_IN = join(import.meta.dir, '../fixtures/sign-in/gemini-0.46.0-sign-in.txt');
-let tmpDir = '';
-let name = '';
-
-afterEach(async () => {
-  if (name !== '') await killSession(name, { UMBEL_STATE: tmpDir }).catch(() => undefined);
-  if (tmpDir) await rm(tmpDir, { recursive: true, force: true });
-  tmpDir = '';
-  name = '';
-});
+const at = bench();
+const SIGN_IN = join(FIXTURES, 'sign-in/gemini-0.46.0-sign-in.txt');
 
 describe('umbel wait --json on a worker at its sign-in screen', () => {
   test('exits 126 with inputReason sign-in and the line', async () => {
-    tmpDir = await mkdtemp(join(tmpdir(), 'umbel-wait-sign-in-e2e-'));
-    const env = { UMBEL_STATE: tmpDir };
-    name = `t${randomBytes(4).toString('hex')}signin`;
-    await createSession(name, env);
-    await newSession(
-      { name, cwd: '/tmp', cmd: ['bash', '-c', `cat '${SIGN_IN}'; exec sleep 60`] },
-      env,
-    );
-    await writeMeta(
-      name,
-      SessionSchema.parse({
-        name,
-        cwd: '/tmp',
-        anonymous: false,
-        createdAt: Date.now(),
-        provider: 'gemini',
-      }),
-      env,
-    );
+    const shows = ['bash', '-c', `cat '${SIGN_IN}'; exec sleep 60`];
+    await bareSession('signin', at.env, shows, { provider: 'gemini' });
 
-    const proc = Bun.spawn(['bun', 'run', MAIN, 'wait', '--json', '--timeout', '20s', name], {
-      stdout: 'pipe',
-      stderr: 'pipe',
-      env: { ...process.env, ...env },
+    const waited = await umbel(['wait', '--json', '--timeout', '30s', 'signin'], at.env);
+
+    expect(waited.code).toBe(126);
+    expect(JSON.parse(waited.stdout)).toMatchObject({
+      reason: 'input',
+      inputReason: 'sign-in',
+      message: expect.stringContaining('How would you like to authenticate for this project?'),
     });
-    const [stdout, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-
-    expect(code).toBe(126);
-    const result = JSON.parse(stdout.trim()) as {
-      reason: string;
-      inputReason?: string;
-      message?: string;
-    };
-    expect(result.reason).toBe('input');
-    expect(result.inputReason).toBe('sign-in');
-    expect(result.message).toContain('How would you like to authenticate for this project?');
-  }, 30_000);
+  });
 });

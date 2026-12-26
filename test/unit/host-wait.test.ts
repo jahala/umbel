@@ -1,8 +1,14 @@
 import { describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import type { HostAnswer } from '../../src/adapters/host-exec.ts';
 import { HostUnreachableError } from '../../src/core/errors.ts';
 import type { ExecHost } from '../../src/core/host.ts';
 import { remoteWait } from '../../src/operations/hosts/wait.ts';
+import { bench } from '../support/bench.ts';
+import { until } from '../support/until.ts';
+
+const at = bench();
 
 // ---------------------------------------------------------------------------
 // A remote wait runs in rounds, each one a wait on the host. The host here is a
@@ -85,12 +91,14 @@ describe('remoteWait and a host that comes and goes', () => {
 
   test('a wait that is called off ends at once, and its call to the host with it', async () => {
     const calledOff = new AbortController();
-    const host: ExecHost = { kind: 'exec', name: 't', command: ['sh', '-c', 'exec sleep 600'] };
-    setTimeout(() => calledOff.abort(), 200);
-    const result = await remoteWait(
-      { host, name: 'w1', session: 'w1' },
-      { name: 'w1', timeoutMs: 20_000, signal: calledOff.signal },
+    const asked = join(at.root, 'asked');
+    const command = ['sh', '-c', `touch ${asked}; exec sleep 600`];
+    const waiting = remoteWait(
+      { host: { kind: 'exec', name: 't', command }, name: 'w1', session: 'w1' },
+      { name: 'w1', signal: calledOff.signal },
     );
-    expect(result.reason).toBe('aborted');
+    await until('the call to the host', () => existsSync(asked));
+    calledOff.abort();
+    expect((await waiting).reason).toBe('aborted');
   });
 });

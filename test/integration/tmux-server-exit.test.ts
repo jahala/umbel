@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { killSession, newSession, paneState } from '../../src/adapters/tmux.ts';
+import { socketOf } from '../support/test-run.ts';
 
 // A tmux server ends with its last session, and answers a client that reaches
 // it on its way out with an error. Killing the only worker and starting the
 // next one is ordinary use, so none of those answers may reach a caller.
 
-const ENV = { UMBEL_TMUX_SOCKET: `umbel-test-${process.pid}-exit` };
+const ENV = { UMBEL_TMUX_SOCKET: `${socketOf(process.pid)}-exit` };
 const cmd = ['sleep', '60'];
 const cwd = process.cwd();
 

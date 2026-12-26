@@ -1,39 +1,16 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import {
-  getDefaultEnvironment,
-  StdioClientTransport,
-} from '@modelcontextprotocol/sdk/client/stdio.js';
 import { SERVER_INSTRUCTIONS, TOOL_DESCRIPTIONS } from '../../src/faces/mcp.ts';
+import { bench } from '../support/bench.ts';
+import { MAIN } from '../support/cli.ts';
+import { withMcpProcess } from '../support/mcp.ts';
 
 // `umbel mcp` as an agent's host starts it: a process, spoken to on stdio.
 
-const MAIN = join(import.meta.dir, '../../src/main.ts');
-
-async function withServer(body: (client: Client) => Promise<void>): Promise<void> {
-  const state = await mkdtemp(join(tmpdir(), 'umbel-mcp-smoke-'));
-  const client = new Client({ name: 'test', version: '1' });
-  try {
-    await client.connect(
-      new StdioClientTransport({
-        command: 'bun',
-        args: ['run', MAIN, 'mcp'],
-        env: { ...getDefaultEnvironment(), UMBEL_STATE: state },
-      }),
-    );
-    await body(client);
-  } finally {
-    await client.close();
-    await rm(state, { recursive: true, force: true });
-  }
-}
+const at = bench();
 
 describe('mcp-smoke', () => {
   test('serves its instructions and every tool, each with its description', async () => {
-    await withServer(async (client) => {
+    await withMcpProcess(at.env, async (client) => {
       expect(client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
       const { tools } = await client.listTools();
       const described = Object.fromEntries(tools.map((t) => [t.name, t.description]));
@@ -44,7 +21,7 @@ describe('mcp-smoke', () => {
   });
 
   test('serves umbel_help: the index, then a topic', async () => {
-    await withServer(async (client) => {
+    await withMcpProcess(at.env, async (client) => {
       const help = async (args: Record<string, unknown>): Promise<string> => {
         const { content } = await client.callTool({ name: 'umbel_help', arguments: args });
         return (content as Array<{ text: string }>)[0]?.text ?? '';
@@ -91,13 +68,11 @@ describe('mcp-smoke', () => {
   // proc.exited never resolves → loses the race against the timeout.
 
   test('umbel mcp exits promptly when stdin closes (no orphan/spin)', async () => {
-    const subTmp = await mkdtemp(join(tmpdir(), 'umbel-mcp-exit-'));
-
     const proc = Bun.spawn(['bun', 'run', MAIN, 'mcp'], {
       stdin: 'pipe',
       stdout: 'pipe',
       stderr: 'pipe',
-      env: { ...process.env, UMBEL_STATE: subTmp },
+      env: { ...process.env, ...at.env },
     });
 
     const init = JSON.stringify({
@@ -126,7 +101,5 @@ describe('mcp-smoke', () => {
 
     // Any prompt exit proves it didn't hang/spin.
     expect(typeof result).toBe('number');
-
-    await rm(subTmp, { recursive: true, force: true });
   });
 });

@@ -1,283 +1,118 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { randomBytes } from 'node:crypto';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { copyFile, lstat, mkdir, readFile, readlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { killSession } from '../../src/adapters/tmux.ts';
+import { eventPath, readMeta, sessionDir } from '../../src/adapters/state/index.ts';
 import { CodexProvider } from '../../src/core/providers/codex.ts';
+import type { Session } from '../../src/core/session.ts';
 import { kill } from '../../src/operations/cleanup/kill.ts';
 import { defaultDeps } from '../../src/operations/deps.ts';
 import { send } from '../../src/operations/send/send.ts';
-import { spawn } from '../../src/operations/spawn/spawn.ts';
+import type { SpawnOpts } from '../../src/operations/spawn/spawn.ts';
 import { transcriptPath } from '../../src/operations/transcript.ts';
 import { status } from '../../src/operations/views/status.ts';
 import { waitFor } from '../../src/operations/wait/wait.ts';
+import { bench } from '../support/bench.ts';
+import { FIXTURES, spawnFake } from '../support/fakes.ts';
 
-// ---------------------------------------------------------------------------
-// Test isolation
-//
-// codex delivers hooks via a global $CODEX_HOME/hooks.json — a project
+// codex delivers hooks via a global $CODEX_HOME/hooks.json: a project
 // .codex/hooks.json is silently ignored inside linked git worktrees. umbel
-// points the worker at <stateDir>/codex-home and populates it from the user's
-// real CODEX_HOME (auth.json symlink + config.toml copy). Both the state dir and
-// a fake "user" CODEX_HOME are temp dirs, so nothing touches the real ~/.codex.
-// ---------------------------------------------------------------------------
+// points the worker at <state>/codex-home and populates it from the person's own
+// CODEX_HOME (auth.json symlink + config.toml copy).
 
-const RUN_ID = randomBytes(4).toString('hex');
+const at = bench();
+let theirs = '';
+const shared = (file: string): string => join(at.state, 'codex-home', file);
 
-let tmpDir = '';
-let fakeUserCodex = '';
-
-async function setup(): Promise<Record<string, string | undefined>> {
-  tmpDir = await mkdtemp(join(tmpdir(), 'umbel-codex-test-'));
-  fakeUserCodex = await mkdtemp(join(tmpdir(), 'umbel-codex-userhome-'));
-  await writeFile(join(fakeUserCodex, 'auth.json'), '{"OPENAI_API_KEY":"fake"}');
-  await writeFile(join(fakeUserCodex, 'config.toml'), 'model = "fake-model"\n');
-  return { UMBEL_STATE: tmpDir, CODEX_HOME: fakeUserCodex };
-}
-
-function codexHome(): string {
-  return join(tmpDir, 'codex-home');
-}
-
-function sessionName(suffix: string): string {
-  // Must pass SessionNameSchema: lowercase, starts with letter/digit
-  return `t${RUN_ID}${suffix}`;
-}
-
-const CREATED: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(CREATED.splice(0).map((n) => killSession(n).catch(() => undefined)));
-  for (const dir of [tmpDir, fakeUserCodex]) {
-    if (dir) await rm(dir, { recursive: true, force: true });
-  }
-  tmpDir = '';
-  fakeUserCodex = '';
+beforeEach(async () => {
+  theirs = join(at.root, 'their-codex');
+  await mkdir(theirs);
+  await writeFile(join(theirs, 'auth.json'), '{"OPENAI_API_KEY":"fake"}');
+  await writeFile(join(theirs, 'config.toml'), 'model = "fake-model"\n');
 });
 
-// ---------------------------------------------------------------------------
-// Shared spawn helper
-// ---------------------------------------------------------------------------
-
-function makeSpawnOpts(
-  env: Record<string, string | undefined>,
-  cwd: string,
-  extra?: Partial<Parameters<typeof spawn>[0]>,
-): Parameters<typeof spawn>[0] {
-  return {
-    cwd,
-    provider: 'codex',
-    bin: join(import.meta.dir, '../fixtures/fake-codex.sh'),
-    env: {
-      ...env,
-      // fake-codex.sh writes its JSONL here instead of $CODEX_HOME/sessions/...
-      FAKE_CODEX_JSONL_DIR: cwd,
-    },
-    ...extra,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// CODEX_HOME hook delivery (written at spawn time, isolated from user cwd)
-// ---------------------------------------------------------------------------
-
+const spawnCodex = (opts: Partial<SpawnOpts> = {}): Promise<Session> =>
+  spawnFake(at, { provider: 'codex', env: { CODEX_HOME: theirs }, ...opts });
 describe('codex-provider — CODEX_HOME hook delivery', () => {
   test('spawn writes hooks.json into the codex-home, never the worker cwd', async () => {
-    const env = await setup();
-    const cwd = await mkdtemp(join(tmpdir(), 'umbel-codex-cwd-'));
-    try {
-      const { session } = await spawn(makeSpawnOpts(env, cwd));
-      CREATED.push(session.name);
-
-      expect(existsSync(join(codexHome(), 'hooks.json'))).toBe(true);
-      expect(existsSync(join(cwd, '.codex', 'hooks.json'))).toBe(false);
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
+    await spawnCodex();
+    expect(existsSync(shared('hooks.json'))).toBe(true);
+    expect(existsSync(join(at.cwd, '.codex', 'hooks.json'))).toBe(false);
   });
 
   test('hooks.json content references umbel stop.sh', async () => {
-    const env = await setup();
-    const cwd = await mkdtemp(join(tmpdir(), 'umbel-codex-cwd-'));
-    try {
-      const { session } = await spawn(makeSpawnOpts(env, cwd));
-      CREATED.push(session.name);
-
-      const raw = await readFile(join(codexHome(), 'hooks.json'), 'utf8');
-      const stopSh = join(tmpDir, 'hooks', 'stop.sh');
-      expect(raw).toContain(stopSh);
-      expect(JSON.parse(raw)).toMatchObject({
-        hooks: { Stop: [{ hooks: [{ type: 'command', command: stopSh }] }] },
-      });
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
+    await spawnCodex();
+    const command = join(at.state, 'hooks', 'stop.sh');
+    expect(JSON.parse(await readFile(shared('hooks.json'), 'utf8'))).toMatchObject({
+      hooks: { Stop: [{ hooks: [{ type: 'command', command }] }] },
+    });
   });
 
   test('auth.json is symlinked from the user CODEX_HOME (no secret copy)', async () => {
-    const env = await setup();
-    const cwd = await mkdtemp(join(tmpdir(), 'umbel-codex-cwd-'));
-    try {
-      const { session } = await spawn(makeSpawnOpts(env, cwd));
-      CREATED.push(session.name);
-
-      const authLink = join(codexHome(), 'auth.json');
-      expect((await lstat(authLink)).isSymbolicLink()).toBe(true);
-      expect(await readlink(authLink)).toBe(join(fakeUserCodex, 'auth.json'));
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
+    await spawnCodex();
+    expect((await lstat(shared('auth.json'))).isSymbolicLink()).toBe(true);
+    expect(await readlink(shared('auth.json'))).toBe(join(theirs, 'auth.json'));
   });
 
   test('config.toml is copied from the user CODEX_HOME (carries model/endpoint)', async () => {
-    const env = await setup();
-    const cwd = await mkdtemp(join(tmpdir(), 'umbel-codex-cwd-'));
-    try {
-      const { session } = await spawn(makeSpawnOpts(env, cwd));
-      CREATED.push(session.name);
-
-      const copied = await readFile(join(codexHome(), 'config.toml'), 'utf8');
-      expect(copied).toContain('fake-model');
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
+    await spawnCodex();
+    expect(await readFile(shared('config.toml'), 'utf8')).toContain('fake-model');
   });
 });
-
 // ---------------------------------------------------------------------------
 // End-to-end turn: send → stop fires → transcript readable
 // (fake-codex.sh fires the hook directly, so this is agnostic to CODEX_HOME)
 // ---------------------------------------------------------------------------
 
 describe('codex-provider — end-to-end turn', () => {
-  test('send prompt → Stop hook fires → the transcript is on disk', async () => {
-    const env = await setup();
-    const cwd = await mkdtemp(join(tmpdir(), 'umbel-codex-cwd-'));
-    const name = sessionName('e2e');
-    try {
-      const { session } = await spawn(makeSpawnOpts(env, cwd, { name }));
-      CREATED.push(session.name);
+  test('send prompt → Stop hook fires → the answer is in the transcript it named', async () => {
+    const { name } = await spawnCodex();
+    const { sinceMtime } = await send({ name, prompt: 'parse me please', env: at.env });
+    const result = await waitFor({ name, sinceMtime, env: at.env, timeoutMs: 30_000 });
+    expect(result).toMatchObject({ stopped: true, reason: 'stop' });
 
-      const { sinceMtime } = await send({ name, prompt: 'hello codex', env });
-
-      const result = await waitFor({ name, sinceMtime, env, timeoutMs: 15_000 });
-      expect(result.stopped).toBe(true);
-      expect(result.reason).toBe('stop');
-
-      const jsonlPath = await transcriptPath(name, defaultDeps, env);
-      expect(jsonlPath.length).toBeGreaterThan(0);
-      expect(existsSync(jsonlPath)).toBe(true);
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
-  });
-
-  test('CodexProvider.parseTranscript returns agent_message text from real transcript', async () => {
-    const env = await setup();
-    const cwd = await mkdtemp(join(tmpdir(), 'umbel-codex-cwd-'));
-    const name = sessionName('parse');
-    const prompt = 'parse me please';
-    try {
-      const { session } = await spawn(makeSpawnOpts(env, cwd, { name }));
-      CREATED.push(session.name);
-
-      const { sinceMtime } = await send({ name, prompt, env });
-      const result = await waitFor({ name, sinceMtime, env, timeoutMs: 15_000 });
-      expect(result.stopped).toBe(true);
-
-      const jsonlPath = await transcriptPath(name, defaultDeps, env);
-      const content = await readFile(jsonlPath, 'utf8');
-
-      const parsed = CodexProvider.parseTranscript(content);
-      // fake-codex.sh responds with "Response to: <prompt>"
-      expect(parsed).toContain(`Response to: ${prompt}`);
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
+    const transcript = await transcriptPath(name, defaultDeps, at.env);
+    expect(CodexProvider.parseTranscript(await readFile(transcript, 'utf8'))).toContain(
+      'Response to: parse me please',
+    );
   });
 });
-
 // ---------------------------------------------------------------------------
 // The codex-home is SHARED infra: not per-session, survives kill
 // ---------------------------------------------------------------------------
 
 describe('codex-provider — shared codex-home lifecycle', () => {
   test('kill leaves the shared codex-home in place (other workers depend on it)', async () => {
-    const env = await setup();
-    const cwd = await mkdtemp(join(tmpdir(), 'umbel-codex-cwd-'));
-    const name = sessionName('kill');
-    try {
-      const { session } = await spawn(makeSpawnOpts(env, cwd, { name }));
-      // Do NOT push to CREATED — kill under test handles the session.
-      const hooksPath = join(codexHome(), 'hooks.json');
-      expect(existsSync(hooksPath)).toBe(true);
+    const { name } = await spawnCodex();
+    expect(existsSync(shared('hooks.json'))).toBe(true);
 
-      await kill({ name: session.name, purge: true, env });
+    await kill({ name, purge: true, env: at.env });
 
-      // The session dir is gone, but the shared codex-home survives.
-      expect(existsSync(join(tmpDir, 'sessions', session.name))).toBe(false);
-      expect(existsSync(hooksPath)).toBe(true);
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
+    expect(existsSync(sessionDir(name, at.env))).toBe(false);
+    expect(existsSync(shared('hooks.json'))).toBe(true);
   });
 });
-
 // ---------------------------------------------------------------------------
 // provider=codex is recorded in meta.json
 // ---------------------------------------------------------------------------
 
 describe('codex-provider — session meta', () => {
-  test('meta.json records provider as codex', async () => {
-    const env = await setup();
-    const cwd = await mkdtemp(join(tmpdir(), 'umbel-codex-cwd-'));
-    try {
-      const { session } = await spawn(makeSpawnOpts(env, cwd));
-      CREATED.push(session.name);
-      expect(session.provider).toBe('codex');
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
-  });
-
-  test('meta.json records model when supplied', async () => {
-    const env = await setup();
-    const cwd = await mkdtemp(join(tmpdir(), 'umbel-codex-cwd-'));
-    try {
-      const { session } = await spawn(makeSpawnOpts(env, cwd, { model: 'o4-mini' }));
-      CREATED.push(session.name);
-      expect(session.model).toBe('o4-mini');
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
+  test('meta.json records provider as codex, and the model when supplied', async () => {
+    const { name } = await spawnCodex({ model: 'o4-mini' });
+    expect(await readMeta(name, at.env)).toMatchObject({ provider: 'codex', model: 'o4-mini' });
   });
 
   // When the spawn names no model, the rollout is the only place the model is
   // written down. A listed worker with MODEL `—` reads as a failed spawn
   // (umbel#69). The transcript here is a real 0.154.0 rollout.
   test('status reports the model the rollout records', async () => {
-    const env = await setup();
-    const cwd = await mkdtemp(join(tmpdir(), 'umbel-codex-cwd-'));
-    try {
-      const { session } = await spawn(makeSpawnOpts(env, cwd));
-      CREATED.push(session.name);
+    const { name } = await spawnCodex();
+    const rollout = join(at.root, 'recorded-rollout.jsonl');
+    await copyFile(join(FIXTURES, 'codex-0.154-rollout.jsonl'), rollout);
+    await writeFile(eventPath(name, 'transcript-path', at.env), rollout);
 
-      const rollout = join(tmpDir, 'recorded-rollout.jsonl');
-      await writeFile(
-        rollout,
-        await readFile(join(import.meta.dir, '../fixtures/codex-0.154-rollout.jsonl'), 'utf8'),
-      );
-      const eventsDir = join(tmpDir, 'sessions', session.name, 'events');
-      await mkdir(eventsDir, { recursive: true });
-      await writeFile(join(eventsDir, 'transcript-path'), rollout);
-
-      const [entry] = await status({ name: session.name, env });
-      expect(entry?.model).toBeUndefined();
-      expect(entry?.reportedModel).toBe('gpt-5.6-sol');
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
+    const [entry] = await status({ name, env: at.env });
+    expect(entry?.model).toBeUndefined();
+    expect(entry?.reportedModel).toBe('gpt-5.6-sol');
   });
 });

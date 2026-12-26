@@ -1,48 +1,30 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { realpathSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { eventPath } from '../../src/adapters/state/index.ts';
 import { actions, formatManifest } from '../../src/operations/views/actions.ts';
+import { bench } from '../support/bench.ts';
 import { hookedTranscript, recordedSession } from '../support/session.ts';
 
-// ---------------------------------------------------------------------------
-// Test isolation
-// ---------------------------------------------------------------------------
+const at = bench();
 
-let tmpDir = '';
-
-afterEach(async () => {
-  if (tmpDir) {
-    await rm(tmpDir, { recursive: true, force: true });
-    tmpDir = '';
-  }
-});
-
-async function setupSession(opts: {
-  name: string;
-  provider: 'claude' | 'codex' | 'gemini';
-  jsonlContent?: string;
-}): Promise<{ env: Record<string, string | undefined> }> {
-  tmpDir = await mkdtemp(join(tmpdir(), 'umbel-actions-test-'));
-  const env = { UMBEL_STATE: tmpDir };
-  await recordedSession(opts.name, env, { provider: opts.provider });
-  if (opts.jsonlContent !== undefined) await hookedTranscript(opts.name, env, opts.jsonlContent);
-  return { env };
+// A session whose hook has named a transcript with these entries, one to a line.
+async function sessionWith(entries: object[], provider: 'claude' | 'codex' = 'claude') {
+  await recordedSession('worker', at.env, { provider });
+  await hookedTranscript(
+    'worker',
+    at.env,
+    entries.map((entry) => JSON.stringify(entry)).join('\n'),
+  );
 }
-
 // ---------------------------------------------------------------------------
 // actions operation — end-to-end through meta + jsonl
 // ---------------------------------------------------------------------------
 
 describe('actions operation', () => {
   test('returns "(no transcript yet)" when no hook has named one', async () => {
-    const { env } = await setupSession({
-      name: 'sess1',
-      provider: 'claude',
-    });
-    const out = await actions({ name: 'sess1', env });
+    await recordedSession('worker', at.env);
+    const out = await actions({ name: 'worker', env: at.env });
     expect(out).toBe('(no transcript yet)');
   });
 
@@ -51,23 +33,19 @@ describe('actions operation', () => {
     // extractActions. This test exercises Codex's implementation through the
     // operations layer with empty content — verifies the integration path
     // works for non-Claude providers.
-    const { env } = await setupSession({
-      name: 'sess2',
-      provider: 'codex',
-      jsonlContent: '',
-    });
-    const out = await actions({ name: 'sess2', env });
+    await sessionWith([], 'codex');
+    const out = await actions({ name: 'worker', env: at.env });
     expect(out).toContain('## Worker actions (0 turns)');
     expect(out).toContain('(no final message yet)');
   });
 
   test('Claude session with tool_use blocks → formatted manifest', async () => {
-    const jsonl = [
-      JSON.stringify({
+    const turns = [
+      {
         type: 'user',
         message: { role: 'user', content: [{ type: 'text', text: 'review and fix' }] },
-      }),
-      JSON.stringify({
+      },
+      {
         type: 'assistant',
         message: {
           role: 'assistant',
@@ -93,8 +71,8 @@ describe('actions operation', () => {
           ],
           stop_reason: 'tool_use',
         },
-      }),
-      JSON.stringify({
+      },
+      {
         type: 'user',
         message: {
           role: 'user',
@@ -104,23 +82,19 @@ describe('actions operation', () => {
             { type: 'tool_result', tool_use_id: 'tu3', content: 'tests pass' },
           ],
         },
-      }),
-      JSON.stringify({
+      },
+      {
         type: 'assistant',
         message: {
           role: 'assistant',
           content: [{ type: 'text', text: 'All tests pass after the fix.' }],
           stop_reason: 'end_turn',
         },
-      }),
-    ].join('\n');
+      },
+    ];
 
-    const { env } = await setupSession({
-      name: 'sess3',
-      provider: 'claude',
-      jsonlContent: jsonl,
-    });
-    const out = await actions({ name: 'sess3', env });
+    await sessionWith(turns);
+    const out = await actions({ name: 'worker', env: at.env });
 
     // Header + structural sections present
     expect(out).toContain('## Worker actions (1 turn)');
@@ -136,12 +110,12 @@ describe('actions operation', () => {
   });
 
   test('Claude session with errors → manifest includes errors section', async () => {
-    const jsonl = [
-      JSON.stringify({
+    const turns = [
+      {
         type: 'user',
         message: { role: 'user', content: [{ type: 'text', text: 'try' }] },
-      }),
-      JSON.stringify({
+      },
+      {
         type: 'assistant',
         message: {
           role: 'assistant',
@@ -155,8 +129,8 @@ describe('actions operation', () => {
           ],
           stop_reason: 'tool_use',
         },
-      }),
-      JSON.stringify({
+      },
+      {
         type: 'user',
         message: {
           role: 'user',
@@ -169,50 +143,42 @@ describe('actions operation', () => {
             },
           ],
         },
-      }),
-      JSON.stringify({
+      },
+      {
         type: 'assistant',
         message: {
           role: 'assistant',
           content: [{ type: 'text', text: 'Failed.' }],
           stop_reason: 'end_turn',
         },
-      }),
-    ].join('\n');
+      },
+    ];
 
-    const { env } = await setupSession({
-      name: 'sess4',
-      provider: 'claude',
-      jsonlContent: jsonl,
-    });
-    const out = await actions({ name: 'sess4', env });
+    await sessionWith(turns);
+    const out = await actions({ name: 'worker', env: at.env });
 
     expect(out).toContain('## Errors (1)');
     expect(out).toContain('File not found: /missing.ts');
   });
 
   test('text-only session (no tool_use) → empty Tools omitted, final message present', async () => {
-    const jsonl = [
-      JSON.stringify({
+    const turns = [
+      {
         type: 'user',
         message: { role: 'user', content: [{ type: 'text', text: 'hi' }] },
-      }),
-      JSON.stringify({
+      },
+      {
         type: 'assistant',
         message: {
           role: 'assistant',
           content: [{ type: 'text', text: 'Hello!' }],
           stop_reason: 'end_turn',
         },
-      }),
-    ].join('\n');
+      },
+    ];
 
-    const { env } = await setupSession({
-      name: 'sess5',
-      provider: 'claude',
-      jsonlContent: jsonl,
-    });
-    const out = await actions({ name: 'sess5', env });
+    await sessionWith(turns);
+    const out = await actions({ name: 'worker', env: at.env });
 
     expect(out).toContain('## Worker actions (1 turn)');
     expect(out).not.toContain('Tools:');
@@ -226,18 +192,16 @@ describe('actions operation', () => {
 // has named its rollout, in a home that every codex worker writes to.
 describe('actions operation: a codex worker with no stop yet', () => {
   test('reads its own rollout while another worker in the same cwd has a newer one', async () => {
-    tmpDir = await mkdtemp(join(tmpdir(), 'umbel-actions-codex-'));
-    const env = { UMBEL_STATE: tmpDir };
+    const { env, cwd } = at;
     const name = 'mid-turn';
-    const realCwd = realpathSync(tmpDir);
-    await recordedSession(name, env, { provider: 'codex', cwd: tmpDir });
-    const rolloutDir = join(tmpDir, 'codex-home', 'sessions', '2026', '10', '22');
+    await recordedSession(name, env, { provider: 'codex', cwd });
+    const rolloutDir = join(at.state, 'codex-home', 'sessions', '2026', '10', '22');
     await mkdir(rolloutDir, { recursive: true });
     const rollout = [
       JSON.stringify({
         timestamp: '2026-10-22T10:00:00.000Z',
         type: 'session_meta',
-        payload: { id: 'r1', cwd: realCwd, originator: 'codex-tui', cli_version: '0.154.0' },
+        payload: { id: 'r1', cwd, originator: 'codex-tui', cli_version: '0.154.0' },
       }),
       JSON.stringify({
         timestamp: '2026-10-22T10:00:01.000Z',
@@ -269,12 +233,11 @@ describe('actions operation: a codex worker with no stop yet', () => {
     const mine = join(rolloutDir, 'rollout-2026-10-22T10-00-00-r1.jsonl');
     await writeFile(mine, rollout, 'utf8');
     await writeFile(eventPath(name, 'transcript-path', env), mine, 'utf8');
-    await Bun.sleep(20);
     const otherWorker = [
       JSON.stringify({
         timestamp: '2026-10-22T10:00:04.000Z',
         type: 'session_meta',
-        payload: { id: 'r2', cwd: realCwd, originator: 'codex-tui', cli_version: '0.154.0' },
+        payload: { id: 'r2', cwd, originator: 'codex-tui', cli_version: '0.154.0' },
       }),
       JSON.stringify({
         timestamp: '2026-10-22T10:00:05.000Z',

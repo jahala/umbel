@@ -4,17 +4,14 @@
  * is in it (umbel#53). Drives the real spawn against fake-opencode.sh, with
  * XDG_CONFIG_HOME and UMBEL_STATE under a tmp dir.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
-import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { killSession } from '../../src/adapters/tmux.ts';
 import plugin from '../../src/core/providers/opencode-plugin.js' with { type: 'text' };
-import { spawn } from '../../src/operations/spawn/spawn.ts';
+import { bench } from '../support/bench.ts';
+import { spawnFake } from '../support/fakes.ts';
 
-const RUN_ID = randomBytes(4).toString('hex');
-const FAKE_OPENCODE = join(import.meta.dir, '../fixtures/fake-opencode.sh');
 const PLUGIN_FILE = 'opencode-stop.ts';
 const USER_PLUGIN = '/home/user/.config/opencode/my-plugin.ts';
 const COMMENTED = `/* hand-edited */
@@ -26,107 +23,55 @@ const COMMENTED = `/* hand-edited */
 // A missing comma between members: not JSONC at all.
 const BROKEN = `{ "model": "ollama/some-model" "provider": {} }`;
 
-let tmpDir = '';
-const CREATED: { name: string; state: string }[] = [];
+const at = bench();
+let xdg = '';
+let config = '';
+let plugins = '';
 
-async function setup(text: string | null): Promise<{
-  xdg: string;
-  stateA: string;
-  stateB: string;
-  cfgPath: string;
-  pluginPath: string;
-  cwd: string;
-}> {
-  tmpDir = await mkdtemp(join(tmpdir(), 'umbel-oc-single-'));
-  const xdg = join(tmpDir, 'xdg');
-  const cfgPath = join(xdg, 'opencode', 'opencode.jsonc');
-  if (text !== null) {
-    await mkdir(join(xdg, 'opencode'), { recursive: true });
-    await writeFile(cfgPath, text, 'utf8');
-  }
-  const cwd = join(tmpDir, 'cwd');
-  await mkdir(cwd, { recursive: true });
-  return {
-    xdg,
-    stateA: join(tmpDir, 'state-a'),
-    stateB: join(tmpDir, 'state-b'),
-    cfgPath,
-    pluginPath: join(xdg, 'opencode', 'plugin', PLUGIN_FILE),
-    cwd,
-  };
-}
-
-function sessionName(suffix: string): string {
-  return `i${RUN_ID}${suffix}`;
-}
-
-async function spawnOpencode(
-  env: Record<string, string | undefined>,
-  cwd: string,
-  name: string,
-): Promise<void> {
-  CREATED.push({ name, state: env.UMBEL_STATE ?? '' });
-  await spawn({ provider: 'opencode', bin: FAKE_OPENCODE, cwd, env, name });
-}
-
-async function exists(path: string): Promise<boolean> {
-  return stat(path).then(
-    () => true,
-    () => false,
-  );
-}
-
-async function backdate(path: string): Promise<number> {
-  const past = new Date(Date.now() - 60_000);
-  await utimes(path, past, past);
-  return (await stat(path)).mtimeMs;
-}
-
-afterEach(async () => {
-  await Promise.all(
-    CREATED.splice(0).map(({ name, state }) =>
-      killSession(name, { UMBEL_STATE: state }).catch(() => undefined),
-    ),
-  );
-  if (tmpDir) {
-    await rm(tmpDir, { recursive: true, force: true });
-    tmpDir = '';
-  }
+beforeEach(async () => {
+  xdg = join(at.root, 'xdg');
+  config = join(xdg, 'opencode', 'opencode.jsonc');
+  plugins = join(xdg, 'opencode', 'plugin');
+  await mkdir(plugins, { recursive: true });
 });
+
+const spawnOpencode = (name: string, state = at.state) =>
+  spawnFake(at, {
+    provider: 'opencode',
+    name,
+    env: { UMBEL_STATE: state, XDG_CONFIG_HOME: xdg },
+  });
+const installed = (): Promise<string> => readFile(join(plugins, PLUGIN_FILE), 'utf8');
 
 describe('the umbel opencode plugin', () => {
   test.each([
     ['commented', COMMENTED],
     ['unparsable', BROKEN],
-  ])('two state roots share one plugin file and leave a %s config alone', async (_, config) => {
-    const { xdg, stateA, stateB, cfgPath, pluginPath, cwd } = await setup(config);
-    const mtimeBefore = await backdate(cfgPath);
+  ])('two state roots share one plugin file and leave a %s config alone', async (_, text) => {
+    await writeFile(config, text);
+    const past = new Date(Date.now() - 60_000);
+    await utimes(config, past, past);
+    const { mtimeMs } = await stat(config);
 
-    await spawnOpencode({ UMBEL_STATE: stateA, XDG_CONFIG_HOME: xdg }, cwd, sessionName('a'));
-    await spawnOpencode({ UMBEL_STATE: stateB, XDG_CONFIG_HOME: xdg }, cwd, sessionName('b'));
+    await spawnOpencode('a');
+    await spawnOpencode('b', join(at.root, 'state-b'));
 
-    expect(await readFile(cfgPath, 'utf8')).toBe(config);
-    expect((await stat(cfgPath)).mtimeMs).toBe(mtimeBefore);
-    expect(await readdir(join(xdg, 'opencode', 'plugin'))).toEqual([PLUGIN_FILE]);
-    expect(await readFile(pluginPath, 'utf8')).toBe(plugin);
+    expect(await readFile(config, 'utf8')).toBe(text);
+    expect((await stat(config)).mtimeMs).toBe(mtimeMs);
+    expect(await readdir(plugins)).toEqual([PLUGIN_FILE]);
+    expect(await installed()).toBe(plugin);
   });
 
   test('another version of the plugin is replaced', async () => {
-    const { xdg, stateA, pluginPath, cwd } = await setup(null);
-    await mkdir(join(xdg, 'opencode', 'plugin'), { recursive: true });
-    await writeFile(pluginPath, '// an older umbel, without the session guard\n', 'utf8');
-
-    await spawnOpencode({ UMBEL_STATE: stateA, XDG_CONFIG_HOME: xdg }, cwd, sessionName('d'));
-
-    expect(await readFile(pluginPath, 'utf8')).toBe(plugin);
+    const older = '// an older umbel, without the session guard\n';
+    await writeFile(join(plugins, PLUGIN_FILE), older);
+    await spawnOpencode('d');
+    expect(await installed()).toBe(plugin);
   });
 
   test('with no config, spawn writes the plugin and creates no opencode.jsonc', async () => {
-    const { xdg, stateA, cfgPath, pluginPath, cwd } = await setup(null);
-
-    await spawnOpencode({ UMBEL_STATE: stateA, XDG_CONFIG_HOME: xdg }, cwd, sessionName('e'));
-
-    expect(await readFile(pluginPath, 'utf8')).toBe(plugin);
-    expect(await exists(cfgPath)).toBe(false);
+    await spawnOpencode('e');
+    expect(await installed()).toBe(plugin);
+    expect(existsSync(config)).toBe(false);
   });
 });

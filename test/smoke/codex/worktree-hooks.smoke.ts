@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { bench, smokeDescribe } from '../helpers.ts';
+import { git, gitRepo } from '../../support/git.ts';
+import { smokeBench, smokeDescribe } from '../helpers.ts';
 
 // ---------------------------------------------------------------------------
 // Codex worktree Stop-hook smoke
@@ -13,24 +14,12 @@ import { bench, smokeDescribe } from '../helpers.ts';
 // must complete (wait → exit 0), not time out (124).
 // ---------------------------------------------------------------------------
 
-async function git(args: string[]): Promise<void> {
-  const proc = Bun.spawn(['git', '-c', 'user.email=umbel@test', '-c', 'user.name=umbel', ...args], {
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
-  if (code !== 0) throw new Error(`git ${args.join(' ')} failed (${code}): ${stderr}`);
-}
-
 smokeDescribe('codex', 'codex Stop hook fires inside a linked git worktree', () => {
-  const b = bench();
+  const b = smokeBench();
 
   test('a codex worker in a detached worktree completes (wait → stop, not timeout)', async () => {
-    const main = join(b.cwd, 'main');
     const wt = join(b.cwd, 'wt');
-    await git(['init', main]);
-    await git(['-C', main, 'commit', '--allow-empty', '-m', 'init']);
-    await git(['-C', main, 'worktree', 'add', '--detach', wt, 'HEAD']);
+    await git(await gitRepo(join(b.cwd, 'main')), 'worktree', 'add', '--detach', wt, 'HEAD');
 
     const spawned = await b.umbel(['spawn', '--provider', 'codex', '--name', 'wt', '--cwd', wt]);
     expect(spawned).toMatchObject({ code: 0 });
