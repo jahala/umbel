@@ -21,7 +21,7 @@ import { mcpTools } from '../support/mcp.ts';
 
 const MAIN = join(import.meta.dir, '../../src/main.ts');
 const FAKE_CLAUDE = join(import.meta.dir, '..', 'fixtures', 'fake-claude.sh');
-const LIMIT_PANE = join(import.meta.dir, '..', 'fixtures', 'limit', 'claude-session-limit.txt');
+const LIMIT = join(import.meta.dir, '../fixtures/refused/claude-2.1.358-usage-limit.json');
 const HOST_UNREACHABLE_EXIT = 69;
 
 const RUN_ID = randomBytes(3).toString('hex');
@@ -272,11 +272,10 @@ describe('a worker on an exec host answers as a local worker does', () => {
     expect(existsSync(join(localState, 'remote', `r${RUN_ID}turns.json`))).toBe(false);
   }, 120_000);
 
-  test('wait settles input when the worker blocks on a dialog', async () => {
+  test('wait settles input when the worker is at its usage limit', async () => {
     const { local, host } = await onBoth('input', async (target, name) => {
       const { env } = await spawnWorker(target, name, {
-        FAKE_CLAUDE_LIMIT_FILE: LIMIT_PANE,
-        FAKE_CLAUDE_LIMIT_MS: '1500',
+        FAKE_CLAUDE_REFUSED: LIMIT,
       });
       const { waited } = await sendAndWait(name, 'go', env);
       await runCli(['kill', name], env);

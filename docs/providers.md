@@ -16,7 +16,7 @@ fake under `test/fixtures/`, and record a real transcript to test against.
 | | claude | codex | gemini | opencode | agy |
 |---|---|---|---|---|---|
 | Hooks arrive by | `--settings` JSON | `hooks.json` in a shared `CODEX_HOME` | a settings file in umbel's state | a plugin file | none: its output is streamed |
-| End of turn | `Stop` | `Stop` | `AfterAgent` | `session.status` idle | a `result` line |
+| End of turn | `Stop`, or `StopFailure` for a refused one | `Stop` | `AfterAgent` | `session.status` idle | a `result` line |
 | Start of turn reported | yes | no | yes | yes | no |
 | Needs a person | `PermissionRequest`, `Notification` | `PermissionRequest` | `Notification` | `permission.updated` | never asks |
 | Session bound by | `SessionStart` | `SessionStart` | `SessionStart` | its first event | nothing to bind |
@@ -34,7 +34,7 @@ fake under `test/fixtures/`, and record a real transcript to test against.
   right keys depend on where the cursor is, and codex keeps an answered dialog on
   the screen while it works.
 - Match on the visible screen, never on scrollback. An answered dialog stays there.
-- A sign-in or limit pattern covers the **whole line**. A worker's own output can
+- A sign-in pattern covers the **whole line**. A worker's own output can
   quote the same words in a diff.
 - Never press a key on a sign-in screen. Every option starts a sign-in.
 - Take the text from the installed binary and keep it as a fixture.
@@ -65,15 +65,28 @@ fake under `test/fixtures/`, and record a real transcript to test against.
 - **`AskUserQuestion` is denied.** Its dialog holds up to four questions, some with
   several answers, and it opens under `bypassPermissions` too. Without it claude asks
   in its answer.
-- **Usage limit.** The dialog fires the same notification as a question. `wait` puts
-  the CLI's own line, with its reset time, in `message` (#75).
-- **A refused turn** (`API Error: 402 …`) fires no stop, only a notification. The
-  error line goes in `message` the same way (#129).
+- **A refused turn** fires `StopFailure` in place of `Stop`, within a second of claude
+  giving up, with an `error` name and the words claude shows (#207). `wait` branches on
+  the name:
+
+  | `error` | `wait` says | Seen on 2.1.358 |
+  |---|---|---|
+  | `authentication_failed`, `oauth_org_not_allowed`, `cloud_credential_error` | `input`, `sign-in` | the first |
+  | `billing_error`, `account_on_hold` | `input` | no |
+  | `rate_limit`, "You've hit your limit · resets 7:35pm" | `input` | yes |
+  | `rate_limit`, "API Error: Request rejected (429)" | `provider-error` | yes |
+  | `unknown`, "API Error: 402 …" (an empty account at another endpoint) | `input` | yes |
+  | any other: `server_error`, `model_not_found`, `unknown`, … | `provider-error` | those three |
+
+  Two things look like it and are not. A subagent's refusal fires the same hook, with an
+  `agent_id`, and the main turn goes on. And claude writes an `isApiErrorMessage` entry
+  to its transcript for an error it recovers from too, so that entry ends no turn.
+- **After a usage limit claude goes on by itself.** 2.1.358 says "set to continue
+  automatically at 7:35pm" and starts the turn again then, if the worker still runs.
 - **Not signed in.** With `HOME` but no credentials claude opens on its first-run
   setup, and spawn refuses it. With an account it cannot reach, as on macOS without
-  `USER`, it opens as usual and refuses the first prompt. The refusal is an assistant
-  entry with `isApiErrorMessage` and `error: "authentication_failed"`, 0.1 s after the
-  prompt; the idle notification follows a minute later and says nothing of it (#204).
+  `USER`, it opens as usual and refuses the first prompt. That is a
+  refused turn like the others (#204).
 - **Other endpoints** (DeepSeek, OpenRouter, a local proxy) are an environment
   setting, not a provider: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and
   `ANTHROPIC_MODEL`. An inherited `ANTHROPIC_API_KEY` is dropped when a token is

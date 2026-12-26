@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // A wedged worker is a failure and a busy one is not, and a conductor learns
-// which from the CLI alone: exit code and JSON. A provider error on the pane is
-// 122 with the error line, every source still is 123 with a message naming the
+// which from the CLI alone: exit code and JSON. A turn the provider refused is
+// 122 with the provider's words, every source still is 123 with a message naming the
 // sources, and a silent pane over a working subagent is a normal stop.
 
 const MAIN = join(import.meta.dir, '../../src/main.ts');
@@ -15,7 +15,7 @@ const FIXTURES = join(import.meta.dir, '..', 'fixtures');
 const ROOT = join(import.meta.dir, '..', '..');
 const RUN_ID = randomBytes(4).toString('hex');
 
-const CLAUDE_529 = '⏺ API Error: 529 overloaded';
+const REFUSED = join(FIXTURES, 'refused', 'claude-2.1.358-500.json');
 
 interface RunResult {
   code: number;
@@ -105,17 +105,14 @@ async function sendAndWait(w: Worker, idleTimeout: string) {
 }
 
 describe('umbel wait --json --idle-timeout — wedged vs busy through the CLI', () => {
-  test("claude's error on the pane exits 122 with provider-error and the error line", async () => {
-    const w = await spawnClaude({
-      FAKE_CLAUDE_ERROR: CLAUDE_529,
-      FAKE_CLAUDE_HANG_MS: '25000',
-    });
+  test('a turn the provider refused exits 122 with provider-error and its words', async () => {
+    const w = await spawnClaude({ FAKE_CLAUDE_REFUSED: REFUSED });
 
     // A threshold far above the settle time: provider-error must not wait for idle.
     const r = await sendAndWait(w, '60s');
 
     expect(r.json.reason).toBe('provider-error');
-    expect(r.json.message).toBe(CLAUDE_529);
+    expect(r.json.message).toStartWith('API Error: 500 Internal server error.');
     expect(r.code).toBe(122);
     expect(r.elapsedMs).toBeLessThan(15_000);
   }, 40_000);

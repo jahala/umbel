@@ -1,0 +1,12 @@
+{
+  "session_id": "recorded",
+  "transcript_path": "/recorded.jsonl",
+  "cwd": "/recorded",
+  "prompt_id": "3c899ffe-0a83-4900-b400-22fae4bb2e3d",
+  "effort": { "level": "high" },
+  "model": "claude-opus-5",
+  "context_window": { "context_window_size": 1000000 },
+  "hook_event_name": "StopFailure",
+  "error": "model_not_found",
+  "last_assistant_message": "There's an issue with the selected model (claude-opus-5). It may not exist or you may not have access to it. Run /model to pick a different model."
+}

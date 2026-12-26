@@ -1,0 +1,12 @@
+{
+  "session_id": "recorded",
+  "transcript_path": "/recorded.jsonl",
+  "cwd": "/recorded",
+  "prompt_id": "0dc12c46-3d94-488f-8054-08b478f89482",
+  "effort": { "level": "medium" },
+  "model": "claude-opus-5-6",
+  "context_window": { "context_window_size": 1000000 },
+  "hook_event_name": "StopFailure",
+  "error": "authentication_failed",
+  "last_assistant_message": "Not logged in · Please run /login"
+}

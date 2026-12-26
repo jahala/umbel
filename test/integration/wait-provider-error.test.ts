@@ -7,20 +7,15 @@ import { send } from '../../src/operations/send.ts';
 import { spawn } from '../../src/operations/spawn.ts';
 import { waitFor } from '../../src/operations/wait.ts';
 
-// A provider error on the pane followed by stillness is a failed turn, not a
-// quiet one: wait settles provider-error with the error line long before the
-// idle threshold. An error line followed by more output is a retry in progress
-// and must not settle.
+// A provider's error line on the pane is no end of the turn by itself: the CLI may
+// be trying again. What ends the wait is the CLI's own word that it gave up
+// (test/e2e/refused-turn.test.ts for claude, wait-failed-turn.test.ts for codex).
 
-// The wait ends well before the idle net could, so `provider-error` can only
-// come from the error line.
 const IDLE_MS = 120_000;
 const TIMEOUT_MS = 60_000;
 
 const CODEX_404 =
   'unexpected status 404 Not Found: The model gpt-5.5 does not exist or you do not have access to it';
-// As the CLI renders it: its message marker, then the error. matchProviderError
-// keeps the marker on the line it reports.
 const CLAUDE_529 = '⏺ API Error: 529 overloaded';
 
 const DIRS: string[] = [];
@@ -87,19 +82,7 @@ function waitOn(w: { name: string; env: Record<string, string>; sinceMtime: numb
   });
 }
 
-describe('waitFor — a provider error followed by stillness settles provider-error', () => {
-  test('claude API Error then a still pane settles provider-error', async () => {
-    const w = await claudeWorker({ FAKE_CLAUDE_ERROR: CLAUDE_529, FAKE_CLAUDE_HANG_MS: '70000' });
-
-    const result = await waitOn(w);
-
-    expect(result.reason).toBe('provider-error');
-    expect(result.message).toBe(CLAUDE_529);
-    expect(result.paneSnapshot).toContain(CLAUDE_529);
-  }, 90_000);
-});
-
-describe('waitFor — an error line followed by further progress does not settle', () => {
+describe('waitFor: an error line on the pane does not end the wait', () => {
   // codex shows the error of each try and stays still until the next one, longer
   // than any grace. Its transcript says when it has given up (umbel#164).
   test('an error codex is still retrying does not end the wait', async () => {
@@ -111,10 +94,8 @@ describe('waitFor — an error line followed by further progress does not settle
     expect(result.stopped).toBe(true);
   }, 90_000);
 
-  test('claude API Error followed by pane output past the grace settles stop', async () => {
-    // Progress lines keep arriving for 6 s, longer than any grace, while the
-    // error line stays within the pane's last lines.
-    const w = await claudeWorker({ FAKE_CLAUDE_ERROR: CLAUDE_529, FAKE_CLAUDE_PANE_MS: '6000' });
+  test('claude that shows an API error and goes on settles stop', async () => {
+    const w = await claudeWorker({ FAKE_CLAUDE_ERROR: CLAUDE_529, FAKE_CLAUDE_HANG_MS: '4000' });
 
     const result = await waitOn(w);
 

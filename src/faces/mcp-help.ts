@@ -62,13 +62,11 @@ umbel_wait returns { reason, message?, paneSnapshot?, runningCommands?, usage? }
            says what it wants, as in "Bash: npm install". Answer with umbel_send
            ("1", or the option's number), then umbel_wait again. A worker with a
            QUESTION asks in its answer instead: reason stop, umbel_read, then
-           umbel_send your reply. When the pane shows the
-           provider's usage-limit dialog, \`message\` is that dialog line, reset
+           umbel_send your reply. When claude's
+           account is at its usage limit, \`message\` is claude's own line, reset
            time included: it is not a question, so re-queue the work for the reset
-           instead of replying. When the provider refused the turn (an exhausted
-           account, for instance) \`message\` is the provider's own error line, as
-           in "API Error: 402 Insufficient Balance (…)", and a limit line wins if
-           both show: fail or recast the work, do not answer.
+           instead of replying. When its account is empty, \`message\` says so, as
+           in "API Error: 402 Insufficient Balance": fail or recast the work.
   idle   → no pane activity for idleTimeout. Pass idleTimeout: "3m" to enable this
            net (off by default — a worker may run a long silent tool call). A model
            request still in flight holds the net, so a slow provider is not idle.

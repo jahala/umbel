@@ -29,7 +29,7 @@ do, offered on the CLI and over MCP alike.
   ends or needs a person. umbel waits on those files.
 - **The transcript is the answer.** What a worker said is read from the CLI's own
   record, never from the screen. The screen is read only for things no hook
-  reports: startup dialogs, sign-in, limits and errors.
+  reports: startup dialogs, sign-in screens and notices.
 - **Everything has a bound.** Every call to tmux, git, ps, a provider command or a
   host has a time limit, and so does every wait.
 - **Core computes, adapters touch the world.** A failure is a typed error thrown
