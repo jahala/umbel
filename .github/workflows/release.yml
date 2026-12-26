@@ -1,49 +1,92 @@
 name: Release
 
+# A pull request that changes how a release is made runs all of it but the last
+# step, so a release is never the first time any of this runs.
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/build.ts
+      - scripts/formula.ts
 
 permissions:
   contents: read
 
 jobs:
-  # Fail fast if package.json version doesn't match the tag
-  version-check:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # ratchet:oven-sh/setup-bun@v2
 
-      - name: Verify version matches tag
-        run: |
-          TAG="${GITHUB_REF#refs/tags/v}"
-          PKG_VER=$(bun -e "console.log(require('./package.json').version)")
-          echo "Tag: $TAG  package.json: $PKG_VER"
-          if [ "$PKG_VER" != "$TAG" ]; then
-            echo "::error::package.json version ($PKG_VER) does not match tag ($TAG)"
-            exit 1
-          fi
+      - name: The tag is the version in package.json
+        if: github.ref_type == 'tag'
+        run: test "v$(jq -r .version package.json)" = "$GITHUB_REF_NAME"
 
-  build:
-    needs: version-check
+      - run: bun install --frozen-lockfile
+      - run: bun run scripts/build.ts --all
+
+      - name: Pack each binary as `umbel`, and list the checksums
+        run: |
+          mkdir pack
+          for binary in dist/umbel-*-*; do
+            case $binary in *.map) continue ;; esac
+            cp "$binary" pack/umbel
+            cp LICENSE pack/
+            tar -czf "$(basename "$binary").tar.gz" -C pack umbel LICENSE
+          done
+          sha256sum umbel-*.tar.gz | tee SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 4
+
+      - run: bun run scripts/formula.ts < SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # ratchet:actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            umbel-*.tar.gz
+            SHA256SUMS
+          retention-days: 1
+
+  # All four are built on one Linux machine. A Mac refuses to start a binary whose
+  # signature is wrong, so each is started where it will be used.
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: darwin-arm64, machine: macos-latest }
+          - { target: darwin-x64, machine: macos-15-intel }
+          - { target: linux-x64, machine: ubuntu-latest }
+          - { target: linux-arm64, machine: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # ratchet:actions/download-artifact@v8
+        with:
+          name: release
+      - run: tar -xzf umbel-${{ matrix.target }}.tar.gz
+      - run: ./umbel --version
+      - run: test "$(echo '{"password":"hunter2"}' | ./umbel redact)" = '{"password":"[REDACTED]"}'
+
+  publish:
+    needs: try
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       contents: write # softprops/action-gh-release uploads release assets
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # ratchet:oven-sh/setup-bun@v2
-
-      - run: bun install --frozen-lockfile
-
-      - name: Build all targets
-        run: bun run scripts/build.ts --all
-
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # ratchet:actions/download-artifact@v8
+        with:
+          name: release
       - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # ratchet:softprops/action-gh-release@v3
         with:
-          files: dist/umbel-*
+          files: |
+            umbel-*.tar.gz
+            SHA256SUMS
           generate_release_notes: true
