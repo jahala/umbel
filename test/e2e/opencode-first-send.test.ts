@@ -23,28 +23,21 @@ describe('umbel spawn/send with opencode — the first prompt lands, or the send
     const w = await spawnOpencode();
 
     const waited = await turn(w.name, 'say hello', w.env);
-    expect(JSON.parse(waited.stdout.trim())).toMatchObject({ reason: 'stop' });
-    expect(waited.code).toBe(0);
+    expect(waited).toMatchObject({ code: 0, stderr: '' });
+    expect(JSON.parse(waited.stdout)).toMatchObject({ reason: 'stop' });
   });
 
-  test('a first prompt the TUI drops makes send exit 1 naming the worker, never 0', async () => {
+  test('a first prompt the TUI drops fails its send, naming the worker, and not the next', async () => {
     const w = await spawnOpencode({ FAKE_OPENCODE_SWALLOW_FIRST_INPUT: '1' });
 
-    const sent = await umbel(['send', w.name, 'say hello'], w.env);
+    const sent = await umbel(['send', w.name, 'this one is lost'], w.env);
 
     expect(sent.code).toBe(1);
     expect(sent.stdout).toBe('');
     expect(sent.stderr).toContain(w.name);
     expect(sent.stderr).toMatch(/turn/i);
-  });
-
-  test('a dropped first prompt does not stop the second send from landing', async () => {
-    const w = await spawnOpencode({ FAKE_OPENCODE_SWALLOW_FIRST_INPUT: '1' });
-
-    const first = await umbel(['send', w.name, 'this one is lost'], w.env);
-    expect(first.code).toBe(1);
 
     const waited = await turn(w.name, 'this one lands', w.env);
-    expect(JSON.parse(waited.stdout.trim())).toMatchObject({ reason: 'stop' });
+    expect(JSON.parse(waited.stdout)).toMatchObject({ reason: 'stop' });
   });
 });

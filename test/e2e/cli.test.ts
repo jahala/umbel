@@ -21,61 +21,14 @@ const caller = (extra: Record<string, string> = {}): Record<string, string> => (
 const rowOf = (table: string, name: string): string | undefined =>
   table.split('\n').find((line) => line.includes(name));
 describe('cli', () => {
-  test('--help exits 0 with usage text', async () => {
-    const r = await umbel(['--help']);
-    expect(r.code).toBe(0);
-    expect(r.stdout).toContain('umbel');
-    expect(r.stdout).toContain('spawn');
+  test('the program prints its answer and exits with its code', async () => {
+    const help = await umbel(['--help']);
+    expect(help).toMatchObject({ code: 0, stderr: '' });
+    expect(help.stdout).toContain('Verbs:');
+    const unknown = await umbel(['bogus-verb']);
+    expect(unknown).toMatchObject({ code: 2, stdout: '' });
+    expect(unknown.stderr).toContain('unknown verb');
   });
-
-  test('-h exits 0 with usage text', async () => {
-    const r = await umbel(['-h']);
-    expect(r.code).toBe(0);
-    expect(r.stdout).toContain('umbel');
-  });
-
-  test('--version exits 0', async () => {
-    const r = await umbel(['--version']);
-    expect(r.code).toBe(0);
-    expect(r.stdout).toMatch(/umbel \d/);
-  });
-
-  test('unknown verb exits 2', async () => {
-    const r = await umbel(['bogus-verb']);
-    expect(r.code).toBe(2);
-    expect(r.stderr).toContain('unknown verb');
-  });
-
-  test('bare invocation exits 2 and shows help', async () => {
-    const r = await umbel([]);
-    expect(r.code).toBe(2);
-    expect(r.stdout).toContain('umbel');
-  });
-
-  // actions/diff are real verbs (route to their operations), NOT unknown.
-  // Missing <name> is a usage error (exit 2 with a verb-specific message),
-  // distinct from the "unknown verb" path.
-  test('actions is a known verb (requires <name>, not "unknown verb")', async () => {
-    const r = await umbel(['actions']);
-    expect(r.code).toBe(2);
-    expect(r.stderr).toContain('actions: <name> is required');
-    expect(r.stderr).not.toContain('unknown verb');
-  });
-
-  test('diff is a known verb (requires <name>, not "unknown verb")', async () => {
-    const r = await umbel(['diff']);
-    expect(r.code).toBe(2);
-    expect(r.stderr).toContain('diff: <name> is required');
-    expect(r.stderr).not.toContain('unknown verb');
-  });
-
-  test('--help lists the actions and diff verbs', async () => {
-    const r = await umbel(['--help']);
-    expect(r.code).toBe(0);
-    expect(r.stdout).toContain('actions');
-    expect(r.stdout).toContain('diff');
-  });
-
   test('-p "hi" with fake-claude outputs response and exits 0', async () => {
     const env = caller();
     const r = await umbel(['-p', 'hi', '--cwd', at.cwd, ...namedInEnv(env)], env);

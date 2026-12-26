@@ -38,9 +38,14 @@ describe('spawn: the name', () => {
 });
 
 describe('spawn: the worker', () => {
-  test('tmux session is created', async () => {
+  // The guarantee is point-in-time, so a worker that dies *during* the startup
+  // window is deliberately not asserted here: whether tmux has reaped the pane
+  // by the time spawn checks depends on server load, and a test that races the
+  // reaper reports load, not correctness. Death after spawn returns belongs to
+  // the wait layer (reason: 'dead'), which covers it in wait.test.ts.
+  test('its tmux session is there, and no other', async () => {
     const session = await spawnFake(at);
-    expect(await listSessions()).toContain(session.name);
+    expect(await listSessions()).toEqual([session.name]);
   });
 
   test('meta.json is written to state dir', async () => {
@@ -120,15 +125,5 @@ describe('spawn: session verification', () => {
 
     expect(await listSessions()).toEqual([]);
     expect(existsSync(state.sessionDir(name, at.env))).toBe(false);
-  });
-
-  // The guarantee is point-in-time, so a worker that dies *during* the startup
-  // window is deliberately not asserted here: whether tmux has reaped the pane
-  // by the time spawn checks depends on server load, and a test that races the
-  // reaper reports load, not correctness. Death after spawn returns belongs to
-  // the wait layer (reason: 'dead'), which covers it in wait.test.ts.
-  test('a live session passes verification and still returns success', async () => {
-    const session = await spawnFake(at, { name });
-    expect(await listSessions()).toEqual([session.name]);
   });
 });

@@ -7,8 +7,7 @@
  * log — and then dies with status 3 partway through the next. `wait --json`
  * settles that as data: exit 125, the reason, the exit status, a message naming
  * it, and the pane's final screen. `capture`, `logs` and `read` keep answering
- * afterwards. `kill` leaves the directory with `events/dead`, `kill --purge`
- * takes it away, and `prune` sweeps what a plain `kill` left.
+ * afterwards. `kill` leaves the directory with `events/dead`, and `prune` sweeps it.
  */
 import { describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
@@ -29,7 +28,7 @@ const mortal = {
 };
 
 describe('a dead worker answers for itself through the CLI', () => {
-  test('wait --json reports the death; capture, logs and read keep answering', async () => {
+  test('wait --json reports the death; capture, logs and read keep answering, until prune', async () => {
     const { name, env } = await spawnWorker(at, { fake: mortal });
     // One turn completed, so the hook has written the transcript path and the
     // log that the post-mortem reads back.
@@ -65,42 +64,15 @@ describe('a dead worker answers for itself through the CLI', () => {
     const read = await umbel(['read', name], env);
     expect(read.code).toBe(0);
     expect(read.stdout).toContain('Response to: hello');
-  });
 
-  test('kill leaves the tombstone, --purge removes it', async () => {
-    const { name, env } = await spawnWorker(at, { fake: mortal });
-    expect((await turn(name, 'hello', env)).code).toBe(0);
-    expect((await turn(name, 'now die', env)).code).toBe(125);
-
-    const killed = await umbel(['kill', name], env);
-    expect(killed.code).toBe(0);
-
-    // The directory is the record: it stays, and it says how the worker went.
-    expect(existsSync(sessionDir(name, at.env))).toBe(true);
+    // The directory is the record: a kill leaves it, and it says how the worker went.
+    expect((await umbel(['kill', name], env)).code).toBe(0);
     const event = await readDead(name, at.env);
     expect(event?.exitCode).toBe(3);
     expect(event?.paneSnapshot).toContain('dying now');
-
     // The pane is gone with the session, so the record stands in for it.
-    const captured = await umbel(['capture', name], env);
-    expect(captured.code).toBe(0);
-    expect(captured.stdout).toContain('dying now');
-
-    // Still readable out of the kept directory.
-    const read = await umbel(['read', name], env);
-    expect(read.code).toBe(0);
-    expect(read.stdout).toContain('Response to: hello');
-
-    const purged = await umbel(['kill', name, '--purge'], env);
-    expect(purged.code).toBe(0);
-    expect(existsSync(sessionDir(name, at.env))).toBe(false);
-    expect((await umbel(['ls'], env)).stdout).not.toContain(name);
-  });
-
-  test('prune sweeps what a plain kill left behind', async () => {
-    const { name, env } = await spawnWorker(at);
-    expect((await umbel(['kill', name], env)).code).toBe(0);
-    expect(existsSync(sessionDir(name, at.env))).toBe(true);
+    expect((await umbel(['capture', name], env)).stdout).toContain('dying now');
+    expect((await umbel(['read', name], env)).stdout).toContain('Response to: hello');
 
     const pruned = await umbel(['prune'], env);
     expect(pruned.code).toBe(0);

@@ -16,8 +16,6 @@ const asked = ({ env, ...extra }: Partial<POpts> = {}): POpts => ({
 });
 
 describe('p-mode', () => {
-  // The option is a promise about the worker that answers, and one started
-  // without it was never held to it (umbel#92).
   // It answered from the session there was, in another folder or by another CLI,
   // and exited 0.
   test('continues a session only as it was started', async () => {
@@ -40,6 +38,8 @@ describe('p-mode', () => {
     expect(bare.text).toContain('Response to: bare');
   });
 
+  // The option is a promise about the worker that answers, and one started
+  // without it was never held to it (umbel#92).
   test('--read-only starts a read-only worker, and refuses to continue one that is not', async () => {
     const writer = 'writer';
     const reader = 'reader';
@@ -79,54 +79,19 @@ describe('p-mode', () => {
     expect(alive).toBe(false);
   });
 
-  test('--name foo persists session after runP', async () => {
+  test('--name keeps the session, and --name and --resume go on with it', async () => {
     const name = 'worker';
-
-    const opts = asked({ prompt: 'hello', name });
-    const result = await runP(opts);
-
-    expect(result.text).toContain('Response to: hello');
-    expect(result.sessionName).toBe(name);
-
-    const alive = await hasSession(name);
-    expect(alive).toBe(true);
+    for (const [prompt, session] of [
+      ['first', { name }],
+      ['second', { name }],
+      ['third', { resume: name }],
+    ] as const) {
+      const { text, sessionName } = await runP(asked({ prompt, ...session }));
+      expect(sessionName).toBe(name);
+      expect(text).toContain(`Response to: ${prompt}`);
+      expect(await listSessions()).toEqual([name]);
+    }
   });
-
-  test('--name foo second call reuses existing session (no second spawn)', async () => {
-    const name = 'worker';
-
-    // First call: creates the named session
-    const opts1 = asked({ prompt: 'first', name });
-    const result1 = await runP(opts1);
-    expect(result1.sessionName).toBe(name);
-
-    // Second call: session already exists — should reuse, not spawn again
-    const opts2 = asked({ prompt: 'second', name });
-    const result2 = await runP(opts2);
-    expect(result2.sessionName).toBe(name);
-    expect(result2.text).toContain('Response to: second');
-
-    // Verify only one tmux session exists with this name
-    const sessions = await listSessions();
-    const matching = sessions.filter((s) => s === name);
-    expect(matching.length).toBe(1);
-  });
-
-  test('--resume reuses existing session', async () => {
-    const name = 'worker';
-
-    // First call creates named session
-    const opts1 = asked({ prompt: 'first', name });
-    await runP(opts1);
-
-    // Second call resumes it
-    const opts2 = asked({ prompt: 'second', resume: name });
-    const result2 = await runP(opts2);
-
-    expect(result2.text).toContain('Response to: second');
-    expect(result2.sessionName).toBe(name);
-  });
-
   test('multi-line prompt works', async () => {
     const opts = asked({ prompt: 'line1\nline2\nline3' });
 

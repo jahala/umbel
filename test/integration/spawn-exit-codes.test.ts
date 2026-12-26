@@ -1,10 +1,14 @@
 import { describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { sessionDir } from '../../src/adapters/state/index.ts';
 import { bench } from '../support/bench.ts';
-import { umbel } from '../support/cli.ts';
+import { umbelHere } from '../support/cli.ts';
 import { FIXTURES, trySpawnWorker } from '../support/fakes.ts';
+import { hasSession } from '../support/tmux.ts';
 
 const at = bench();
+const name = 'worker';
 
 // umbel#110: a spawn that needs a person says so by its exit code. The runner
 // contract (jahala/plotplot contracts/runner.md, "A spawn that needs a person
@@ -13,19 +17,29 @@ const at = bench();
 // Every other spawn failure keeps its code. The umbrella reads the table from
 // SPAWN_EXIT_CODES in src/faces/cli.ts.
 describe('umbel spawn exit codes', () => {
-  test('a spawn refused at the sign-in screen exits 126', async () => {
+  // It was reported spawned, and every wait on it ran to its deadline (umbel#105).
+  test('a CLI at its sign-in screen: 126, with the line of the screen, and nothing left behind', async () => {
     const login = join(FIXTURES, 'sign-in/claude-2.1.276-login.txt');
-    const { spawned } = await trySpawnWorker(at, { fake: { FAKE_CLAUDE_SIGN_IN: login } });
+    const { spawned } = await trySpawnWorker(at, { name, fake: { FAKE_CLAUDE_SIGN_IN: login } });
     expect(spawned.code).toBe(126);
+    expect(spawned.stderr).toContain('Select login method:');
+    expect(await hasSession(name)).toBe(false);
+    expect(existsSync(sessionDir(name, at.env))).toBe(false);
   });
 
-  test('an unknown provider still exits 2', async () => {
-    const { code } = await umbel(['spawn', '--provider', 'nope', '--cwd', at.cwd], at.env);
-    expect(code).toBe(2);
-  });
-
-  test('a worker that dies at startup still exits 1', async () => {
+  test('a worker that dies at startup: 1', async () => {
     const { spawned } = await trySpawnWorker(at, { fake: { FAKE_CLAUDE_EXIT_AT_START: '3' } });
     expect(spawned.code).toBe(1);
+  });
+
+  test.each([
+    ['an unknown provider', ['--provider', 'nope'], 'nope'],
+    ['--allowed-tools for codex', ['--provider', 'codex', '--allowed-tools', 'Read'], 'codex'],
+    ['--allowed-tools for gemini', ['--provider', 'gemini', '--allowed-tools', 'Read'], 'gemini'],
+  ])('%s: 2, and nothing is made', async (_, flags, named) => {
+    const { code, stderr } = await umbelHere(['spawn', name, '--cwd', at.cwd, ...flags], at.env);
+    expect(code).toBe(2);
+    expect(stderr).toContain(named);
+    expect(existsSync(sessionDir(name, at.env))).toBe(false);
   });
 });

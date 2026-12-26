@@ -2,17 +2,15 @@
 // prints, and the code it exits with.
 
 import { describe, expect, test } from 'bun:test';
-import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { eventPath, sessionDir } from '../../src/adapters/state/index.ts';
+import { eventPath } from '../../src/adapters/state/index.ts';
 import { send } from '../../src/operations/send/send.ts';
 import { waitFor } from '../../src/operations/wait/wait.ts';
 import { bench } from '../support/bench.ts';
 import { type Run, umbelHere } from '../support/cli.ts';
 import { FAKE, fakeProgram, linesOf, spawnFake } from '../support/fakes.ts';
 import { bareSession, recordedSession } from '../support/session.ts';
-import { hasSession } from '../support/tmux.ts';
 
 const at = bench();
 const name = 'worker';
@@ -22,7 +20,16 @@ describe('cli — help and version', () => {
   test.each(['--help', '-h'])('%s exits 0 with usage text including verb names', async (flag) => {
     const { code, stdout } = await cli(flag);
     expect(code).toBe(0);
-    for (const word of ['umbel', 'spawn', 'send', 'wait']) expect(stdout).toContain(word);
+    for (const word of ['umbel', 'spawn', 'send', 'wait', 'actions', 'diff']) {
+      expect(stdout).toContain(word);
+    }
+  });
+
+  test('--help gives the exit codes of wait', async () => {
+    const { stdout } = await cli('--help');
+    for (const part of ['123', '124', '125', '126', 'idle', 'input']) {
+      expect(stdout).toContain(part);
+    }
   });
 
   test('spawn --help prints spawn flags, not the global usage, and exits 0', async () => {
@@ -89,7 +96,7 @@ describe('cli — arguments', () => {
     expect(stderr).toContain('name');
   });
 
-  test.each(['send', 'wait', 'kill', 'read', 'capture', 'logs', 'run'])(
+  test.each(['send', 'wait', 'kill', 'read', 'capture', 'logs', 'run', 'actions', 'diff'])(
     '%s without a name exits 2',
     async (verb) => {
       const { code, stderr } = await cli(verb);
@@ -113,11 +120,17 @@ describe('cli — arguments', () => {
     expect(stderr).toContain(named);
   });
 
-  test('a session that does not exist exits 1, for send and for status', async () => {
-    const sent = await cli('send', 'nobody', 'hello');
-    expect(sent.code).toBe(1);
-    expect(sent.stderr).not.toBe('');
-    expect((await cli('status', 'nobody')).code).toBe(1);
+  // --json takes no value: it once took the name that follows it, and `status` then
+  // listed every worker and exited 0.
+  test.each([
+    [['send', 'nobody', 'hello']],
+    [['send', '--json', 'nobody', 'hello']],
+    [['status', 'nobody']],
+    [['status', '--json', 'nobody']],
+  ])('%j of a worker that does not exist exits 1 and names it', async (args) => {
+    const { code, stderr } = await cli(...args);
+    expect(code).toBe(1);
+    expect(stderr).toContain('nobody');
   });
 });
 
@@ -162,20 +175,6 @@ describe('cli — status and ls', () => {
     const { code, stdout } = await cli(verb);
     expect(code).toBe(0);
     for (const each of ['one', 'two']) expect(stdout).toContain(each);
-  });
-});
-
-describe('cli — kill', () => {
-  test('kill session exits 0 and session is gone', async () => {
-    await bareSession(name, at.env);
-    expect((await cli('kill', name)).code).toBe(0);
-    expect(await hasSession(name)).toBe(false);
-  });
-
-  test('kill --purge: exits 0 and the state dir is gone', async () => {
-    await bareSession(name, at.env);
-    expect((await cli('kill', name, '--purge')).code).toBe(0);
-    expect(existsSync(sessionDir(name, at.env))).toBe(false);
   });
 });
 

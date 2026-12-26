@@ -10,8 +10,8 @@ import { linesOf, spawnWorker } from '../support/fakes.ts';
 // through the CLI. codex 0.154.0 keeps building its screen after the banner and
 // can raise the trust dialog late, so spawn must return only once that dialog is
 // answered and the idle prompt line has settled. A worker that swallows the
-// submitting Enter still runs its turn; one that never takes the paste makes
-// send exit 1 naming the pending input, rather than a wait that never ends.
+// submitting Enter still runs its turn. test/integration/send.test.ts has the one that
+// never takes the paste.
 
 const at = bench();
 
@@ -54,17 +54,5 @@ describe('umbel spawn/send with codex — the prompt lands, or the send fails', 
     const waited = await turn(w.name, 'go', w.env);
     expect(waited.code).toBe(0);
     expect(JSON.parse(waited.stdout)).toMatchObject({ reason: 'stop' });
-  });
-
-  test('send on a worker that never takes the paste exits 1 naming the pending input', async () => {
-    const w = await spawnCodex({ FAKE_CODEX_SWALLOW_ENTERS: '99' });
-    const prompt = 'summarise the repository';
-
-    const sent = await umbel(['send', w.name, prompt], w.env);
-
-    expect(sent.code).toBe(1);
-    expect(sent.stdout).toBe('');
-    expect(sent.stderr).toContain(w.name);
-    expect(sent.stderr).toContain(`[Pasted Content ${prompt.length} chars]`);
   });
 });

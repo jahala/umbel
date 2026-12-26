@@ -159,6 +159,13 @@ describe('VerbSchemas.wait', () => {
     }
   });
 
+  test('takes the moment to wait from as a number, or not at all', () => {
+    const from = (given: object) => VerbSchemas.wait.safeParse({ name: 'foo', ...given });
+    expect(from({ sinceMtime: 1234567890 }).data?.sinceMtime).toBe(1234567890);
+    expect(from({}).data).not.toHaveProperty('sinceMtime');
+    expect(from({ sinceMtime: 'abc' }).success).toBe(false);
+  });
+
   test('rejects invalid until value', () => {
     const result = VerbSchemas.wait.safeParse({ name: 'foo', until: 'custom' });
     expect(result.success).toBe(false);

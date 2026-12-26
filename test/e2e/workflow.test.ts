@@ -37,7 +37,7 @@ describe('workflow', () => {
     expect(failedStep?.error.message).toMatch(/--clean is not supported/);
   });
 
-  test('two-step sequential workflow (needs) runs step1 then step2', async () => {
+  test('a step that needs another runs after it, with its output in the prompt', async () => {
     const result = await runYaml(`
 workers:
   one: { cwd: "." }
@@ -58,29 +58,9 @@ steps:
 
     expect(result.status).toBe('completed');
     expect(result.outputs.one?.result).toContain('Response to: step one prompt');
-    // step2's prompt includes the substituted step1 output
-    expect(result.outputs.two?.result).toContain('Response to: step two prompt using');
-  });
-
-  test('assistant_last_message output substitution works', async () => {
-    const result = await runYaml(`
-workers:
-  one: { cwd: "." }
-  two: { cwd: "." }
-
-steps:
-  - run: one
-    prompt: "produce output"
-    outputs:
-      msg: assistant_last_message
-
-  - run: two
-    needs: [one]
-    prompt: "got: {{ steps.one.outputs.msg }}"
-`);
-
-    expect(result.status).toBe('completed');
-    expect(result.outputs.one?.msg).toContain('Response to: produce output');
+    expect(result.outputs.two?.result).toContain(
+      `Response to: step two prompt using ${result.outputs.one?.result}`,
+    );
   });
 
   test('a step whose worker does not start fails the run, and no later step runs', async () => {
