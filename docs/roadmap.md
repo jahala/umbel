@@ -1,17 +1,17 @@
 # Roadmap
 
-**You are here:** version 0.0.1, unreleased. The worker verbs, `-p`, workflows, MCP
+**You are here:** version 0.1.0. The worker verbs, `-p`, workflows, MCP
 and command hosts work on macOS and Linux with claude, codex, opencode, agy and gemini. The
 direction, typed and verified results, is in
 [positioning.md](positioning.md#direction--the-trust-layer-not-yet-built).
 
-Umbel is ready for a first release when every line below holds.
+What a first release promised, and what is still open.
 
 | Claim | State | What closes it |
 |---|---|---|
 | Every verb works on the real CLIs | claude, codex, opencode and agy pass the smoke suite (24 December 2026) | run it again when a CLI's version moves |
 | gemini is supported | the real CLI passes with a scripted model (24 December 2026) | one run on an account Google accepts: `UMBEL_SMOKE=1 bun run test:smoke:gemini` |
-| A stranger can install it | from source only | tag 0.1.0, then a Homebrew formula |
+| A stranger can install it | Homebrew, or an archive from the release page | nothing |
 | The state folder does not grow for ever | `umbel prune` clears dead sessions, workflow runs and, when asked, old codex transcripts | codex's own databases and caches are codex's |
 
 ## Ready to build

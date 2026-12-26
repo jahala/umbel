@@ -101,10 +101,10 @@ umbel -p --resume analyst "follow-up"   # reuses the warm session, same provider
 ## Install
 
 ```bash
-bun install && bun run build
+brew install jahala/tap/umbel
 ```
 
-Homebrew tap coming. For now, build from source.
+Or take the archive for your machine from the [latest release](https://github.com/jahala/umbel/releases/latest) and put `umbel` on your `PATH`. To build it yourself, with [Bun](https://bun.sh): `bun install && bun run install:bin`.
 
 ## Requires
 
@@ -113,7 +113,7 @@ Homebrew tap coming. For now, build from source.
 - At least one provider CLI installed:
   - `claude` (Claude Pro / Max — subscription-billed)
   - `codex` (ChatGPT Plus / Pro / Team / Enterprise — subscription-billed)
-  - `gemini` (Google AI Pro / Ultra — subscription-billed)
+  - `gemini` (Google AI Pro / Ultra — subscription-billed). Tested with the real CLI and a stand-in for Google's model, not yet on a Google account
   - `opencode` (no subscription — local via `ollama/…`, free-tier via `opencode/big-pickle`, or API-billed via `anthropic/…` / `openrouter/…` with your own key)
 
 Providers without their binary installed simply can't be selected. `umbel spawn --provider gemini` fails loudly when tmux can't exec `gemini`.
