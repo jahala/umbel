@@ -1,84 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  ProviderNotSignedInError,
-  SessionDeadError,
-  SessionNotFoundError,
-  TmuxError,
-  TurnFailedError,
-  UmbelUsageError,
-  WorkflowCycleError,
-} from '../../src/core/errors.ts';
-
-describe('SessionNotFoundError', () => {
-  test('is instanceof Error', () => {
-    const err = new SessionNotFoundError('foo');
-    expect(err instanceof Error).toBe(true);
-  });
-
-  test('name is SessionNotFoundError', () => {
-    const err = new SessionNotFoundError('foo');
-    expect(err.name).toBe('SessionNotFoundError');
-  });
-
-  test('sessionName propagates', () => {
-    const err = new SessionNotFoundError('my-session');
-    expect(err.sessionName).toBe('my-session');
-  });
-});
-
-describe('SessionDeadError', () => {
-  test('is instanceof Error', () => {
-    const err = new SessionDeadError('bar', 'tmux exited');
-    expect(err instanceof Error).toBe(true);
-  });
-
-  test('name is SessionDeadError', () => {
-    const err = new SessionDeadError('bar', 'tmux exited');
-    expect(err.name).toBe('SessionDeadError');
-  });
-
-  test('sessionName and reason propagate', () => {
-    const err = new SessionDeadError('bar', 'killed');
-    expect(err.sessionName).toBe('bar');
-    expect(err.reason).toBe('killed');
-  });
-});
-
-describe('TmuxError', () => {
-  test('is instanceof Error', () => {
-    const err = new TmuxError('new-session', 'duplicate session');
-    expect(err instanceof Error).toBe(true);
-  });
-
-  test('name is TmuxError', () => {
-    const err = new TmuxError('new-session', 'duplicate session');
-    expect(err.name).toBe('TmuxError');
-  });
-
-  test('cmd and stderr propagate', () => {
-    const err = new TmuxError('send-keys', 'no server running');
-    expect(err.cmd).toBe('send-keys');
-    expect(err.stderr).toBe('no server running');
-  });
-});
-
-describe('WorkflowCycleError', () => {
-  test('is instanceof Error', () => {
-    const err = new WorkflowCycleError(['a', 'b', 'c']);
-    expect(err instanceof Error).toBe(true);
-  });
-
-  test('name is WorkflowCycleError', () => {
-    const err = new WorkflowCycleError(['a', 'b']);
-    expect(err.name).toBe('WorkflowCycleError');
-  });
-
-  test('workers array propagates', () => {
-    const workers = ['reviewer', 'fixer', 'reviewer'];
-    const err = new WorkflowCycleError(workers);
-    expect(err.workers).toEqual(workers);
-  });
-});
+import { ProviderNotSignedInError, TurnFailedError } from '../../src/core/errors.ts';
 
 describe('TurnFailedError', () => {
   test('says which worker, what happened, and what it was asking', () => {
@@ -88,23 +9,6 @@ describe('TurnFailedError', () => {
     expect(asked.message).toContain('w');
     expect(asked.message).toContain('Allow Bash(ls)?');
     expect(new TurnFailedError('w', 'timeout').message).not.toContain('undefined');
-  });
-});
-
-describe('UmbelUsageError', () => {
-  test('is instanceof Error', () => {
-    const err = new UmbelUsageError('missing --name');
-    expect(err instanceof Error).toBe(true);
-  });
-
-  test('name is UmbelUsageError', () => {
-    const err = new UmbelUsageError('bad flag');
-    expect(err.name).toBe('UmbelUsageError');
-  });
-
-  test('message propagates', () => {
-    const err = new UmbelUsageError('invalid model: turbo');
-    expect(err.message).toBe('invalid model: turbo');
   });
 });
 

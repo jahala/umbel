@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
@@ -9,6 +9,8 @@ import { defaultDeps } from '../../src/operations/deps.ts';
 import { send } from '../../src/operations/send/send.ts';
 import { spawn } from '../../src/operations/spawn/spawn.ts';
 import { transcriptPath } from '../../src/operations/transcript.ts';
+import { CLAUDE_BOX } from '../support/claude-screen.ts';
+import { bareSession } from '../support/session.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
@@ -123,6 +125,55 @@ describe('send — errors', () => {
       SessionDeadError,
     );
   });
+});
+
+describe('send: a worker that dies on the prompt', () => {
+  // Without a look at the pane, send waits out its ten seconds and reports that the
+  // prompt started no turn, of a worker that is gone.
+  test('is reported dead, with how it ended', async () => {
+    const env = await setup();
+    const bin = join(tmpDir, 'dies-on-a-prompt');
+    await writeFile(bin, `#!/bin/bash\necho '${CLAUDE_BOX}'\nread -r _\nexit 7\n`, { mode: 0o755 });
+    const { session } = await spawn({ cwd: '/tmp', bin, env });
+    CREATED.push(session.name);
+
+    const failed = await send({ name: session.name, prompt: 'hello', env }).catch((err) => err);
+
+    expect(failed).toBeInstanceOf(SessionDeadError);
+    expect(failed.message).toContain('exited with status 7');
+  }, 30_000);
+});
+
+describe('send: the Enter that submits', () => {
+  // While they start up, these TUIs drop an Enter that comes right behind the text,
+  // and the prompt sits unsent (umbel#77, umbel#121). Timed where tmux gets the
+  // commands: a busy machine can only make that gap longer.
+  test.each(['claude', 'codex', 'gemini'] as const)(
+    'gives %s time to take the text in',
+    async (provider) => {
+      const env = await setup();
+      const name = sessionName(provider);
+      CREATED.push(name);
+      await bareSession(name, env, ['cat'], { provider });
+      const path = process.env.PATH ?? '';
+      // Notes when each tmux command was last given, in a file of its name.
+      await writeFile(
+        join(tmpDir, 'tmux'),
+        `#!/bin/bash\n: > "${tmpDir}/at-$3"\nPATH="${path}" exec tmux "$@"\n`,
+        { mode: 0o755 },
+      );
+      process.env.PATH = `${tmpDir}:${path}`;
+      try {
+        await send({ name, prompt: 'hello', env });
+      } finally {
+        process.env.PATH = path;
+      }
+      const at = async (command: string): Promise<number> =>
+        (await stat(join(tmpDir, `at-${command}`))).mtimeMs;
+
+      expect((await at('send-keys')) - (await at('paste-buffer'))).toBeGreaterThanOrEqual(750);
+    },
+  );
 });
 
 describe('two sends at once', () => {

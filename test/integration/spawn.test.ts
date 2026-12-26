@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { killSession } from '../../src/adapters/tmux.ts';
+import { run } from '../../src/adapters/exec.ts';
+import * as state from '../../src/adapters/state/index.ts';
+import * as tmux from '../../src/adapters/tmux.ts';
 import { SessionNotCreatedError, UmbelUsageError } from '../../src/core/errors.ts';
 import { spawn } from '../../src/operations/spawn/spawn.ts';
 import { listSessions } from '../support/tmux.ts';
@@ -12,6 +15,7 @@ import { listSessions } from '../support/tmux.ts';
 // Test isolation
 // ---------------------------------------------------------------------------
 
+const FAKE_CLAUDE = join(import.meta.dir, '../fixtures/fake-claude.sh');
 const RUN_ID = randomBytes(4).toString('hex');
 
 let tmpDir = '';
@@ -31,7 +35,7 @@ function sessionName(suffix: string): string {
 const CREATED: string[] = [];
 
 afterEach(async () => {
-  await Promise.all(CREATED.splice(0).map((n) => killSession(n).catch(() => undefined)));
+  await Promise.all(CREATED.splice(0).map((n) => tmux.killSession(n).catch(() => undefined)));
   if (tmpDir) {
     await rm(tmpDir, { recursive: true, force: true });
     tmpDir = '';
@@ -55,7 +59,7 @@ function makeOpts(
 
   return {
     cwd,
-    bin: join(import.meta.dir, '../fixtures/fake-claude.sh'),
+    bin: FAKE_CLAUDE,
     env: {
       ...env,
       FAKE_CLAUDE_JSONL_DIR: jsonlDir,
@@ -179,179 +183,100 @@ describe('spawn — stop hook', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Line 61: model arg forwarded to claude command
-// ---------------------------------------------------------------------------
-
-describe('spawn — model arg', () => {
-  test('spawn with model=sonnet passes --model arg; session spawns successfully', async () => {
+describe('spawn: the model', () => {
+  test('reaches the CLI as --model', async () => {
     const env = await setup();
-    // fake-claude.sh ignores --model but spawn must still succeed (session created + JSONL found)
+    const argvFile = join(tmpDir, 'argv');
+    const bin = join(tmpDir, 'claude');
+    await writeFile(
+      bin,
+      `#!/bin/bash\nprintf '%s\\n' "$@" > '${argvFile}'\nexec '${FAKE_CLAUDE}' "$@"\n`,
+      { mode: 0o755 },
+    );
     const { session } = await spawn(
-      makeOpts(env, '/tmp', { name: sessionName('model'), model: 'sonnet' }),
+      makeOpts(env, '/tmp', { name: sessionName('model'), model: 'sonnet', bin }),
     );
     CREATED.push(session.name);
-    // Session created with model stored in meta
-    expect(session.model).toBe('sonnet');
-    // Tmux session must be alive (fake-claude ran)
-    const sessions = await listSessions();
-    expect(sessions).toContain(session.name);
+    expect(await readFile(argvFile, 'utf8')).toContain('--model\nsonnet\n');
   });
 });
 
 // ---------------------------------------------------------------------------
-// Lines 86-89: cleanup when tmux.newSession throws
+// A start that fails leaves nothing behind
 // ---------------------------------------------------------------------------
 
-describe('spawn — cleanup on tmux failure', () => {
-  test('cleanup fires and original error propagates when newSession throws', async () => {
+describe('spawn: a start that tmux refuses', () => {
+  // The buffer holds the worker's environment, keys and all, until its launch wrapper
+  // reads it. Here no wrapper ever runs. Another session keeps the server up, since a
+  // server that ends takes its buffers along.
+  test('leaves no worker, no record and no environment in tmux', async () => {
     const env = await setup();
-    const name = sessionName('tmuxfail');
-
-    let killCalled = false;
-    let rmCalled = false;
-
-    const failingTmux = {
-      ...(await import('../../src/adapters/tmux.ts')),
-      newSession: async () => {
-        throw new Error('tmux exploded');
-      },
-      killSession: async (_n: string) => {
-        killCalled = true;
-      },
-    };
-    const fsState = await import('../../src/adapters/state/index.ts');
-    const failingFs = {
-      ...fsState,
-      rmSession: async (_n: string, _env: Record<string, string | undefined>) => {
-        rmCalled = true;
-      },
+    const name = sessionName('refused');
+    const bystander = sessionName('bystander');
+    CREATED.push(name, bystander);
+    await tmux.newSession({ name: bystander, cwd: '/tmp', cmd: ['bash'] }, env);
+    // tmux takes the buffer, and then refuses the name as a duplicate.
+    const nameTaken: typeof tmux.newSession = async (opts, at) => {
+      await tmux.newSession({ name, cwd: '/tmp', cmd: ['bash'] }, at);
+      await tmux.newSession(opts, at);
     };
 
-    let caughtErr: unknown;
-    try {
-      await spawn({
+    await expect(
+      spawn({
         ...makeOpts(env, '/tmp', { name }),
-        deps: { tmux: failingTmux as never, fs: failingFs as never },
-      });
-    } catch (err) {
-      caughtErr = err;
-    }
+        deps: { tmux: { ...tmux, newSession: nameTaken } },
+      }),
+    ).rejects.toThrow('duplicate session');
 
-    expect(caughtErr instanceof Error).toBe(true);
-    expect((caughtErr as Error).message).toBe('tmux exploded');
-    expect(killCalled).toBe(true);
-    expect(rmCalled).toBe(true);
+    expect(await listSessions(env)).toContain(bystander);
+    expect(await listSessions(env)).not.toContain(name);
+    expect(existsSync(state.sessionDir(name, env))).toBe(false);
+    expect(await run(['tmux', '-L', tmux.socketFor(env), 'list-buffers'])).toBe('');
   });
 });
 
-// ---------------------------------------------------------------------------
-// Lines 117-119: cleanup when writeMeta throws
-// ---------------------------------------------------------------------------
-
-describe('spawn — cleanup on writeMeta failure', () => {
-  test('cleanup fires and error propagates when writeMeta throws', async () => {
+describe('spawn: a start that cannot be recorded', () => {
+  test('says why, and leaves no worker and no record', async () => {
     const env = await setup();
-    const name = sessionName('metafail');
-
-    let killCalled = false;
-    let rmCalled = false;
-
-    const tmuxAdapter = await import('../../src/adapters/tmux.ts');
-    const fsState = await import('../../src/adapters/state/index.ts');
-
-    const spyTmux = {
-      ...tmuxAdapter,
-      killSession: async (_n: string) => {
-        killCalled = true;
-        // Still try real kill to avoid tmux leaks
-        await tmuxAdapter.killSession(_n).catch(() => undefined);
-      },
-    };
-    const spyFs = {
-      ...fsState,
-      writeMeta: async (_n: string, _s: unknown, _e: unknown) => {
-        throw new Error('disk full');
-      },
-      rmSession: async (_n: string, _env: Record<string, string | undefined>) => {
-        rmCalled = true;
-        await fsState.rmSession(_n, _env).catch(() => undefined);
-      },
+    const name = sessionName('norecord');
+    CREATED.push(name);
+    const diskFull: typeof state.writeMeta = async () => {
+      throw new Error('disk full');
     };
 
-    const baseOpts = makeOpts(env, '/tmp', { name });
-    let caughtErr: unknown;
-    try {
-      await spawn({
-        ...baseOpts,
-        deps: {
-          ...baseOpts.deps,
-          tmux: spyTmux as never,
-          fs: spyFs as never,
-        },
-      });
-    } catch (err) {
-      caughtErr = err;
-    }
+    await expect(
+      spawn({
+        ...makeOpts(env, '/tmp', { name }),
+        deps: { fs: { ...state, writeMeta: diskFull } },
+      }),
+    ).rejects.toThrow('disk full');
 
-    expect(caughtErr instanceof Error).toBe(true);
-    expect((caughtErr as Error).message).toBe('disk full');
-    expect(killCalled).toBe(true);
-    expect(rmCalled).toBe(true);
+    expect(await listSessions(env)).not.toContain(name);
+    expect(existsSync(state.sessionDir(name, env))).toBe(false);
   });
 });
-
-// ---------------------------------------------------------------------------
-// umbel#54: exit 0 must mean a session exists
-// ---------------------------------------------------------------------------
 
 describe('spawn — session verification', () => {
-  test('throws SessionNotCreatedError when newSession succeeds but no session exists', async () => {
+  // `tmux new-session -d` exits 0 once the server takes the command. Under nohup the
+  // session was gone right after, and spawn reported a worker (umbel#54).
+  test('a session that is gone as soon as it was made is a failed start', async () => {
     const env = await setup();
     const name = sessionName('void');
-
-    let killCalled = false;
-    let rmCalled = false;
-
-    const tmuxAdapter = await import('../../src/adapters/tmux.ts');
-    const fsState = await import('../../src/adapters/state/index.ts');
-
-    // Reproduces the nohup/no-server case: `tmux new-session -d` exits 0 the
-    // moment the server accepts the command, then nothing is there afterwards.
-    const voidTmux = {
-      ...tmuxAdapter,
-      newSession: async () => undefined,
-      paneState: async () => ({ exists: false, dead: false }),
-      killSession: async (_n: string) => {
-        killCalled = true;
-      },
-    };
-    const spyFs = {
-      ...fsState,
-      rmSession: async (_n: string, _e: Record<string, string | undefined>) => {
-        rmCalled = true;
-        await fsState.rmSession(_n, _e).catch(() => undefined);
-      },
+    CREATED.push(name);
+    const goneAtOnce: typeof tmux.newSession = async (opts, at) => {
+      await tmux.newSession(opts, at);
+      await tmux.killSession(opts.name, at);
     };
 
-    const baseOpts = makeOpts(env, '/tmp', { name });
-    let caughtErr: unknown;
-    try {
-      await spawn({
-        ...baseOpts,
-        deps: { ...baseOpts.deps, tmux: voidTmux as never, fs: spyFs as never },
-      });
-    } catch (err) {
-      caughtErr = err;
-    }
+    await expect(
+      spawn({
+        ...makeOpts(env, '/tmp', { name }),
+        deps: { tmux: { ...tmux, newSession: goneAtOnce } },
+      }),
+    ).rejects.toBeInstanceOf(SessionNotCreatedError);
 
-    expect(caughtErr).toBeInstanceOf(SessionNotCreatedError);
-    expect(killCalled).toBe(true);
-    expect(rmCalled).toBe(true);
-
-    // No phantom worker left on disk for a session that never existed — this
-    // also pins the check ahead of writeMeta.
-    await expect(stat(join(tmpDir, 'sessions', name, 'meta.json'))).rejects.toThrow();
+    expect(await listSessions(env)).not.toContain(name);
+    expect(existsSync(state.sessionDir(name, env))).toBe(false);
   });
 
   // The guarantee is point-in-time, so a worker that dies *during* the startup

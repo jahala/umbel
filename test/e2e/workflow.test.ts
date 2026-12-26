@@ -3,10 +3,11 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { listSessionNames, readDead } from '../../src/adapters/state/index.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { SessionDeadError } from '../../src/core/errors.ts';
 import { runWorkflow } from '../../src/operations/run/workflow.ts';
-import { CLAUDE_BOX } from '../support/claude-screen.ts';
+import { listSessions } from '../support/tmux.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
@@ -221,81 +222,107 @@ steps:
     expect(result.outputs[step2]).toBeUndefined();
   });
 
-  test('parallel: two independent steps run in the same wave concurrently', async () => {
+  // Each step waits for a file that the other's turn makes, so neither can finish
+  // before both have started.
+  test('two steps that need nothing of each other run at once', async () => {
     const env = await setup();
-    const stepA = sessionTag('pa');
-    const stepB = sessionTag('pb');
-
-    const yaml = `
+    const yamlFile = join(tmpDir, 'parallel.yaml');
+    await writeFile(
+      yamlFile,
+      `
 workers:
-  ${stepA}: { cwd: "${tmpDir}" }
-  ${stepB}: { cwd: "${tmpDir}" }
+  one: { cwd: ".", env: { FAKE_CLAUDE_BACKGROUND_CMD: "touch one-started" } }
+  two: { cwd: ".", env: { FAKE_CLAUDE_BACKGROUND_CMD: "touch two-started" } }
 
 steps:
-  - run: ${stepA}
-    prompt: "parallel step A"
-    outputs:
-      result: assistant_last_message
+  - run: one
+    prompt: "go"
+    wait: { any: [{ file: two-started }, { timeout: 20s }] }
 
-  - run: ${stepB}
-    prompt: "parallel step B"
-    outputs:
-      result: assistant_last_message
-`;
-
-    const yamlFile = join(tmpDir, 'parallel.yaml');
-    await writeFile(yamlFile, yaml, 'utf8');
+  - run: two
+    prompt: "go"
+    wait: { any: [{ file: one-started }, { timeout: 20s }] }
+`,
+    );
 
     const result = await runWorkflow(makeWorkflowOpts(env, yamlFile));
 
+    expect(result.failedStep).toBeUndefined();
     expect(result.status).toBe('completed');
-    // Both steps ran and produced outputs
-    expect(result.outputs[stepA]?.result).toContain('Response to: parallel step A');
-    expect(result.outputs[stepB]?.result).toContain('Response to: parallel step B');
   });
 
-  // Line 76: cleanup loop fires when a step rejects (wave 1 sessions are killed)
-  test('failing second-wave step triggers cleanup of first-wave sessions', async () => {
+  test('a step that fails stops the steps beside it', async () => {
     const env = await setup();
-    const step1 = sessionTag('cln1');
-    const step2 = sessionTag('cln2');
-
-    // step2 spawns a binary that exits immediately. With a short wait
-    // timeout, step2's waitFor returns reason='timeout' → workflow marks
-    // the run as failed and cleans up first-wave sessions.
-    const failingClaude = join(tmpDir, 'fail-cleanup.sh');
-    await writeFile(failingClaude, `#!/usr/bin/env bash\necho '${CLAUDE_BOX}'\nexec sleep 9999\n`, {
-      mode: 0o755,
-    });
-
-    const yaml = `
+    const yamlFile = join(tmpDir, 'siblings.yaml');
+    await writeFile(
+      yamlFile,
+      `
 workers:
-  ${step1}: { cwd: "${tmpDir}" }
-  ${step2}: { cwd: "${tmpDir}" }
+  dies: { cwd: ".", env: { FAKE_CLAUDE_DIE_MS: "200" } }
+  slow: { cwd: ".", env: { FAKE_CLAUDE_DELAY: "20000" } }
 
 steps:
-  - run: ${step1}
-    prompt: "step one succeeds"
-    outputs:
-      result: assistant_last_message
+  - { run: dies, prompt: "go" }
+  - { run: slow, prompt: "go", outputs: { answer: assistant_last_message } }
+`,
+    );
 
-  - run: ${step2}
-    needs: [${step1}]
-    prompt: "step two fails"
-    wait: { timeout: 500ms }
-`;
+    const result = await runWorkflow(makeWorkflowOpts(env, yamlFile));
 
+    expect(result.failedStep?.worker).toBe('dies');
+    // Left alone it would have answered, and the run would have waited for that.
+    expect(result.outputs.slow).toBeUndefined();
+  });
+
+  test('the record of a failed step stays, and says how its worker ended', async () => {
+    const env = await setup();
+    const yamlFile = join(tmpDir, 'record.yaml');
+    await writeFile(
+      yamlFile,
+      `
+workers:
+  fine: { cwd: "." }
+  dies: { cwd: ".", env: { FAKE_CLAUDE_DIE_MS: "200", FAKE_CLAUDE_EXIT_CODE: "7" } }
+
+steps:
+  - { run: fine, prompt: "go" }
+  - { run: dies, needs: [fine], prompt: "go" }
+`,
+    );
+
+    const result = await runWorkflow(makeWorkflowOpts(env, yamlFile));
+
+    expect(result.failedStep?.worker).toBe('dies');
+    const [name, ...others] = await listSessionNames(env);
+    expect(others).toEqual([]);
+    expect(name).toStartWith('dies-');
+    expect(await readDead(name ?? '', env)).toMatchObject({
+      exitCode: 7,
+      paneSnapshot: expect.stringContaining('dying now'),
+    });
+  });
+
+  test('a run that fails leaves no worker running', async () => {
+    const env = await setup();
     const yamlFile = join(tmpDir, 'cleanup.yaml');
-    await writeFile(yamlFile, yaml, 'utf8');
+    await writeFile(
+      yamlFile,
+      `
+workers:
+  first: { cwd: "." }
+  hangs: { cwd: ".", env: { FAKE_CLAUDE_DELAY: "60000" } }
 
-    // step2 binary doesn't fire Stop, so step2 hits its wait timeout.
-    // workflow.executeStep throws on timeout → workflow fails the run.
-    const baseOpts = makeWorkflowOpts(env, yamlFile);
-    const result = await runWorkflow(baseOpts);
+steps:
+  - { run: first, prompt: "go" }
+  - { run: hangs, needs: [first], prompt: "go", wait: { timeout: 500ms } }
+`,
+    );
 
-    // The workflow fails
-    expect(result.status).toBe('failed');
-    expect(result.failedStep).toBeDefined();
+    const result = await runWorkflow(makeWorkflowOpts(env, yamlFile));
+
+    expect(result.failedStep?.worker).toBe('hangs');
+    const running = (await listSessions(env)).filter((name) => /^(first|hangs)-/.test(name));
+    expect(running).toEqual([]);
   });
 
   // Line 176: aborted reason — workflow aborted mid-execution via signal

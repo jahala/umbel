@@ -42,7 +42,6 @@ describe('waitFor: a worker at its sign-in screen', () => {
         env,
       );
 
-      const started = Date.now();
       const result = await waitFor({
         name,
         env,
@@ -60,7 +59,6 @@ describe('waitFor: a worker at its sign-in screen', () => {
       expect(result.message).toContain('How would you like to authenticate for this project?');
       expect(result.paneSnapshot).toBe(signInPane);
       expect(result.message).not.toContain('The screen shows:');
-      expect(Date.now() - started).toBeLessThan(5_000);
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }

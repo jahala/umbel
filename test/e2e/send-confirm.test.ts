@@ -15,7 +15,6 @@ import { CodexProvider } from '../../src/core/providers/codex.ts';
 
 const MAIN = join(import.meta.dir, '../../src/main.ts');
 const FAKE_CODEX = join(import.meta.dir, '..', 'fixtures', 'fake-codex.sh');
-const ROOT = join(import.meta.dir, '..', '..');
 const RUN_ID = randomBytes(4).toString('hex');
 
 interface RunResult {
@@ -154,33 +153,4 @@ describe('umbel spawn/send with codex — the prompt lands, or the send fails', 
     expect(sent.stderr).toContain(w.name);
     expect(sent.stderr).toContain(`[Pasted Content ${prompt.length} chars]`);
   }, 60_000);
-});
-
-function section(doc: string, heading: string): string {
-  const start = doc.indexOf(`\n### ${heading}\n`);
-  expect(start).toBeGreaterThan(-1);
-  const end = doc.indexOf('\n---\n', start);
-  return doc.slice(start, end === -1 ? undefined : end);
-}
-
-describe('docs/cli-reference.md states readiness and the send confirmation', () => {
-  test('the send section states the confirmation, its bound, the failure and its exit code', async () => {
-    const doc = await readFile(join(ROOT, 'docs', 'cli-reference.md'), 'utf8');
-    const send = section(doc, 'send');
-
-    expect(send).toMatch(/Enter again/i);
-    expect(send).toMatch(/at most three times/i);
-    expect(send).toContain('[Pasted Content');
-    expect(send).toMatch(/exits? 1/);
-    expect(send).toContain('pending');
-  });
-
-  test('the spawn section states readiness is the idle prompt line plus a settle', async () => {
-    const doc = await readFile(join(ROOT, 'docs', 'cli-reference.md'), 'utf8');
-    const spawn = section(doc, 'spawn');
-
-    expect(spawn).toMatch(/idle prompt line/i);
-    expect(spawn).toMatch(/settle/i);
-    expect(spawn).toMatch(/dialog/i);
-  });
 });

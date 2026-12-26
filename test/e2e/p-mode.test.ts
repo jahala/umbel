@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { listSessionNames, readDead } from '../../src/adapters/state/index.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { runP } from '../../src/operations/run/p-mode.ts';
 
@@ -238,6 +239,23 @@ describe('p-mode', () => {
 
     await expect(runP(opts)).rejects.toMatchObject({ name: 'TurnFailedError', reason: 'dead' });
   }, 15_000);
+
+  // Nobody was given the session's name, so its record is all that says why.
+  test('a failure keeps the record of its worker, and an answer does not', async () => {
+    const env = await setup();
+    await runP(makeOpts(env, tmpDir));
+    expect(await listSessionNames(env)).toEqual([]);
+
+    const dying = { FAKE_CLAUDE_DIE_MS: '200', FAKE_CLAUDE_EXIT_CODE: '7' };
+    await expect(runP(makeOpts(env, tmpDir, { workerEnv: dying }))).rejects.toThrow();
+
+    const [name] = await listSessionNames(env);
+    expect(name).toStartWith('anon-');
+    expect(await readDead(name ?? '', env)).toMatchObject({
+      exitCode: 7,
+      paneSnapshot: expect.stringContaining('dying now'),
+    });
+  }, 30_000);
 
   test('AbortSignal cancels wait and throws TurnFailedError', async () => {
     const env = await setup();

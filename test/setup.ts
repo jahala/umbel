@@ -1,5 +1,11 @@
 import { afterAll } from 'bun:test';
-import { clearDeadRuns, clearThisRun, socketOf, useOwnTempFolder } from './support/test-run.ts';
+import {
+  clearDeadRuns,
+  clearThisRun,
+  socketOf,
+  useOwnHome,
+  useOwnTempFolder,
+} from './support/test-run.ts';
 
 // Preloaded before every test file (see bunfig.toml).
 //
@@ -23,6 +29,9 @@ process.env.UMBEL_TMUX_SOCKET ??= socketOf(process.pid);
 
 // Every temp folder a test makes goes into one that the run clears.
 useOwnTempFolder();
+
+// The smoke suite runs the real CLIs, which are signed in through the real home.
+if (process.env.UMBEL_SMOKE !== '1') useOwnHome();
 
 await clearDeadRuns();
 afterAll(clearThisRun);

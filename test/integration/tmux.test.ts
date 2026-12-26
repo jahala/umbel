@@ -29,6 +29,16 @@ async function safeKill(name: string): Promise<void> {
   }
 }
 
+// The pane once it shows the text, or as it stands after ten seconds without.
+async function paneShowing(name: string, ...texts: string[]): Promise<string> {
+  for (let i = 0; i < 200; i++) {
+    const pane = await capturePane(name);
+    if (texts.every((text) => pane.includes(text))) return pane;
+    await Bun.sleep(50);
+  }
+  return await capturePane(name);
+}
+
 afterAll(async () => {
   await Promise.all(CREATED.map(safeKill));
 });
@@ -71,16 +81,12 @@ describe('sendText + capturePane', () => {
     sessionForSend = sessionName('send');
     CREATED.push(sessionForSend);
     await newSession({ name: sessionForSend, cwd: '/tmp', cmd: ['bash'] });
-    // Wait briefly for bash to settle
-    await Bun.sleep(300);
   });
 
   test('single-line send appears in capturePane', async () => {
     const marker = `UMBEL_SINGLE_${RUN_ID}`;
     await sendText(sessionForSend, `echo ${marker}`);
-    await Bun.sleep(300);
-    const output = await capturePane(sessionForSend, 50);
-    expect(output).toContain(marker);
+    expect(await paneShowing(sessionForSend, marker)).toContain(marker);
   });
 
   // tmux reads a leading dash as its own option and a closing `;` as the end of
@@ -118,27 +124,22 @@ describe('sendText + capturePane', () => {
     await rm(dir, { recursive: true, force: true });
     expect(argv).toContain('Enter');
     expect(argv).not.toContain('my-secret');
-    for (let i = 0; i < 100 && !(await capturePane(sessionForSend)).includes('my-secret'); i++) {
-      await Bun.sleep(50);
-    }
-    expect(await capturePane(sessionForSend)).toContain(`my-secret-${RUN_ID}`);
+    const typed = `my-secret-${RUN_ID}`;
+    expect(await paneShowing(sessionForSend, typed)).toContain(typed);
   });
 
   test('a worker argument ending in ; stays one argument', async () => {
     const name = sessionName('arg');
     CREATED.push(name);
     await newSession({ name, cwd: '/tmp', cmd: ['printf', '<%s>', 'one;', ';', 'two'] });
-    const shown = async (): Promise<string> => (await capturePane(name)).trim();
-    for (let i = 0; i < 100 && !(await shown()).includes('two'); i++) await Bun.sleep(50);
-    expect(await shown()).toStartWith('<one;><;><two>');
+    expect((await paneShowing(name, 'two')).trim()).toStartWith('<one;><;><two>');
   });
 
   test('multi-line send all lines appear in capturePane', async () => {
     const markerA = `UMBEL_MULTI_A_${RUN_ID}`;
     const markerB = `UMBEL_MULTI_B_${RUN_ID}`;
     await sendText(sessionForSend, `echo ${markerA}\necho ${markerB}`);
-    await Bun.sleep(500);
-    const output = await capturePane(sessionForSend, 100);
+    const output = await paneShowing(sessionForSend, markerA, markerB);
     expect(output).toContain(markerA);
     expect(output).toContain(markerB);
   });
@@ -146,9 +147,8 @@ describe('sendText + capturePane', () => {
   test('long text (>1000 chars) uses load-buffer path', async () => {
     const longText = `echo UMBEL_LONG_${RUN_ID}_${'x'.repeat(1010)}`;
     await sendText(sessionForSend, longText);
-    await Bun.sleep(500);
-    const output = await capturePane(sessionForSend, 50);
-    expect(output).toContain(`UMBEL_LONG_${RUN_ID}`);
+    const marker = `UMBEL_LONG_${RUN_ID}`;
+    expect(await paneShowing(sessionForSend, marker)).toContain(marker);
   });
 });
 
@@ -171,14 +171,15 @@ describe('concurrent sends to different sessions', () => {
     CREATED.push(nameA, nameB);
     await newSession({ name: nameA, cwd: '/tmp', cmd: ['bash'] });
     await newSession({ name: nameB, cwd: '/tmp', cmd: ['bash'] });
-    await Bun.sleep(200);
 
     const markerA = `CONC_A_${RUN_ID}`;
     const markerB = `CONC_B_${RUN_ID}`;
     await Promise.all([sendText(nameA, `echo ${markerA}`), sendText(nameB, `echo ${markerB}`)]);
-    await Bun.sleep(400);
 
-    const [outA, outB] = await Promise.all([capturePane(nameA, 50), capturePane(nameB, 50)]);
+    const [outA, outB] = await Promise.all([
+      paneShowing(nameA, markerA),
+      paneShowing(nameB, markerB),
+    ]);
     expect(outA).toContain(markerA);
     expect(outB).toContain(markerB);
     // Markers must not cross-contaminate

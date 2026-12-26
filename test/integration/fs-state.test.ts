@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, open, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -112,23 +112,22 @@ describe('writeMeta + readMeta', () => {
     expect(read.createdAt).toBe(session.createdAt);
   });
 
-  test('writeMeta is atomic — temp file then rename', async () => {
+  // Readers are other umbel processes and take no lock. One that opened the record
+  // just before a write must still read a whole one.
+  test('a reader that is halfway through the record is not cut off by a write', async () => {
     const env = await setup();
     const name = 'atomic';
     const session = makeSession(name);
     await createSession(name, env);
-
-    // Write initial version
     await writeMeta(name, session, env);
-    const first = await readMeta(name, env);
+    const reader = await open(join(sessionDir(name, env), 'meta.json'));
 
-    // Overwrite with new data
-    const updated: Session = { ...session, cwd: '/updated/path' };
-    await writeMeta(name, updated, env);
-    const second = await readMeta(name, env);
+    await writeMeta(name, { ...session, cwd: '/updated/path' }, env);
 
-    expect(first.cwd).toBe('/tmp/test');
-    expect(second.cwd).toBe('/updated/path');
+    expect(JSON.parse(await reader.readFile('utf8')).cwd).toBe('/tmp/test');
+    await reader.close();
+    expect((await readMeta(name, env)).cwd).toBe('/updated/path');
+    expect((await readdir(sessionDir(name, env))).sort()).toEqual(['events', 'meta.json']);
   });
 
   test('readMeta throws SessionNotFoundError if missing', async () => {

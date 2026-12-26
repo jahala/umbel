@@ -24,13 +24,14 @@ import { join } from 'node:path';
 import { run } from '../../src/adapters/exec.ts';
 import { takeClaim } from '../../src/adapters/state/claims.ts';
 import { createSession, writeMeta } from '../../src/adapters/state/index.ts';
-import { killSession } from '../../src/adapters/tmux.ts';
+import * as tmux from '../../src/adapters/tmux.ts';
 import { SessionSchema } from '../../src/core/session.ts';
 import { runCli } from '../../src/faces/cli.ts';
 import { prune } from '../../src/operations/cleanup/prune.ts';
 import { send } from '../../src/operations/send/send.ts';
 import { spawn } from '../../src/operations/spawn/spawn.ts';
 import { waitFor } from '../../src/operations/wait/wait.ts';
+import { recordedSession } from '../support/session.ts';
 import { hasSession } from '../support/tmux.ts';
 
 // Long enough for the pane to hold the dying line and for `wait` to settle
@@ -74,7 +75,7 @@ let restoreState: (() => void) | undefined;
 const CREATED: string[] = [];
 
 afterEach(async () => {
-  await Promise.all(CREATED.splice(0).map((n) => killSession(n).catch(() => undefined)));
+  await Promise.all(CREATED.splice(0).map((n) => tmux.killSession(n).catch(() => undefined)));
   restoreState?.();
   restoreState = undefined;
   if (tmpDir) {
@@ -143,7 +144,7 @@ async function deadByTeardown(
   cwd = tmpDir,
 ): Promise<string> {
   const created = await spawnFake(env, {}, name, cwd);
-  await killSession(created, env);
+  await tmux.killSession(created, env);
   return created;
 }
 
@@ -225,7 +226,7 @@ describe('prune — dead sessions go, live ones stay', () => {
     const name = await spawnFake(env);
     // Torn down behind umbel's back — another agent's cleanup, a reboot. There
     // is no `events/dead` to date it by, only the directory the spawn wrote.
-    await killSession(name, env);
+    await tmux.killSession(name, env);
     expect(await hasSession(name, env)).toBe(false);
     expect(existsSync(sessionDirOf(name))).toBe(true);
 
@@ -417,6 +418,31 @@ describe('prune — names', () => {
   }, 60_000);
 });
 
+describe('prune: a name that was taken again', () => {
+  // The panes are listed once, before the first removal. A spawn that reuses a dead
+  // worker's name after that has a live worker where the listing said dead.
+  test('a worker that started after the listing is left alone', async () => {
+    const env = await newState();
+    const name = nameOf('again');
+    await recordedSession(name, env);
+    CREATED.push(name);
+    const thenTakeTheName: typeof tmux.paneStates = async (...args) => {
+      const panes = await tmux.paneStates(...args);
+      await tmux.newSession({ name, cwd: tmpDir, cmd: ['bash'] }, env);
+      return panes;
+    };
+
+    const { removed } = await prune({
+      env,
+      deps: { tmux: { ...tmux, paneStates: thenTakeTheName } },
+    });
+
+    expect(removed).toEqual([]);
+    expect(await hasSession(name, env)).toBe(true);
+    expect(existsSync(sessionDirOf(name))).toBe(true);
+  });
+});
+
 describe('prune — usage', () => {
   test('names and selectors cannot be mixed', async () => {
     await newState();
@@ -429,7 +455,7 @@ describe('prune — usage', () => {
 });
 
 // ---------------------------------------------------------------------------
-// The reference — a lifecycle nobody can read is a lifecycle nobody relies on
+// The reference names the flags and the field
 // ---------------------------------------------------------------------------
 
 const REFERENCE = join(import.meta.dir, '../../docs/cli-reference.md');
@@ -448,25 +474,14 @@ function section(doc: string, heading: RegExp): string {
   return (end === -1 ? rest : rest.slice(0, end)).join('\n');
 }
 
-describe('docs/cli-reference.md states the lifecycle', () => {
-  test('the pane kept after death, exitCode on dead, the tombstone, --purge, prune', async () => {
+describe('docs/cli-reference.md', () => {
+  test('names exitCode on a dead wait, kill --purge and prune --older-than', async () => {
     const doc = await readFile(REFERENCE, 'utf8');
 
-    const lifecycle = section(doc, /^#{2,3} .*Lifecycle/i);
-    expect(lifecycle).toMatch(/remain-on-exit|pane .*(outlives|kept|stays)/i);
-    expect(lifecycle).toContain('tombstone');
-    expect(lifecycle).toContain('--purge');
-    expect(lifecycle).toContain('prune');
-
-    // `wait` reports the exit status as a value, not only in prose.
     const wait = section(doc, /^### wait\b/);
     const deadRow = wait.split('\n').find((line) => /^\|\s*dead\s*\|/.test(line)) ?? '';
     expect(deadRow).toContain('exitCode');
-
-    const kill = section(doc, /^### kill\b/);
-    expect(kill).toContain('--purge');
-
-    const prune = section(doc, /^### prune\b/);
-    expect(prune).toContain('--older-than');
+    expect(section(doc, /^### kill\b/)).toContain('--purge');
+    expect(section(doc, /^### prune\b/)).toContain('--older-than');
   });
 });

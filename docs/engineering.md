@@ -50,10 +50,14 @@ understood yet.
 - The fakes in `test/fixtures/fake-*.sh` print the ready line, fire the hooks and
   write the transcript format of the CLI they stand for. Transcript readers are
   tested on trimmed recordings of the real CLIs.
-- Every run has its own tmux server and its own temp folder, and clears both as it
-  ends. `test/setup.ts` also clears after runs that were killed, and
-  `test/integration/test-run.test.ts` fails when a run leaves something.
-- Wait for the event, with a limit. Never sleep for a guessed time.
+- Every run has its own tmux server, temp folder and home folder, and clears them as
+  it ends. `test/setup.ts` also clears after runs that were killed, and
+  `test/integration/test-run.test.ts` fails when a run leaves something, in the real
+  home folder too. The smoke suite keeps the real one, where the CLIs are signed in.
+- Never join a path to `homedir()` in a test. Bun reads it once, before the run has a
+  home folder of its own.
+- Wait for the event, with a limit. Never sleep for a guessed time. The limit is there
+  for a hang: a test never fails because the machine was slow.
 
 Run the smoke suite after a change to hooks, launch arguments, typing or transcript
 reading, and when a CLI's version moves. CI never runs it: most of it spends a real

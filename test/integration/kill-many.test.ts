@@ -25,9 +25,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../../src/adapters/exec.ts';
-import { killSession } from '../../src/adapters/tmux.ts';
+import * as tmux from '../../src/adapters/tmux.ts';
+import { TmuxError } from '../../src/core/errors.ts';
 import { runCli } from '../../src/faces/cli.ts';
+import { killMany } from '../../src/operations/cleanup/kill.ts';
 import { spawn } from '../../src/operations/spawn/spawn.ts';
+import { bareSession } from '../support/session.ts';
 import { hasSession } from '../support/tmux.ts';
 
 // ---------------------------------------------------------------------------
@@ -102,7 +105,7 @@ async function gitRepo(path: string): Promise<void> {
 }
 
 afterEach(async () => {
-  await Promise.all(CREATED.splice(0).map((n) => killSession(n).catch(() => undefined)));
+  await Promise.all(CREATED.splice(0).map((n) => tmux.killSession(n).catch(() => undefined)));
   restoreState?.();
   restoreState = undefined;
   if (root !== '') {
@@ -177,6 +180,32 @@ describe('kill — many names', () => {
     expect(stdout).toContain(`killed ${second}`);
     expect(await hasSession(first, env())).toBe(false);
     expect(await hasSession(second, env())).toBe(false);
+  }, 60_000);
+
+  test('one that cannot be ended is reported, and the rest of the fleet still goes', async () => {
+    await workspace();
+    const names = [nameOf('a'), nameOf('stuck'), nameOf('c')];
+    const [first, stuck, last] = names as [string, string, string];
+    for (const name of names) await bareSession(name, env());
+    CREATED.push(...names);
+    const killAllButOne: typeof tmux.killSession = async (name, at) => {
+      if (name === stuck) throw new TmuxError('kill-session', 'tmux did not answer within 5s');
+      await tmux.killSession(name, at);
+    };
+
+    const results = await killMany({
+      names,
+      env: env(),
+      deps: { tmux: { ...tmux, killSession: killAllButOne } },
+    });
+
+    expect(results).toEqual([
+      { name: first, outcome: 'killed' },
+      { name: stuck, outcome: 'failed', error: expect.stringContaining('did not answer') },
+      { name: last, outcome: 'killed' },
+    ]);
+    expect(await hasSession(first, env())).toBe(false);
+    expect(await hasSession(last, env())).toBe(false);
   }, 60_000);
 
   test('a session that is already gone is reported as already dead', async () => {

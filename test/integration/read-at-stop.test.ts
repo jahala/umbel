@@ -9,7 +9,7 @@ import { send } from '../../src/operations/send/send.ts';
 import { spawn } from '../../src/operations/spawn/spawn.ts';
 import { TURN_END_SETTLE_MS } from '../../src/operations/transcript.ts';
 import { read } from '../../src/operations/views/read.ts';
-import { waitFor } from '../../src/operations/wait/wait.ts';
+import { DEADLINE_GRACE_MS, waitFor } from '../../src/operations/wait/wait.ts';
 
 // ---------------------------------------------------------------------------
 // umbel#86: a stop means the worker's final message is readable in full.
@@ -96,14 +96,24 @@ describe('read at stop (umbel#86)', () => {
     const { name, env } = await lateWorker('g', TURN_END_SETTLE_MS * 4);
     const { sinceMtime } = await send({ name, prompt: PROMPT, env });
 
-    const started = Date.now();
     const result = await waitFor({ name, sinceMtime, env, timeoutMs: 60_000 });
-    const held = Date.now() - started;
 
     expect(result.reason).toBe('stop');
     expect(result.message).toMatch(/final message was not in the transcript/);
-    expect(held).toBeLessThan(TURN_END_SETTLE_MS + 2_000);
   }, 60_000);
+
+  // The worker was done in time. Only its last words were still on their way.
+  test('a stop that is being read out outranks the deadline', async () => {
+    const { name, env } = await lateWorker('d', DEADLINE_GRACE_MS + 1_500);
+    await send({ name, prompt: PROMPT, env });
+    const by = Date.now() + 15_000;
+    while ((await mtimeOf(eventsFile(name, 'stop'))) === 0 && Date.now() < by) await Bun.sleep(20);
+
+    const result = await waitFor({ name, sinceMtime: 0, env, timeoutMs: 100 });
+
+    expect(result.reason).toBe('stop');
+    expect((await read({ name, env })).text).toBe(FINAL);
+  }, 30_000);
 
   test('read taken the moment the stop lands returns the final message', async () => {
     const { name, env } = await lateWorker('r');

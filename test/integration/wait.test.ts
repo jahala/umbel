@@ -294,27 +294,46 @@ describe('waitFor — external abort mid-wait', () => {
 // ---------------------------------------------------------------------------
 
 describe('waitFor — dead session', () => {
+  test('a worker that finished its turn in the instant before it went settles stop', async () => {
+    const env = await setup();
+    const name = sessionName('lastword');
+    CREATED.push(name);
+    await bareSession(name, env, ['true']);
+    // Its turn ends between the look at its files and the look at its pane.
+    const finishingFirst: typeof tmux.paneState = async (...args) => {
+      const pane = await tmux.paneState(...args);
+      if (pane.dead) await writeFile(eventPath(name, 'stop', env), '');
+      return pane;
+    };
+
+    const result = await waitFor({
+      name,
+      sinceMtime: 0,
+      env,
+      timeoutMs: 20_000,
+      deps: { tmux: { ...tmux, paneState: finishingFirst } },
+    });
+
+    expect(result).toMatchObject({ stopped: true, reason: 'stop' });
+  }, 30_000);
+
   test('settles reason=dead when the session is gone, without waiting for the timeout', async () => {
     const env = await setup();
     const name = sessionName('dead');
 
     // No tmux session exists for `name` — the worker crashed or exited
-    // non-zero before it could fire the stop hook. waitFor must notice the
-    // session is gone and settle promptly, NOT block until timeoutMs.
+    // non-zero before it could fire the stop hook. A wait that did not notice
+    // would run into its deadline and say `timeout`.
     await recordedSession(name, env);
-    const start = Date.now();
     const result = await waitFor({
       name,
       sinceMtime: Date.now(),
       env,
-      timeoutMs: 3_000,
+      timeoutMs: 30_000,
     });
-    const elapsed = Date.now() - start;
 
     expect(result.reason).toBe('dead');
     expect(result.stopped).toBe(false);
-    // Proves it returned via liveness detection, not the 3s timeout fallback.
-    expect(elapsed).toBeLessThan(1_500);
   });
 
   test('hands over the last pane from while the worker was alive', async () => {
