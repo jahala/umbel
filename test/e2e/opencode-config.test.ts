@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
@@ -51,13 +51,6 @@ function sessionName(suffix: string): string {
   const name = `e${RUN_ID}${suffix}`;
   CREATED.push(name);
   return name;
-}
-
-async function exists(path: string): Promise<boolean> {
-  return stat(path).then(
-    () => true,
-    () => false,
-  );
 }
 
 interface RunResult {
@@ -110,10 +103,9 @@ describe('umbel spawn --provider opencode', () => {
     const ls = await runCli(['ls'], env);
     expect(ls.code).toBe(0);
     expect(ls.stdout).not.toContain(name);
-    // Refused before the plugin install, so neither the config nor the plugin
-    // directory is touched.
     expect((await readFile(cfgPath)).equals(before)).toBe(true);
-    expect(await exists(pluginPath)).toBe(false);
+    // The plugin is there first, and stays: another worker may be using it.
+    expect(await readFile(pluginPath, 'utf8')).toBe(PLUGIN_SOURCE);
   });
 
   test('a model opencode lists spawns the worker', async () => {
@@ -145,6 +137,17 @@ describe('umbel spawn --provider opencode', () => {
 
     const second = await runCli([...spawnArgs(sessionName('f'), cwd), ...record], env);
     expect(second).toMatchObject({ code: 0, stderr: '' });
+    expect(await readFile(calls, 'utf8')).toBe('called\n');
+  });
+
+  // `opencode models` keeps a lock on its config folder when it ends, and the next
+  // start waits a minute for it, unless the plugin's dependencies went in first.
+  test('the model is checked once, with the plugin already there', async () => {
+    const { env, cwd } = await setup(CONFIG);
+    const calls = join(tmpDir, 'calls');
+    const record = ['--env', `FAKE_OPENCODE_MODELS_CALLS=${calls}`];
+    const args = [...spawnArgs(sessionName('h'), cwd, 'opencode/big-pickle'), ...record];
+    expect(await runCli(args, env)).toMatchObject({ code: 0, stderr: '' });
     expect(await readFile(calls, 'utf8')).toBe('called\n');
   });
 

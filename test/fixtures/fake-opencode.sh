@@ -11,7 +11,9 @@
 #                        it, as opencode's SQLite does under a concurrent spawn
 #                        (umbel#169)
 #   FAKE_OPENCODE_MODELS_CALLS  optional file; every `models` invocation appends
-#                        a line, so a test can count the probe's attempts
+#                        a line, so a test can count the probe's attempts. A call
+#                        made before umbel's plugin is there says so: it leaves
+#                        the real opencode's next start waiting a minute
 #   FAKE_OPENCODE_ARGV   optional file; the launch argv is written there, one per line
 #   FAKE_OPENCODE_SWALLOW_FIRST_INPUT  optional count of prompts to drop, as the
 #                        real TUI drops the first one when its update modal holds
@@ -57,7 +59,11 @@ fi
 
 # `opencode models` prints one provider/model id per line and exits.
 if [[ "${1:-}" == "models" ]]; then
-  [[ -n "${FAKE_OPENCODE_MODELS_CALLS:-}" ]] && echo called >> "${FAKE_OPENCODE_MODELS_CALLS}"
+  if [[ -n "${FAKE_OPENCODE_MODELS_CALLS:-}" ]]; then
+    call=called
+    [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/plugin/opencode-stop.ts" ]] || call='called without the plugin'
+    echo "$call" >> "${FAKE_OPENCODE_MODELS_CALLS}"
+  fi
   if [[ -n "${FAKE_OPENCODE_MODELS_LOCKED:-}" ]]; then
     remaining=$(cat "${FAKE_OPENCODE_MODELS_LOCKED}" 2>/dev/null || echo 0)
     if [[ "${remaining}" -gt 0 ]]; then
