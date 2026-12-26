@@ -65,6 +65,9 @@ export const ClaudeProvider: AgentProvider = {
   turnStartEvent: 'turn-start',
 
   pendingInput: claudePendingInput,
+  // The two lines 2.1.358 ends such a notice with, whatever it is about. The
+  // first repeats the prompt that waits, the second names the key (umbel#206).
+  noticeMatch: /^ *Sends when this closes: .*$[\s\S]*^ *enter to confirm · esc to close *$/m,
   // The status line under the input box while a turn runs.
   busyMatch: /esc to interrupt/,
   optionDialog: /^\s*❯ \d+\. /m,

@@ -315,6 +315,11 @@ export interface AgentProvider extends TranscriptReader {
   // Omit when the TUI takes the first Enter reliably. PURE.
   pendingInput?(screen: string, prompt: string): string | undefined;
 
+  // Optional: matches the visible screen while a notice of the CLI's own holds a
+  // submitted prompt back, and goes away with Escape, which chooses nothing. send
+  // presses it. Its options are the person's settings, so never an Enter.
+  readonly noticeMatch?: RegExp;
+
   // Optional: matches the visible screen while a turn runs. The hook behind
   // turnStartEvent can report long after the turn began on a loaded machine;
   // with the prompt gone from the input box, this is the same proof.

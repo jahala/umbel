@@ -79,6 +79,10 @@
 #   FAKE_CLAUDE_NO_TURN_START optional, 1 = the turn runs and says so on the pane,
 #                         but the UserPromptSubmit hook never reports: a hook that
 #                         outlasts send's window on a loaded machine
+#   FAKE_CLAUDE_NOTICE    optional, a recorded notice: the first prompt opens it, and
+#                         goes in once Escape closes it. Any other key is a choice
+#                         made for the person, and ends the fake
+#   FAKE_CLAUDE_NOTICE_STUCK optional, 1 = no key closes that notice
 #   FAKE_CLAUDE_ASK       optional, tool names with commas between: mid-turn show the
 #                         permission dialog of each in turn, fire
 #                         FAKE_CLAUDE_NOTIFY_HOOK and wait for the key that answers
@@ -480,6 +484,14 @@ while IFS= read -r line || [[ -n "${line:-}" ]]; do
     HOLD_ENTERS=$((HOLD_ENTERS - 1))
     IFS= read -r _
   done
+  if [[ -n "${FAKE_CLAUDE_NOTICE:-}" ]]; then
+    cat "$FAKE_CLAUDE_NOTICE"
+    if [[ "${FAKE_CLAUDE_NOTICE_STUCK:-}" == "1" ]]; then exec sleep 600; fi
+    IFS= read -rsn1 key
+    if [[ "$key" != $'\e' ]]; then echo "a choice was made"; exit 1; fi
+    printf '\033[2J\033[H'
+    FAKE_CLAUDE_NOTICE=''
+  fi
   # A /clear starts a new session: claude mints a new id, fires SessionStart
   # (bind.sh rebind, umbel#118), and writes every later turn to a new
   # transcript, leaving the previous one untouched (umbel#141).

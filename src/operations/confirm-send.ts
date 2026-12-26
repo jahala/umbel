@@ -13,8 +13,9 @@ import type { Deps } from './deps.ts';
 //
 // A TUI can lose what umbel types. codex and claude can miss the submitting
 // Enter and leave the prompt in the input box (umbel#77, umbel#121), and a modal
-// can swallow the text and the Enter both (umbel#116). A send that reported
-// success for any of these left the caller waiting out its whole deadline.
+// can swallow the text and the Enter both (umbel#116). A notice can hold the
+// prompt back until somebody closes it (umbel#206). A send that reported success
+// for any of these left the caller waiting out its whole deadline.
 
 const POLL_MS = 250;
 // How long the screen gets to catch up with an Enter before it is believed.
@@ -22,6 +23,8 @@ const GRACE_MS = 1500;
 // Bounded: an Enter on an idle input line is harmless, but pressing forever into
 // a TUI that will never take the prompt is not.
 const MAX_EXTRA_ENTERS = 3;
+// One notice can follow another.
+const MAX_ESCAPES = 3;
 // A prompt that has shown no sign of a turn this long after its last Enter
 // never reached the input box.
 const TURN_START_TIMEOUT_MS = 10_000;
@@ -44,6 +47,7 @@ export async function confirmTaken(
   const { name, prompt, provider, turnStarted } = typed;
   if (turnStarted === undefined && provider.pendingInput === undefined) return;
   let extraEnters = 0;
+  let escapes = 0;
   let enteredAt = Date.now();
   for (;;) {
     await Bun.sleep(POLL_MS);
@@ -52,8 +56,15 @@ export async function confirmTaken(
     await assertAlive(d, name, env);
 
     const screen = await d.tmux.capturePane(name, 0, env);
-    const held = provider.pendingInput?.(screen, prompt);
     const settled = Date.now() - enteredAt >= GRACE_MS;
+    // Settled first: an Escape that meets the turn the last one let in ends it.
+    if (settled && escapes < MAX_ESCAPES && provider.noticeMatch?.test(screen) === true) {
+      await d.tmux.sendKeys(name, ['Escape'], env);
+      escapes += 1;
+      enteredAt = Date.now();
+      continue;
+    }
+    const held = provider.pendingInput?.(screen, prompt);
     if (held !== undefined) {
       if (!settled) continue;
       if (extraEnters === MAX_EXTRA_ENTERS) {

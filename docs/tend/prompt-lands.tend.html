@@ -31,6 +31,7 @@ The fake grows the race. `fake-codex.sh` takes `FAKE_CODEX_SWALLOW_ENTERS=N` (pr
 - [x] (code) After the submitting Enter, `send` confirms the turn started: while the provider's `pendingInput` still finds the prompt in the input box after a short grace, Enter is sent again, at most three times; a fake codex that swallows the first Enter still runs its turn and `send` returns normally · test/integration/send-confirm-submit.test.ts @28fe05a78eabb9 · by cli
 - [x] (code) When the pasted prompt is still pending after the bound, `send` throws `SendNotSubmittedError` naming the session and carrying the pane snapshot, mapped to exit 1 with the pending input line in the message; nothing further is typed into the worker · test/integration/send-not-submitted.test.ts @c9082ad17779a8 · by cli
 - [x] (code) Through the CLI with the fake codex: `spawn` against the recorded 0.154.0 startup returns only after the trust dialog is dismissed and the prompt line has settled; `send` on a worker that swallows the first Enter exits 0 and `wait` reaches `stop`; on a worker that never takes the paste `send` exits 1 naming the pending input; docs/cli-reference.md's send section states the confirmation and its failure · test/e2e/send-confirm.test.ts @73eb001f06c9c2 · by cli
+- [x] (code) A notice claude opens over a prompt is closed without a choice, and a prompt that still does not start fails with the screen quoted · test/e2e/send-past-notice.test.ts @d8f18956c5b451 · by cli
 
 #umbel
 

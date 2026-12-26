@@ -236,10 +236,20 @@ export class SendNotSubmittedError extends Error {
   }
 }
 
+const QUOTED_LINES = 12;
+
+const lastLines = (screen: string): string =>
+  screen
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .filter((line) => line !== '')
+    .slice(-QUOTED_LINES)
+    .join('\n');
+
 // The worker reported no turn after the prompt was typed, so something other
 // than its input box took the paste and the Enter (jahala/umbel#116). send must
-// not report success for a prompt that never landed. The pane is carried so the
-// caller sees what the worker shows; the session is left alive.
+// not report success for a prompt that never landed. The end of the screen is
+// quoted, since what is in the way is on it; the session is left alive.
 export class SendTurnNotStartedError extends Error {
   override name = 'SendTurnNotStartedError';
 
@@ -249,7 +259,8 @@ export class SendTurnNotStartedError extends Error {
     public waitedMs: number,
   ) {
     super(
-      `Prompt not started on ${sessionName}: no turn began within ${Math.round(waitedMs / 1000)}s of typing it.`,
+      `Prompt not started on ${sessionName}: no turn began within ${Math.round(waitedMs / 1000)}s of typing it. ` +
+        `Its screen ends with:\n${lastLines(paneSnapshot)}`,
     );
   }
 }
