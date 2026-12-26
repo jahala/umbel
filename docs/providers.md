@@ -145,6 +145,10 @@ fake under `test/fixtures/`, and record a real transcript to test against.
 - **A new plugin is slow once.** opencode downloads what a plugin needs on its next
   start. The full-screen app takes a minute over that and loses what is typed, so umbel
   runs `opencode models` first, which takes seconds.
+- **`opencode models` leaves a lock behind** on the config folder
+  (`$XDG_STATE_HOME/opencode/locks`) when the plugin's packages are not there yet, and
+  the next start waits 60 seconds for it. So the plugin goes in before the first call,
+  and stays when the model is then refused.
 - **The autoupdate check** opens a window over the input box seconds after launch and
   swallows the first prompt, so umbel turns it off (#116).
 - **An unknown `--model` falls back silently** to another provider, which could cost

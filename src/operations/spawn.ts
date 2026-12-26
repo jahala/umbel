@@ -49,8 +49,9 @@ export interface SpawnResult {
 
 // A fake CLI for a provider with no ready screen has nothing to say it is up.
 const FAKE_WARM_UP_MS = 800;
-// A download over a slow line.
-const SETTLE_TIMEOUT_MS = 60_000;
+// A download over a slow line, or the minute opencode waits for a lock that another
+// run of it left.
+const SETTLE_TIMEOUT_MS = 120_000;
 
 // Starts a worker and returns once it is there to talk to. Everything that can
 // be refused is refused before anything is created, and a start that fails takes
@@ -122,12 +123,15 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
           home: homedir(),
           stateDir: stateRoot,
         });
+
+  // The plugin goes in first. An `opencode models` that ran before it would keep a
+  // lock behind, and the next start would wait a minute for that. With the plugin
+  // there, checking the model settles it too.
+  const plugin = provider.globalPlugin;
+  const isNew = plugin !== undefined && (await d.hooks.installGlobalPlugin(plugin, env));
   if (opts.model !== undefined) {
     await checkModel(d, provider, { bin, model: opts.model, cwd, env: workerEnv });
-  }
-
-  const plugin = provider.globalPlugin;
-  if (plugin !== undefined && (await d.hooks.installGlobalPlugin(plugin, env))) {
+  } else if (isNew) {
     // Without it the worker starts all the same, only slowly.
     await runProviderCommand(d, provider, plugin.settle(bin), {
       cwd,
