@@ -14,7 +14,7 @@ nothing holds says so.
 | A verb's fields are written once, for the CLI and MCP | `test/unit/verbs.test.ts`, `verb-help.test.ts` |
 | Documented examples, flags and variables exist | `workflow-docs`, `env-docs`, `opencode-config-doc` and `verb-help` tests |
 | Wait reasons and exit codes match the contract with plotplot | `test/unit/runner-contract.test.ts` |
-| `garden.json` states the real version, tool count and start-up cost | `test/integration/garden.test.ts` |
+| `garden.json` states the real version, that release's archives, the tool count and the start-up cost | `test/integration/garden.test.ts` |
 | A secret never reaches a command line | `test/integration/worker-env*.test.ts` |
 
 Three more are for the reviewer, because no tool can judge them:
@@ -93,7 +93,8 @@ needs a reason in the commit.
 
 ## Release
 
-1. A pull request sets the version in `package.json` and `garden.json`.
+1. A pull request sets the version in `package.json` and `garden.json`, there in the
+   download addresses too.
 2. Once it is merged and `master` is green, push a tag `vX.Y.Z` on it. `release.yml`
    builds the four binaries, starts each on a machine of its own kind, and publishes
    them only if all four start.
