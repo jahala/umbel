@@ -46,6 +46,12 @@ fake under `test/fixtures/`, and record a real transcript to test against.
   which ends the worker. Answering the dialog is the only defence.
 - **Swallowed Enter.** At 700 characters, 3 of 10 sends lost the submitting Enter
   right after launch, and none did with a 750 ms pause (#121).
+- **A notice over the first prompt.** claude can open news of its own as a prompt goes
+  in ("Autocompact now defaults to 400k tokens"), and holds the prompt until it closes.
+  All of them end with `Sends when this closes: …` and `esc to close`. `send` presses
+  Escape, which chooses nothing. Enter would change the person's settings (#206).
+  Recorded from 2.1.358, which shows each notice only a few times. Its answer to Escape
+  is taken from its own words, not yet seen.
 - **`stop_reason` proves little.** claude copies the whole message's `stop_reason`
   and usage onto the entry of every block. A turn has ended when its last assistant
   entry is text, from a message that did not stop for a tool, with no user entry

@@ -1,0 +1,11 @@
+────────────────────────────────────────────────────────────────────────────────
+  Autocompact now defaults to 400k tokens
+  Auto will now compact near 400k tokens instead of 1M. Quality should stay
+  the same for most tasks at lower usage and cost, especially on long
+  sessions. You can change your model's compaction threshold at any time with
+  /autocompact.
+  ❯ Apply (all models)
+    Apply (Haiku 5.5 only)
+    Keep 1M
+  Sends when this closes: Answer with the single word: ready
+  enter to confirm · esc to close
