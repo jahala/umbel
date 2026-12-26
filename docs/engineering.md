@@ -11,6 +11,7 @@ nothing holds says so.
 | Core and operations start no process, open no file and no socket | `test/unit/layers.test.ts` |
 | Every tmux call goes through `adapters/tmux.ts`, with a time limit | `test/unit/no-bare-tmux.test.ts` |
 | Strict types, no `any`, no unused names | `bun run typecheck`, `bun run lint` |
+| The shell scripts hold up under shellcheck | `bun run lint:shell` |
 | A verb's fields are written once, for the CLI and MCP | `test/unit/verbs.test.ts`, `verb-help.test.ts` |
 | Documented examples, flags and variables exist | `workflow-docs`, `env-docs`, `opencode-config-doc` and `verb-help` tests |
 | Wait reasons and exit codes match the contract with plotplot | `test/unit/runner-contract.test.ts` |

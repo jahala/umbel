@@ -132,7 +132,7 @@ async function tmux(
 // here: the worker is not there. A socket that refuses umbel does not mean that,
 // and a prune that took it so would delete the records of live workers.
 const NO_TARGET_RE =
-  /can't find session|can't find window|no current (?:session|target)|session not found|no server running|error connecting to .*\((?:No such file or directory|Connection refused)\)/i;
+  /can't find session|can't find window|no current (?:session|target)|session not found|no server running|error connecting to .*\((?:No such file or directory|Connection refused|File name too long)\)/i;
 
 const isNoTarget = (err: unknown): boolean =>
   err instanceof TmuxError && NO_TARGET_RE.test(err.stderr);
@@ -327,8 +327,12 @@ export async function killSession(name: string, env: Env = {}): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// sendText — auto-routes based on content
+// sendText: a prompt, then the Enter that submits it
 // ---------------------------------------------------------------------------
+//
+// The text goes in by stdin to a buffer that is pasted into the pane, never as an
+// argument, which every process on the machine can read. A long or many-lined one
+// is marked as a paste, so a TUI takes it whole; a short one arrives as typing.
 
 export interface SendTextOpts {
   // Milliseconds to wait between delivering the text and the submitting Enter.
@@ -344,16 +348,10 @@ export async function sendText(
   env: Env = {},
 ): Promise<void> {
   const paneTarget = target(name);
-  const useBuffer = text.includes('\n') || text.length > 1000;
-
-  if (useBuffer) {
-    const bufName = `umbel-buf-${randomBytes(6).toString('hex')}`;
-    await tmux(['load-buffer', '-b', bufName, '-'], env, text);
-    // Paste buffer (bracketed paste, delete after)
-    await tmux(['paste-buffer', '-p', '-d', '-b', bufName, '-t', paneTarget], env);
-  } else {
-    await tmux(['send-keys', '-t', paneTarget, '-l', '--', literal(text)], env);
-  }
+  const bracketed = text.includes('\n') || text.length > 1000 ? ['-p'] : [];
+  const buffer = `umbel-buf-${randomBytes(6).toString('hex')}`;
+  await tmux(['load-buffer', '-b', buffer, '-'], env, text);
+  await tmux(['paste-buffer', ...bracketed, '-d', '-b', buffer, '-t', paneTarget], env);
   // Let the TUI ingest the text before the submitting Enter (see SendTextOpts).
   const delay = opts?.submitDelayMs ?? 0;
   if (delay > 0) {

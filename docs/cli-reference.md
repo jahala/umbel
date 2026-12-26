@@ -182,7 +182,9 @@ umbel send [--json] <name> <prompt>
 |------|---------|-------------|
 | `--json` | off | Emit `{"sinceMtime": N}` to stdout: the mtime of `events/stop`, in milliseconds since the epoch, read immediately before the keys were sent. Pass this value to `umbel wait --since N` to tie the wait to this very prompt when send and wait run in separate processes. **`0` is a valid value, not a failure:** `events/stop` does not exist until a worker's first turn ends, so a send to a fresh worker reports 0, meaning "any stop is newer than this baseline". A conductor that spawns a worker per node and sends one prompt will therefore see 0 every time, correctly. After a turn has ended, the next send reports that stop's mtime, a positive number. |
 
-Multi-line prompts are handled automatically via `tmux load-buffer` + `paste-buffer` (see `src/adapters/tmux.ts`).
+The text reaches the worker through a tmux buffer, never on a command line. A prompt of several lines or over 1000 characters is pasted, and a shorter one arrives as typing.
+
+Two sends to one worker take turns. The second waits up to 30 s for the first to finish, then exits 2.
 
 `send` returns once the worker has taken the prompt. After the submitting Enter it re-reads the pane. For a provider that shows pending input (codex: `[Pasted Content N chars]` in its input box), while that input is still pending after a short grace, `send` presses Enter again, at most three times. If the input is still pending after that, `send` exits 1 with a message naming the session and the pending input line, and types nothing more. The worker is left alive: inspect it with `umbel capture`, then retry or kill it.
 
@@ -335,7 +337,7 @@ Each entry adds `state`, `needsInput`, `needsInputReason` (`permission` \| `idle
 
 `awaitingProviderSince` (claude) is the timestamp of a model request the worker has sent and not yet answered. A slow model leaves the pane, the event log and the transcript still, so this field tells a worker waiting on the provider from one that is wedged. It clears when the answer lands. Absent when nothing is in flight, for a dead worker, and for providers whose transcript cannot say.
 
-`runningCommands` lists `{pid, command}` for each command the worker's CLI still has running in its pane, empty when none. `command` is the executable's name without its arguments, which can carry a token. A worker that started a long command in the background and ended its turn reports it here, so a caller knows the worktree may still be changing. Only commands the CLI started through a shell count; its own infrastructure, such as MCP servers, does not. One `ps` call is made per status, shared by every entry in the listing.
+`runningCommands` lists `{pid, command}` for each command the worker's CLI still has running in its pane, empty when none, and absent when the process list could not be read. `command` is the executable's name without its arguments, which can carry a token. A worker that started a long command in the background and ended its turn reports it here, so a caller knows the worktree may still be changing. Only commands the CLI started through a shell count; its own infrastructure, such as MCP servers, does not. One `ps` call is made per status, shared by every entry in the listing.
 
 `workspace` says what the worker has done to its cwd. `spawn` records the cwd's HEAD in `meta.json` as `baseHead`, `null` outside git and in a repository with no commit yet. Each status reads the tree against it: `branch` (`null` when HEAD is detached), `head`, `baseHead`, `commits` (`{hash, subject}`, newest first), `changedFiles` and `untrackedFiles` at this moment, and `diffStat` (`files`, `insertions`, `deletions`) for the tracked work since the base, committed work included. `workspace` is `null` outside a git repository, and an unreadable tree answers `null` too, so one bad repository never fails a listing. The table shows the one-line summary: branch, commits since spawn, changed and untracked counts, and insertions/deletions. Object ids are full, not abbreviated, in both faces.
 
@@ -407,6 +409,8 @@ umbel kill --prefix PREFIX [--repo PATH] [--purge] [--dry-run] [--json]
 **Names and selectors**
 
 Name the sessions, or select live sessions with `--prefix` and/or `--repo`. The two forms cannot be mixed. A session must match every selector given, so `--prefix pl- --repo ~/src/umbel` kills only that repository's `pl-` sessions. A selector reads the same live listing `umbel ls` prints; with no match it kills nothing and says so. A name kills exactly that session, whether it is alive or already a tombstone.
+
+The commands the worker left running end with it, and so does a `spawn` of that name that is still starting. A program that detached itself from the worker, such as a daemon, is not found and runs on.
 
 There is no `--all`: killing every session on a machine is the accident `--prefix` guards against; a fleet cleanup says which fleet.
 
@@ -775,9 +779,10 @@ Everything after `--command` is the host's command, kept as given; its own flags
 
 What differs on a host:
 
-- `wait` runs as rounds of at most 50 s on the host, each carrying the caller's `--since`, until the caller's `--timeout`. A round with `--idle-timeout` runs for the idle timeout plus 10 s, so the idle net can settle. A round the host drops costs one round; three in a row end the wait with exit 69. A prompt that appears between two rounds still settles `input`.
+- `wait` runs as rounds of at most 50 s on the host, each carrying the caller's `--since`, until the caller's `--timeout`. A round with `--idle-timeout` runs for the idle timeout plus 10 s, so the idle net can settle. A round the host drops costs one round; three in a row end the wait with exit 69. A prompt that appears between two rounds still settles `input`. When the answer that carried it was lost, `message` says to read it with `umbel capture`.
 - `--env KEY` passes the name. The host command inherits umbel's environment, so the host resolves `KEY` from there, as a local spawn does; a transport that does not carry the environment leaves the host to its own. `--env KEY=VALUE` is refused for a host.
 - `--cwd` is a path on the host.
+- A `spawn` whose answer is lost exits 69 and names the session. The worker may be running, and `status` and `kill` reach it by that name.
 - `attach` is refused. `kill` and `prune` selectors (`--prefix`, `--repo`) act on local sessions only. A plain `prune` also sweeps the dead sessions this state root spawned on each host, and their records; a record whose host no longer knows the session is removed too. A host that does not answer keeps its sessions, is named on stderr, and the exit code is 69.
 - The host's binary override (`UMBEL_CLAUDE_BIN`) is read from the environment the host command inherits.
 
@@ -879,12 +884,14 @@ Never write the key itself into an `--env` value; see [Worker environment](#work
 
 | Variable | Description |
 |----------|-------------|
-| `UMBEL_STATE` | Override the default state directory (`~/.umbel/`). All session metadata, hook event files, hosts, and workflow run state are stored here. Useful in CI or for isolated test environments. Also determines the tmux socket, so two state roots get two independent sets of workers. A host's command does not inherit it; the host names its own. |
+| `UMBEL_STATE` | Override the default state directory (`~/.umbel/`). All session metadata, hook event files, hosts, and workflow run state are stored here. Useful in CI or for isolated test environments. Also determines the tmux socket, so two state roots get two independent sets of workers. Links, `..` and a closing slash in the path make no difference. A host's command does not inherit it; the host names its own. |
 | `UMBEL_TMUX_SOCKET` | Override the tmux socket name, which is otherwise derived from the state root. Set it to the same value in two places to deliberately share one set of workers between them. |
 | `UMBEL_SESSION_ID` | Set by umbel in every worker's environment to the worker's session name. The hook scripts and the opencode plugin read it to find the session's events directory. A CLI the worker starts inherits it; do not set it yourself. |
 | `UMBEL_CLAUDE_BIN` | Override the binary umbel launches for **any** provider, `spawn`, `run` and `-p` alike. The name is historical, from when claude was the only provider. Used by the test suite to inject `test/fixtures/fake-*.sh`. Not intended for production use. |
 
 A test compares this table with the `UMBEL_*` names `src/` reads, both ways, so a variable nothing reads and a read variable nothing documents both fail it.
+
+**`TMUX_TMPDIR`** is tmux's own: the folder its sockets are in. Give every umbel that shares a state root the same one. With another, the workers are on a server that umbel does not see, and read as dead.
 
 **Note on OpenCode config:** umbel installs its plugin in opencode's own plugin directory, `$XDG_CONFIG_HOME/opencode/plugin/opencode-stop.ts` (default `~/.config/opencode/plugin/`), where opencode loads it at launch. One copy serves every umbel state root, and it does nothing outside an umbel worker. umbel never reads or writes the user's `opencode.jsonc`.
 

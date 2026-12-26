@@ -4,7 +4,7 @@ import { type RefusedTurn, refusedTurn } from './refused-turn.ts';
 // Classify a worker's latest needs-input notification.
 //
 // events/notification is an append-only JSONL file (one line per Notification /
-// PermissionRequest hook fire — see NOTIFY_HOOK_SCRIPT and the opencode plugin).
+// PermissionRequest hook fire — see adapters/hooks/notify.sh and the opencode plugin).
 // The LATEST line is the current state. This pure function maps it to a reason
 // the orchestrator can branch on, so `needsInput:true` is no longer ambiguous
 // between "blocked on a permission prompt" and "done and idling".

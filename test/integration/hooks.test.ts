@@ -2,12 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, stat, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  BIND_HOOK_SCRIPT,
-  ensureGlobalHooks,
-  NOTIFY_HOOK_SCRIPT,
-  STOP_HOOK_SCRIPT,
-} from '../../src/adapters/hooks.ts';
+import { ensureGlobalHooks } from '../../src/adapters/hooks/install.ts';
 import { claudeSettings } from '../../src/core/providers/claude-settings.ts';
 import { HOOKS, launchOptions } from '../support/launch.ts';
 
@@ -74,23 +69,6 @@ describe('claudeSettings', () => {
   });
 });
 
-describe('STOP_HOOK_SCRIPT', () => {
-  test('is a string starting with shebang', () => {
-    expect(typeof STOP_HOOK_SCRIPT).toBe('string');
-    expect(STOP_HOOK_SCRIPT.startsWith('#!/usr/bin/env bash')).toBe(true);
-  });
-
-  test('references UMBEL_STATE and UMBEL_SESSION_ID env vars', () => {
-    expect(STOP_HOOK_SCRIPT).toContain('UMBEL_STATE');
-    expect(STOP_HOOK_SCRIPT).toContain('UMBEL_SESSION_ID');
-  });
-
-  test('touches events/stop and appends to events/log', () => {
-    expect(STOP_HOOK_SCRIPT).toContain('events/stop');
-    expect(STOP_HOOK_SCRIPT).toContain('events/log');
-  });
-});
-
 describe('ensureGlobalHooks', () => {
   test('creates stop.sh at expected path', async () => {
     const env = await setup();
@@ -144,18 +122,6 @@ describe('ensureGlobalHooks', () => {
     expect(logContent.trim().length).toBeGreaterThan(0);
     const ts = logContent.trim().split('\n')[0];
     expect(ts).toMatch(/^\d+ stop$/);
-  });
-});
-
-describe('NOTIFY_HOOK_SCRIPT', () => {
-  test('is a string starting with shebang', () => {
-    expect(typeof NOTIFY_HOOK_SCRIPT).toBe('string');
-    expect(NOTIFY_HOOK_SCRIPT.startsWith('#!/usr/bin/env bash')).toBe(true);
-  });
-
-  test('writes the message to events/notification', () => {
-    expect(NOTIFY_HOOK_SCRIPT).toContain('events/notification');
-    expect(NOTIFY_HOOK_SCRIPT).toContain('UMBEL_SESSION_ID');
   });
 });
 
@@ -287,12 +253,7 @@ const stopPayload = (sessionId: string, transcript: string): object => ({
   hook_event_name: 'Stop',
 });
 
-describe('BIND_HOOK_SCRIPT and identity', () => {
-  test('is a string starting with shebang and names the binding file', () => {
-    expect(BIND_HOOK_SCRIPT.startsWith('#!/usr/bin/env bash')).toBe(true);
-    expect(BIND_HOOK_SCRIPT).toContain('events/worker-session');
-  });
-
+describe('bind.sh and identity', () => {
   test('claudeSettings registers SessionStart with the bind script', () => {
     const bind = '/home/user/.umbel/hooks/bind.sh';
     const json = claudeSettings(launchOptions({ hooks: { ...HOOKS, bindScriptPath: bind } }));

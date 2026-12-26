@@ -59,7 +59,7 @@ Where to look:
 | When is a wait over? | `operations/wait.ts`, with `wait-input`, `wait-idle` and `wait-death` |
 | Which exit code? | `core/wait-reasons.ts` for waits, `core/errors.ts` for the rest |
 | What does a provider have to answer? | `core/providers/types.ts` |
-| What do the hooks write? | `adapters/hooks.ts` for the scripts, `adapters/fs-state.ts` for the files |
+| What do the hooks write? | the scripts in `adapters/hooks/`, `adapters/fs-state.ts` for the files |
 
 ## State on disk
 
@@ -81,7 +81,8 @@ sessions/<name>/
     dead                 what umbel saw when it found or made the worker dead
     quota                claude's status line payload
     log                  one line per event, which `umbel logs` prints
-spawning/<name>          the pid of a spawn in progress
+spawning/<name>          held by a spawn while it starts the worker
+sending/<name>           held by a send while it types
 hooks/                   the scripts every worker's CLI calls
 codex-home/              the CODEX_HOME all codex workers share
 gemini/                  the settings file that gives every gemini worker its hooks
@@ -106,6 +107,15 @@ codex's transcripts go only by `prune --transcripts --older-than`, since they ho
 whole conversations, and codex's own `delete` does it. The rest of `codex-home/`
 (databases, caches, generated images) is codex's to manage.
 
+**One spelling.** The state root is resolved to its real path before anything uses it,
+since the tmux server's name comes from it. A second spelling of the same folder
+would look for the workers on a server that has none.
+
+**Claims.** umbel processes share no lock, so what only one may do to a worker at a
+time is held by a file that names the process (`adapters/claims.ts`). It is free again
+when that process is gone or ten minutes have passed, because process ids are used
+again. A holder can lose its claim, and asks before each step that matters.
+
 ## A worker's life
 
 **Spawn** refuses whatever it can before it creates anything: a bad name, an option
@@ -116,9 +126,10 @@ before the worker exists, so a spawn that is killed halfway leaves a worker that
 `ls` shows as `starting` and `kill` can end (#205). The worker starts inside
 `hooks/launch.sh`. Spawn then watches the screen and answers the CLI's startup
 dialogs until the main screen is up. A CLI that opens on its sign-in screen is
-refused. A start that fails takes back everything it made.
+refused. A start that fails takes back everything it made, but keeps the record of a
+worker it could not end.
 
-**Send** types the prompt and returns once the worker has taken it. For a CLI whose
+**Send** holds a claim on the worker, so a second send waits for its turn. It types the prompt and returns once the worker has taken it. For a CLI whose
 hook reports a turn starting, that report is the proof. Otherwise send checks that
 the input box let go of the text, and presses Enter again a few times when it did
 not. When the worker is showing a dialog of numbered options, the answer must be
@@ -142,8 +153,11 @@ The same table is pinned as a contract with jahala/plotplot in
 
 **Read** returns the turn's final message, `actions` what the worker did, and `diff`
 what changed between turns. **Kill** ends the worker, and
-returns once its processes are gone: tmux hangs up on them, and what is left of the
-worker's process group is asked to end, then made to.
+returns once its processes are gone: tmux hangs up on them, and what is left is asked
+to end, then made to. That covers the worker's process group and those of the commands
+below it, since a CLI gives a background command a group of its own. A program that
+detached itself from the worker is not found. A kill also takes the claim of a spawn
+that is still at work, and that spawn then stops.
 
 ## The mechanisms that make it reliable
 
@@ -154,12 +168,15 @@ the evidence.
 default socket, and one stray `kill-server` there takes a whole fleet with it.
 `adapters/tmux.ts` derives a socket from the state root and passes `-L` on every
 call, and every call has a time limit. `test/unit/no-bare-tmux.test.ts` refuses a
-tmux call anywhere else.
+tmux call anywhere else. Only a missing server means that a worker is gone. A server
+that refuses umbel, or does not answer, is an error, or a prune would take the records
+of live workers.
 
 **A worker's environment never travels on a command line** (#93,
 [worker-env-93.md](worker-env-93.md)). `ps` shows arguments to every process of the
 user. Spawn loads the environment into a tmux buffer from stdin, and `launch.sh`
-reads the buffer, deletes it and clears what the pane inherited. A worker inherits
+reads the buffer, deletes it and clears what the pane inherited. A prompt goes the
+same way: stdin, a buffer, the pane. A worker inherits
 only the allowlist in `core/worker-env.ts` and the variables its provider names one
 by one. A whole prefix such as `CLAUDE_*` would also carry the markers that make a
 claude believe it is another claude's child.
@@ -183,7 +200,13 @@ in `runningCommands`.
 
 **A worker that needs a person says so.** The notification hook adds a line to
 `events/notification`, and wait settles `input`. umbel remembers which notification
-it has reported, so a prompt raised before the wait began is still reported, once.
+it has reported, so a prompt raised before the wait began is still reported, once. It
+counts as reported when the wait hands it over. A wait that was called off in the same
+moment leaves it for the next one.
+
+**A wait is about one worker, and not about a name.** The session's `createdAt` tells
+the worker it began with from the next one of that name. When the record is another's,
+or gone, the wait ends `dead` and writes nothing.
 
 **Silence is judged from every source** (#117). `--idle-timeout` settles only when
 the pane, the events and the transcript, with claude's subagents, have all been
@@ -199,6 +222,9 @@ runs another umbel, such as
 `docker exec box umbel`. `operations/remote.ts` holds every verb
 with the local verb's signature and result, and runs each as one bounded
 `<prefix> <verb> … --json`. An error on the host comes back as the same error class.
+The record of a session on a host is written before the host is asked for the worker,
+because an answer can be lost after the work was done. A wait that lost an answer asks
+the host for the worker's open question before it waits again.
 A face asks `verbsFor(name)` or `spawnOn(host)` and never branches on where the
 worker is. Nothing below `operations/` knows about hosts.
 

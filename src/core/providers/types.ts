@@ -124,7 +124,7 @@ export interface LaunchOptions {
   clean?: boolean;
 }
 
-// Absolute paths of the scripts umbel installs (adapters/hooks.ts).
+// Absolute paths of the scripts umbel installs (adapters/hooks/).
 export interface HookScripts {
   stopScriptPath: string;
   notifyScriptPath: string;

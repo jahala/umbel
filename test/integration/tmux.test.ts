@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -96,6 +96,32 @@ describe('sendText + capturePane', () => {
       for (let i = 0; i < 100 && (await echoed()) < 2; i++) await Bun.sleep(50);
       expect(`${text} x${await echoed()}`).toBe(`${text} x2`);
     }
+  });
+
+  // Every process on the machine can read another's command line.
+  test('no text is on a command line, however short', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'umbel-tmux-argv-'));
+    const path = process.env.PATH ?? '';
+    const shim = join(dir, 'tmux');
+    await writeFile(
+      shim,
+      `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${dir}/argv"\nPATH="${path}" exec tmux "$@"\n`,
+    );
+    await chmod(shim, 0o755);
+    process.env.PATH = `${dir}:${path}`;
+    try {
+      await sendText(sessionForSend, `: my-secret-${RUN_ID}`);
+    } finally {
+      process.env.PATH = path;
+    }
+    const argv = await readFile(join(dir, 'argv'), 'utf8');
+    await rm(dir, { recursive: true, force: true });
+    expect(argv).toContain('Enter');
+    expect(argv).not.toContain('my-secret');
+    for (let i = 0; i < 100 && !(await capturePane(sessionForSend)).includes('my-secret'); i++) {
+      await Bun.sleep(50);
+    }
+    expect(await capturePane(sessionForSend)).toContain(`my-secret-${RUN_ID}`);
   });
 
   test('a worker argument ending in ; stays one argument', async () => {
