@@ -288,7 +288,7 @@ umbel wait reviewer --until pattern --pattern "All tests passed"
 
 ### status
 
-Show the status table for one session, or every live session. Columns: NAME, HOST (`local`, or the host the session runs on), STATUS (`busy`/`idle`/`input`/`alive`, or `dead`), RUNNING (commands the worker still has running), REPO (the repository's folder name, `—` when none), WORKSPACE (the worker's branch and what it has done since spawn, one line), MODEL (the spawn's `--model`, else the model the provider reports, else `—`), CWD (truncated to 30 chars), CREATED, LAST activity. CREATED and LAST print local time with the zone's offset, for example `2026-10-22 18:31:09 +0200`; `--json` keeps epoch milliseconds.
+Show the status table for one session, or every live session. Columns: NAME, HOST (`local`, or the host the session runs on), STATUS (`starting`/`busy`/`idle`/`input`/`alive`, or `dead`), RUNNING (commands the worker still has running), REPO (the repository's folder name, `—` when none), WORKSPACE (the worker's branch and what it has done since spawn, one line), MODEL (the spawn's `--model`, else the model the provider reports, else `—`), CWD (truncated to 30 chars), CREATED, LAST activity. CREATED and LAST print local time with the zone's offset, for example `2026-10-22 18:31:09 +0200`; `--json` keeps epoch milliseconds.
 
 ```
 umbel status [name] [--all] [--repo PATH] [--json]
@@ -312,7 +312,7 @@ A listing holds the local sessions, then the sessions on each host that this sta
 
 Each entry adds `state`, `needsInput`, `needsInputReason` (`permission` \| `idle` \| `question`), and `pendingTool` to the persisted session fields.
 
-`state` is one word for what the worker is doing. `busy` means a turn is open: the newer of the worker's turn-start and `events/sent` (written by every `send` that opens a turn) is newer than its newest stop. `idle` means no turn is open, including a worker whose only notification is the done-and-idle prompt (`needsInputReason: idle`). `input` means it is waiting on a person: a permission prompt or a question. `dead` means it is gone. A worker umbel has sent no prompt to, on a provider that signals no turn start (codex, gemini, agy), answers `alive`, since busy and idle cannot be told apart yet. The same word drives the table's STATUS column.
+`state` is one word for what the worker is doing. `starting` means its `spawn` has not finished. One that stays so was interrupted: the worker may be running with nobody watching it, `send` refuses it, and `umbel kill` ends it. `busy` means a turn is open: the newer of the worker's turn-start and `events/sent` (written by every `send` that opens a turn) is newer than its newest stop. `idle` means no turn is open, including a worker whose only notification is the done-and-idle prompt (`needsInputReason: idle`). `input` means it is waiting on a person: a permission prompt or a question. `dead` means it is gone. A worker umbel has sent no prompt to, on a provider that signals no turn start (codex, gemini, agy), answers `alive`, since busy and idle cannot be told apart yet. The same word drives the table's STATUS column.
 
 `reportedModel` is the model the provider reports for itself, shown in the MODEL column when the spawn named no `--model`: claude's statusline payload, else the newest turn's usage record in the transcript. It is absent when the spawn named a model, or when the provider reports none.
 

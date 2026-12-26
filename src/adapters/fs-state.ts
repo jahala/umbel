@@ -125,6 +125,26 @@ export async function readTextTail(
   return await file.slice(Math.max(0, file.size - maxBytes)).text();
 }
 
+const claimPath = (name: string, env: Env): string => join(stateDir(env), 'spawning', name);
+
+// How the start of a session stands: a spawn is still at it, or was interrupted
+// before it could finish. Undefined once a spawn has finished or taken it all back.
+export type StartState = 'running' | 'interrupted' | undefined;
+
+export async function startState(name: string, env: Env = {}): Promise<StartState> {
+  const holder = await readTextFile(claimPath(name, env));
+  if (holder === undefined) return undefined;
+  // Empty for the moment between its making and its writing.
+  return holder === '' || isRunning(Number(holder)) ? 'running' : 'interrupted';
+}
+
+// Lets go of a name whose spawn was interrupted.
+export async function dropDeadClaim(name: string, env: Env = {}): Promise<void> {
+  if ((await startState(name, env)) === 'interrupted') {
+    await rm(claimPath(name, env), { force: true });
+  }
+}
+
 // Takes a name for one spawn and answers how to let go of it, or undefined while
 // another spawn holds it. The file is created by one of them only, and holds the
 // spawn's pid so that one that was killed does not hold the name for good.
@@ -132,7 +152,7 @@ export async function claimName(
   name: string,
   env: Env = {},
 ): Promise<(() => Promise<void>) | undefined> {
-  const path = join(stateDir(env), 'spawning', name);
+  const path = claimPath(name, env);
   const take = (): Promise<boolean> =>
     writeFile(path, `${process.pid}`, { flag: 'wx' }).then(
       () => true,
@@ -144,8 +164,7 @@ export async function claimName(
   await mkdir(join(stateDir(env), 'spawning'), { recursive: true });
   let taken = await take();
   if (!taken) {
-    const holder = await readTextFile(path);
-    if (holder !== undefined && (holder === '' || isRunning(Number(holder)))) return undefined;
+    if ((await startState(name, env)) === 'running') return undefined;
     await rm(path, { force: true });
     taken = await take();
   }

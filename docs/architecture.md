@@ -102,7 +102,9 @@ whole conversations, and codex's own `delete` does it. The rest of `codex-home/`
 **Spawn** refuses whatever it can before it creates anything: a bad name, an option
 the provider would ignore, a missing directory, a model the CLI does not list. It
 claims the name in `spawning/` so that two spawns cannot take each other's worker
-down, and refuses a name whose worker is running. The worker starts inside
+down, and refuses a name whose worker is running. It writes the session's record
+before the worker exists, so a spawn that is killed halfway leaves a worker that
+`ls` shows as `starting` and `kill` can end (#205). The worker starts inside
 `hooks/launch.sh`. Spawn then watches the screen and answers the CLI's startup
 dialogs until the main screen is up. A CLI that opens on its sign-in screen is
 refused. A start that fails takes back everything it made.

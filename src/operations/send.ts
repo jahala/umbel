@@ -30,6 +30,12 @@ export async function send(opts: SendOpts): Promise<SendResult> {
   const meta = await d.fs.readMeta(name, env);
   const provider = getProvider(meta.provider);
   await assertAlive(d, name, env);
+  // Typed now, a prompt could answer a startup dialog or be lost.
+  if ((await d.fs.startState(name, env)) !== undefined) {
+    throw new UmbelUsageError(
+      `${name} has not finished starting. If its spawn was interrupted, end it with umbel kill ${name} and spawn it again.`,
+    );
+  }
 
   // Read before typing, so only this prompt's turn can advance them.
   const marks = await readTurnMarks(name, d, env);

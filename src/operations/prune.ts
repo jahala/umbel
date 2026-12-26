@@ -114,6 +114,8 @@ export async function prune(opts: PruneOpts): Promise<PruneResult> {
       kept.push(name);
       continue;
     }
+    // A spawn writes the record before it starts the worker.
+    if ((await d.fs.startState(name, env)) === 'running') continue;
     if (!dryRun) {
       // The name may have a new worker since the listing.
       if (isLive(await d.tmux.paneState(name, env))) continue;

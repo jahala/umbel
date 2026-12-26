@@ -23,11 +23,12 @@ import { readTurnMarks } from './turn-marks.ts';
 // What a worker is doing, in one word, for the table's STATUS column and the
 // same field in JSON (umbel#71). `alive` is the honest answer when the provider
 // offers no signal that says a turn began, so busy and idle are never guessed.
-type WorkerState = 'busy' | 'idle' | 'input' | 'dead' | 'alive';
+export const WORKER_STATES = ['starting', 'busy', 'idle', 'input', 'dead', 'alive'] as const;
+type WorkerState = (typeof WORKER_STATES)[number];
 
 export interface StatusEntry extends Session {
   alive: boolean;
-  // busy: a turn is open (its start is newer than the last stop); idle: no turn
+  // starting: its spawn has not finished, or was interrupted. busy: a turn is open (its start is newer than the last stop); idle: no turn
   // is open; input: the worker is waiting on a person; dead: gone. alive: no
   // turn-start signal, so only liveness can be told.
   state: WorkerState;
@@ -109,8 +110,9 @@ async function describe(
   // Alive is the pane, not the session: remain-on-exit keeps a dead worker's
   // session standing.
   const alive = pane.exists && !pane.dead;
-  const [marks, asked, statusline, transcript, logAt, workspace, dead, commands] =
+  const [starting, marks, asked, statusline, transcript, logAt, workspace, dead, commands] =
     await Promise.all([
+      d.fs.startState(name, env),
       readTurnMarks(name, d, env),
       d.fs.readEvent(name, 'notification', env),
       d.fs.readEvent(name, 'quota', env),
@@ -133,10 +135,13 @@ async function describe(
     ...session,
     alive,
     // A turn that failed has ended, whether or not its CLI fired a stop for it.
-    state: workerState(alive, needsInputReason, session, {
-      ...marks,
-      stop: Math.max(marks.stop, worked.failedAt ?? 0),
-    }),
+    state:
+      alive && starting !== undefined
+        ? 'starting'
+        : workerState(alive, needsInputReason, session, {
+            ...marks,
+            stop: Math.max(marks.stop, worked.failedAt ?? 0),
+          }),
     lastActivityAt: lastActivityAt > 0 ? lastActivityAt : undefined,
     reportedModel:
       session.model === undefined ? (parseStatuslineModel(statusline) ?? worked.model) : undefined,

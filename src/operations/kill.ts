@@ -41,6 +41,7 @@ export async function kill(opts: KillOpts): Promise<void> {
   if (meta !== undefined) await recordDeath(d, opts.name, env);
 
   await d.tmux.killSession(opts.name, env);
+  await d.fs.dropDeadClaim(opts.name, env);
 
   // The worker has gone, and its wrapper has written the last record there is.
   if (opts.purge === true) await d.fs.rmSession(opts.name, env);
