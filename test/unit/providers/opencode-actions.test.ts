@@ -7,7 +7,7 @@ import { OpenCodeProvider } from '../../../src/core/providers/opencode.ts';
 // Helpers — synthetic opencode export JSON (as produced by `opencode export`)
 // ---------------------------------------------------------------------------
 //
-// Real export shape (§4 of docs/research/opencode-surface.md):
+// The shape `opencode export` prints:
 //   { info: {...}, messages: [{ info: { role }, parts: [{ type, text? }] }] }
 //
 // Part types observed: step-start, reasoning, text, step-finish, tool.

@@ -5,7 +5,7 @@ This applies to all three vendors umbel supports. The pricing-model split is the
 | Vendor | Subscription product | API product |
 |---|---|---|
 | Anthropic | Claude Pro / Max / Team | `claude -p` / Anthropic SDK |
-| OpenAI | ChatGPT Plus / Pro / Team / Enterprise | `codex -p` / OpenAI API |
+| OpenAI | ChatGPT Plus / Pro / Team / Enterprise | `codex exec` / OpenAI API |
 | Google | Google AI Pro / Ultra | `gemini -p` / Gemini API |
 
 ## The mismatch

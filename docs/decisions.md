@@ -17,7 +17,7 @@ interfaces. Everything umbel hands back as an answer comes from the transcript.
 ## D-3 · codex workers share one CODEX_HOME that umbel manages (13 June 2026)
 
 codex ignores project hooks inside a linked worktree, which is where most workers
-run. Evidence: [codex-worktree-hooks.md](codex-worktree-hooks.md).
+run. Evidence: [codex-worktree-hooks.md](evidence/codex-worktree-hooks.md).
 
 ## D-4 · Every state root has its own tmux server (20 August 2026)
 
@@ -30,7 +30,7 @@ pleach decides by them. A new reason lands in the contract first (#84).
 ## D-6 · A worker inherits a named list of variables, through a tmux buffer (18 September 2026)
 
 Keys were readable in the process list. Evidence:
-[worker-env-93.md](worker-env-93.md).
+[worker-env-93.md](evidence/worker-env-93.md).
 
 ## D-7 · agy runs in its streaming mode (24 September 2026)
 

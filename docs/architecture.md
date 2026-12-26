@@ -173,7 +173,7 @@ that refuses umbel, or does not answer, is an error, or a prune would take the r
 of live workers.
 
 **A worker's environment never travels on a command line** (#93,
-[worker-env-93.md](worker-env-93.md)). `ps` shows arguments to every process of the
+[worker-env-93.md](evidence/worker-env-93.md)). `ps` shows arguments to every process of the
 user. Spawn loads the environment into a tmux buffer from stdin, and `launch.sh`
 reads the buffer, deletes it and clears what the pane inherited. A prompt goes the
 same way: stdin, a buffer, the pane. A worker inherits

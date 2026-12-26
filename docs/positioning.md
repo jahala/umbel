@@ -75,9 +75,8 @@ it valid:
    external worker API, that becomes a new adapter and umbel gets *easier*. Identity
    anchored to "the tmux subscription thing" dies on the next release; anchored to "the
    neutral worker contract" it rides the change.
-2. **Run real-binary smoke on a schedule** to catch provider drift early — the fake-binary
-   suite tests umbel's *model*, not the provider's *current* behavior. Evals double as the
-   drift detector: a model/harness change shows up as eval regressions.
+2. **Run the smoke suite on the real CLIs when one's version moves.** The fakes test
+   umbel's *model* of a provider and not its *current* behavior.
 
 ## Design filter — apply to every proposed feature
 
@@ -105,13 +104,14 @@ workstream: evals / observability / traces / guardrails / HITL):
 
 - **Typed returns** (`--schema`) — validate + retry until the worker's output fits a shape.
 - **Accept / eval gates** (`--accept "<cmd>"`) — a result isn't done until an objective
-  check passes; bounded retry with feedback, then escalate.
+  check passes. Trying again stays the caller's.
 - **`umbel trace` / replay** — surface the run record already on disk.
 - **Per-worker telemetry** — tokens, context-%, and a *compaction* flag (trust signal).
 - **`umbel keys` / interrupt** — raw key sending (Esc/C-c/menus); already implemented
   internally (`sendKeys`), just not exposed.
-- **Self-healing resume** — auto-restart-and-`--resume` a dead worker, built on the
-  liveness detection now shipped.
+
+These are a direction and not planned work. One is planned once it has a page in
+`docs/tend/`.
 
 The spine these hang on: an explicit `InvokeSpec` / `Verdict` zod contract — the single
 source of truth the CLI, MCP, and YAML all project from.
