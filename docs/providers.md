@@ -62,6 +62,11 @@ fake under `test/fixtures/`, and record a real transcript to test against.
   the CLI's own line, with its reset time, in `message` (#75).
 - **A refused turn** (`API Error: 402 …`) fires no stop, only a notification. The
   error line goes in `message` the same way (#129).
+- **Not signed in.** With `HOME` but no credentials claude opens on its first-run
+  setup, and spawn refuses it. With an account it cannot reach, as on macOS without
+  `USER`, it opens as usual and refuses the first prompt. The refusal is an assistant
+  entry with `isApiErrorMessage` and `error: "authentication_failed"`, 0.1 s after the
+  prompt; the idle notification follows a minute later and says nothing of it (#204).
 - **Other endpoints** (DeepSeek, OpenRouter, a local proxy) are an environment
   setting, not a provider: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and
   `ANTHROPIC_MODEL`. An inherited `ANTHROPIC_API_KEY` is dropped when a token is

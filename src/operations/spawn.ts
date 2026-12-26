@@ -159,13 +159,28 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
     await d.fs.rmSession(name, env).catch(() => undefined);
   };
 
-  const createdAt = Date.now();
+  const session = SessionSchema.parse({
+    name,
+    cwd,
+    model: opts.model,
+    provider: provider.name,
+    anonymous: opts.anonymous ?? opts.name === undefined,
+    createdAt: Date.now(),
+    repo,
+    baseHead,
+    baseUrl: workerEnv.ANTHROPIC_BASE_URL ?? null,
+    scratch,
+    turnStartEvent: provider.turnStartEvent,
+  });
   await refuseRunning(d, name, env);
 
   const startWorker = async (): Promise<void> => {
     // The remains of an earlier worker of this name, or of the try before.
     await d.tmux.killSession(name, env);
     await d.fs.createSession(name, env);
+    // Before the worker: a spawn that is killed from here on leaves one that
+    // `ls` shows and `kill` finds (umbel#205).
+    await d.fs.writeMeta(name, session, env);
     if (transcript !== undefined) await d.fs.recordTranscriptPath(name, transcript, env);
     if (confined !== undefined) await d.confine.install(sessionDir, confined);
     await d.launchFiles.write(launch.files);
@@ -188,21 +203,6 @@ async function start(name: string, opts: SpawnOpts, d: Deps, env: Env): Promise<
 
   try {
     await retryWhileStoreBusy(provider, startWorker);
-
-    const session = SessionSchema.parse({
-      name,
-      cwd,
-      model: opts.model,
-      provider: provider.name,
-      anonymous: opts.anonymous ?? opts.name === undefined,
-      createdAt,
-      repo,
-      baseHead,
-      baseUrl: workerEnv.ANTHROPIC_BASE_URL ?? null,
-      scratch,
-      turnStartEvent: provider.turnStartEvent,
-    });
-    await d.fs.writeMeta(name, session, env);
     return { session };
   } catch (err) {
     await unwind();

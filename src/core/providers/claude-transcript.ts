@@ -1,5 +1,5 @@
 import { basename, dirname, join } from 'node:path';
-import { type Json, jsonLines, newestLines, num, obj, objects, str } from '../json.ts';
+import { type Json, jsonLines, newestLines, num, obj, objects, str, timeOf } from '../json.ts';
 import { actionTally } from './action-tally.ts';
 import type { TranscriptReader, Usage } from './types.ts';
 import { sumUsage } from './usage.ts';
@@ -120,6 +120,19 @@ export const claudeTranscript: TranscriptReader = {
       if (isAssistant(entry)) return isUnreadable(entry) || isClosingText(entry);
     }
     return false;
+  },
+
+  // 2.1.358 writes the refusal as an assistant entry of its own making.
+  signInRefusal(content) {
+    for (const entry of newestLines(content)) {
+      if (hasRole(entry, 'user')) return undefined;
+      if (!isAssistant(entry)) continue;
+      if (entry.isApiErrorMessage !== true || entry.error !== 'authentication_failed') {
+        return undefined;
+      }
+      return { message: textOf(entry), at: timeOf(entry.timestamp) };
+    }
+    return undefined;
   },
 
   // Claude writes an api-request entry as it sends a request, and the answer as

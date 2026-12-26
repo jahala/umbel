@@ -1,5 +1,6 @@
 import { inputMessage } from '../core/idle.ts';
 import { classifyNotification } from '../core/notification.ts';
+import type { AgentProvider } from '../core/providers/types.ts';
 import { matchedLine, signInCauseNote } from '../core/startup-dialogs.ts';
 import { notificationBaseline } from '../core/turn.ts';
 import { readTurnMarks } from './turn-marks.ts';
@@ -52,13 +53,20 @@ export function signInResult(worker: Worker, pane: string | undefined): WaitResu
   if (pane === undefined) return undefined;
   const line = matchedLine(pane, provider.signInMatch);
   if (line === undefined) return undefined;
+  return signedOut(provider, line, pane, provider.signInCause?.(pane));
+}
+
+export function signedOut(
+  provider: AgentProvider,
+  line: string,
+  paneSnapshot: string | undefined,
+  cause?: string,
+): WaitResult {
   return {
     stopped: false,
     reason: 'input',
     inputReason: 'sign-in',
-    message:
-      `${provider.name} is asking a person to sign in: "${line}"` +
-      signInCauseNote(provider.signInCause?.(pane)),
-    paneSnapshot: pane,
+    message: `${provider.name} is asking a person to sign in: "${line}"${signInCauseNote(cause)}`,
+    paneSnapshot,
   };
 }

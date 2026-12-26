@@ -26,6 +26,7 @@ docs/architecture.md, "A worker's life". The CLIs' own hooks answer first, and t
 - [x] (code) A worker that sits on a sign-in screen settles `input` · test/e2e/wait-sign-in.test.ts @a836a74ca2057f · by cli
 - [x] (code) A permission prompt settles `input` as it opens, says what it would do, and one answer answers one dialog · test/e2e/answer-permission.test.ts @4d4a85c711ccfe · by cli
 - [x] (code) A stop says which commands the worker left running · test/e2e/background-commands.test.ts @b8d7bd8d5f3a8e · by cli
+- [x] (code) A claude that is not signed in ends the wait in its own words, as a sign-in and never as a question · test/e2e/signed-out-worker.test.ts @a7b5461b5c8e33 · by cli
 
 ## Needs #send-and-read
 

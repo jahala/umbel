@@ -19,7 +19,7 @@ import { type ReadOpts, type ReadResult, read } from './read.ts';
 import { checkSelection } from './select.ts';
 import { type SendOpts, type SendResult, send } from './send.ts';
 import { type SpawnOpts, type SpawnResult, spawn } from './spawn.ts';
-import { type StatusEntry, type StatusOpts, status } from './status.ts';
+import { type StatusEntry, type StatusOpts, status, WORKER_STATES } from './status.ts';
 import { DEFAULT_WAIT_TIMEOUT_MS, type WaitOpts, waitFor } from './wait.ts';
 import type { WaitResult } from './wait-result.ts';
 
@@ -90,7 +90,7 @@ const StatusAnswer = z.array(
     .object({
       name: z.string(),
       alive: z.boolean(),
-      state: z.enum(['busy', 'idle', 'input', 'dead', 'alive']),
+      state: z.enum(WORKER_STATES),
       cwd: z.string(),
       runningCommands: z.array(z.unknown()),
     })

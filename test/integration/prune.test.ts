@@ -22,8 +22,11 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../../src/adapters/exec.ts';
+import { claimName, createSession, writeMeta } from '../../src/adapters/fs-state.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
+import { SessionSchema } from '../../src/core/types.ts';
 import { runCli } from '../../src/faces/cli.ts';
+import { prune } from '../../src/operations/prune.ts';
 import { send } from '../../src/operations/send.ts';
 import { spawn } from '../../src/operations/spawn.ts';
 import { waitFor } from '../../src/operations/wait.ts';
@@ -257,6 +260,28 @@ describe('prune — dead sessions go, live ones stay', () => {
 // to remove that run's and leave older dead sessions of other projects alone,
 // so a sweep takes the same names, prefix and repo a kill takes, and an
 // `--older-than` can still narrow it.
+
+describe('prune — a worker that is being started', () => {
+  // Its record is written before the worker is, so for a moment it looks dead.
+  test('is left alone while its spawn runs, and swept once it is not', async () => {
+    const env = await newState();
+    const name = nameOf(PREFIX);
+    CREATED.push(name);
+    await createSession(name, env);
+    await writeMeta(
+      name,
+      SessionSchema.parse({ name, cwd: tmpDir, anonymous: false, createdAt: Date.now() }),
+      env,
+    );
+    const release = await claimName(name, env);
+
+    expect((await prune({ env })).removed).toEqual([]);
+    expect(existsSync(join(tmpDir, 'sessions', name))).toBe(true);
+
+    await release?.();
+    expect((await prune({ env })).removed).toEqual([name]);
+  });
+});
 
 describe('prune — --prefix', () => {
   test('sweeps only the dead sessions whose name matches', async () => {

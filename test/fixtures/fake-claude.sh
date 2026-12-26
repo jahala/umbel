@@ -22,6 +22,9 @@
 #   FAKE_CLAUDE_ERROR_IDLE optional, with an error line: fire the notify hook and
 #                         wait there, as claude does when the provider refuses the
 #                         turn: no stop for it, only the idle notification
+#   FAKE_CLAUDE_REFUSED   optional, a recorded transcript entry: the turn ends the
+#                         way that one did, with the refusal in its transcript and on
+#                         the pane, and no hook at all for the minute a real one waits
 #   FAKE_CLAUDE_EXIT_AT_START optional, exit with this status before printing or
 #                         writing anything — a binary that dies during startup
 #   FAKE_CLAUDE_DIE_MS    optional, ms into a turn the worker dies: it sleeps that
@@ -293,6 +296,12 @@ write_turn() {
   printf '{"type":"human","message":{"role":"user","content":[{"type":"text","text":%s}]},"uuid":"u-%s","timestamp":"%s"}\n' \
     "$(json_str "$prompt")" \
     "$$" "$now" >> "$JSONL_FILE"
+
+  if [[ -n "${FAKE_CLAUDE_REFUSED:-}" ]]; then
+    jq -c '.timestamp = (now | strftime("%Y-%m-%dT%H:%M:%S.999Z"))' "$FAKE_CLAUDE_REFUSED" >> "$JSONL_FILE"
+    jq -r '"  ⎿  " + .message.content[0].text' "$FAKE_CLAUDE_REFUSED"
+    exec sleep 600
+  fi
 
   # A failed request: claude prints the provider's error line and, when the
   # provider refuses the turn outright (out of credit), fires only the idle
