@@ -13,7 +13,7 @@ import { type Executed, execute, NoAnswerError } from './exec.ts';
 // A prompt travels as `input`, the command's stdin: an argument is open to every
 // process on the host, and Linux takes no more than 128 KB of it.
 
-export const HOST_CALL_TIMEOUT_MS = 60_000;
+const HOST_CALL_TIMEOUT_MS = 60_000;
 
 export interface HostAnswer {
   json: unknown;

@@ -447,9 +447,9 @@ describe('cli — read', () => {
     // Since CLI spawn doesn't inject FAKE_CLAUDE_HOOK into tmux env, fake-claude
     // won't fire the stop hook. Use the spawn operation directly to set up the
     // session with all required env vars (same pattern as other integration tests).
-    const { spawn: spawnOp } = await import('../../src/operations/spawn.ts');
-    const { send } = await import('../../src/operations/send.ts');
-    const { waitFor } = await import('../../src/operations/wait.ts');
+    const { spawn: spawnOp } = await import('../../src/operations/spawn/spawn.ts');
+    const { send } = await import('../../src/operations/send/send.ts');
+    const { waitFor } = await import('../../src/operations/wait/wait.ts');
 
     const name = sessionName('readtest');
     CREATED.push(name);

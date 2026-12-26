@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { resolveEnvRefs } from '../../src/core/env.ts';
 import { EnvRefUnresolvedError } from '../../src/core/errors.ts';
-import { EnvValueSchema } from '../../src/core/types.ts';
+import { resolveEnvRefs } from '../../src/core/worker-env.ts';
+import { EnvValueSchema } from '../../src/core/worker-options.ts';
 
 // resolveEnvRefs turns a worker-env spec (literals + {fromEnv} references) into a
 // flat string env, resolving references against a source env (the umbel server's

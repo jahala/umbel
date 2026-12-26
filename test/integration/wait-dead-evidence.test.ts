@@ -19,11 +19,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { capturePane, killSession } from '../../src/adapters/tmux.ts';
 import { runCli } from '../../src/faces/cli.ts';
-import { send } from '../../src/operations/send.ts';
-import { spawn } from '../../src/operations/spawn.ts';
-import { status } from '../../src/operations/status.ts';
-import { waitFor } from '../../src/operations/wait.ts';
-import type { WaitResult } from '../../src/operations/wait-result.ts';
+import { send } from '../../src/operations/send/send.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
+import { status } from '../../src/operations/views/status.ts';
+import type { WaitResult } from '../../src/operations/wait/result.ts';
+import { waitFor } from '../../src/operations/wait/wait.ts';
 
 // Far enough into the turn that `wait` has taken — and let go stale — the pane
 // sample it keeps while the worker is alive (refreshed every 2s), so a snapshot

@@ -7,9 +7,9 @@ import * as launchFiles from '../../src/adapters/launch-files.ts';
 import { isRunning } from '../../src/adapters/procs.ts';
 import * as tmux from '../../src/adapters/tmux.ts';
 import { killSession, newSession } from '../../src/adapters/tmux.ts';
-import { kill, killMany } from '../../src/operations/kill.ts';
-import { spawn } from '../../src/operations/spawn.ts';
-import { status } from '../../src/operations/status.ts';
+import { kill, killMany } from '../../src/operations/cleanup/kill.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
+import { status } from '../../src/operations/views/status.ts';
 import { CLAUDE_BOX } from '../support/claude-screen.ts';
 import { bareSession } from '../support/session.ts';
 import { hasSession } from '../support/tmux.ts';
@@ -113,8 +113,8 @@ describe('kill — idempotent', () => {
     const name = sessionName('notmux');
 
     // Create state dir without tmux session
-    const { createSession, writeMeta } = await import('../../src/adapters/fs-state.ts');
-    const { SessionSchema } = await import('../../src/core/types.ts');
+    const { createSession, writeMeta } = await import('../../src/adapters/state/index.ts');
+    const { SessionSchema } = await import('../../src/core/session.ts');
     await createSession(name, env);
     const session = SessionSchema.parse({
       name,

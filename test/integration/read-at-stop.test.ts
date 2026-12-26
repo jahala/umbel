@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { ClaudeProvider } from '../../src/core/providers/claude.ts';
-import { read } from '../../src/operations/read.ts';
-import { send } from '../../src/operations/send.ts';
-import { spawn } from '../../src/operations/spawn.ts';
+import { send } from '../../src/operations/send/send.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
 import { TURN_END_SETTLE_MS } from '../../src/operations/transcript.ts';
-import { waitFor } from '../../src/operations/wait.ts';
+import { read } from '../../src/operations/views/read.ts';
+import { waitFor } from '../../src/operations/wait/wait.ts';
 
 // ---------------------------------------------------------------------------
 // umbel#86: a stop means the worker's final message is readable in full.

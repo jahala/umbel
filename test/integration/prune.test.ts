@@ -21,16 +21,16 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { takeClaim } from '../../src/adapters/claims.ts';
 import { run } from '../../src/adapters/exec.ts';
-import { createSession, writeMeta } from '../../src/adapters/fs-state.ts';
+import { takeClaim } from '../../src/adapters/state/claims.ts';
+import { createSession, writeMeta } from '../../src/adapters/state/index.ts';
 import { killSession } from '../../src/adapters/tmux.ts';
-import { SessionSchema } from '../../src/core/types.ts';
+import { SessionSchema } from '../../src/core/session.ts';
 import { runCli } from '../../src/faces/cli.ts';
-import { prune } from '../../src/operations/prune.ts';
-import { send } from '../../src/operations/send.ts';
-import { spawn } from '../../src/operations/spawn.ts';
-import { waitFor } from '../../src/operations/wait.ts';
+import { prune } from '../../src/operations/cleanup/prune.ts';
+import { send } from '../../src/operations/send/send.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
+import { waitFor } from '../../src/operations/wait/wait.ts';
 import { hasSession } from '../support/tmux.ts';
 
 // Long enough for the pane to hold the dying line and for `wait` to settle

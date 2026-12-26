@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CodexProvider } from '../../src/core/providers/codex.ts';
-import { watchStartup } from '../../src/operations/startup.ts';
+import { watchStartup } from '../../src/operations/spawn/startup.ts';
 
 // ---------------------------------------------------------------------------
 // codex readiness is idle-and-settled (jahala/umbel#77). codex 0.154.0 keeps

@@ -1,5 +1,5 @@
 import { isMet, WAIT_FAILURES } from '../core/wait-reasons.ts';
-import type { WaitResult } from '../operations/wait-result.ts';
+import type { WaitResult } from '../operations/wait/result.ts';
 
 const present = (text: string | undefined): string | undefined =>
   text === undefined || text.trim() === '' ? undefined : text;

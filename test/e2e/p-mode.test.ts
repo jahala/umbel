@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
-import { runP } from '../../src/faces/p.ts';
+import { runP } from '../../src/operations/run/p-mode.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation

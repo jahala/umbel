@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import type { HostedStatusEntry } from '../operations/remote.ts';
+import type { HostedStatusEntry } from '../operations/hosts/fleet.ts';
 
 // Local time with the zone's offset, the way a person reads a clock:
 // `2026-10-22 18:31:09 +0200`. JSON keeps the epoch, so no machine parses this

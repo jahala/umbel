@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEADLINE_GRACE_MS, waitFor } from '../../src/operations/wait.ts';
+import { DEADLINE_GRACE_MS, waitFor } from '../../src/operations/wait/wait.ts';
 import { recordedSession } from '../support/session.ts';
 
 // ---------------------------------------------------------------------------

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { SessionDeadError } from '../../src/core/errors.ts';
-import { runWorkflow } from '../../src/faces/workflow.ts';
+import { runWorkflow } from '../../src/operations/run/workflow.ts';
 import { CLAUDE_BOX } from '../support/claude-screen.ts';
 
 // ---------------------------------------------------------------------------

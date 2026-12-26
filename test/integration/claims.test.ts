@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { dropClaim, takeClaim, waitForClaim } from '../../src/adapters/claims.ts';
+import { dropClaim, takeClaim, waitForClaim } from '../../src/adapters/state/claims.ts';
 
 let env: Record<string, string>;
 let root = '';

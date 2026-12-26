@@ -18,8 +18,8 @@ import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { OpenCodeProvider } from '../../src/core/providers/opencode.ts';
 import { runCli } from '../../src/faces/cli.ts';
-import { checkModel } from '../../src/operations/check-model.ts';
-import { spawn } from '../../src/operations/spawn.ts';
+import { checkModel } from '../../src/operations/spawn/check-model.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
 import { hasSession } from '../support/tmux.ts';
 
 const RUN_ID = randomBytes(4).toString('hex');

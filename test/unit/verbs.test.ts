@@ -9,7 +9,7 @@ import { describe, expect, test } from 'bun:test';
 import { parseDuration } from '../../src/core/duration.ts';
 import { UmbelUsageError } from '../../src/core/errors.ts';
 import { killRequest, VerbSchemas, waitRequest } from '../../src/faces/verbs.ts';
-import { killMany } from '../../src/operations/kill.ts';
+import { killMany } from '../../src/operations/cleanup/kill.ts';
 
 // ---------------------------------------------------------------------------
 // parseDuration

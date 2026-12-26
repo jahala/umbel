@@ -4,12 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { paneState } from '../../src/adapters/tmux.ts';
 import { UmbelUsageError } from '../../src/core/errors.ts';
-import { kill } from '../../src/operations/kill.ts';
-import { read } from '../../src/operations/read.ts';
-import { send } from '../../src/operations/send.ts';
-import { spawn } from '../../src/operations/spawn.ts';
-import { status } from '../../src/operations/status.ts';
-import { waitFor } from '../../src/operations/wait.ts';
+import { kill } from '../../src/operations/cleanup/kill.ts';
+import { send } from '../../src/operations/send/send.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
+import { read } from '../../src/operations/views/read.ts';
+import { status } from '../../src/operations/views/status.ts';
+import { waitFor } from '../../src/operations/wait/wait.ts';
 
 const FAKE_CODEX = join(import.meta.dir, '../fixtures/fake-codex.sh');
 const FAKE_CLAUDE = join(import.meta.dir, '../fixtures/fake-claude.sh');

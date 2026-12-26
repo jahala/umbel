@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as tmuxAdapter from '../../src/adapters/tmux.ts';
 import { EnvRefUnresolvedError } from '../../src/core/errors.ts';
-import { spawn } from '../../src/operations/spawn.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
 
 // ---------------------------------------------------------------------------
 // The environment spawn hands a worker.

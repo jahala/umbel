@@ -1,3 +1,5 @@
+import { shellQuote } from './shell.ts';
+
 // ---------------------------------------------------------------------------
 // confine: where a read-only worker may write (umbel#92)
 // ---------------------------------------------------------------------------
@@ -75,8 +77,6 @@ export function writeRules(facts: ConfineFacts): WriteRule[] {
 export function mayWrite(rules: readonly WriteRule[], path: string): boolean {
   return rules.findLast((rule) => within(path, rule.path))?.writable ?? true;
 }
-
-export const shellQuote = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
 
 // PURE. A script that runs its arguments under the rules, by the tool each
 // system has for it: seatbelt on a Mac, bubblewrap on Linux. undefined on any

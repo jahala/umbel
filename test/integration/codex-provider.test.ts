@@ -6,13 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
 import { CodexProvider } from '../../src/core/providers/codex.ts';
+import { kill } from '../../src/operations/cleanup/kill.ts';
 import { defaultDeps } from '../../src/operations/deps.ts';
-import { kill } from '../../src/operations/kill.ts';
-import { send } from '../../src/operations/send.ts';
-import { spawn } from '../../src/operations/spawn.ts';
-import { status } from '../../src/operations/status.ts';
+import { send } from '../../src/operations/send/send.ts';
+import { spawn } from '../../src/operations/spawn/spawn.ts';
 import { transcriptPath } from '../../src/operations/transcript.ts';
-import { waitFor } from '../../src/operations/wait.ts';
+import { status } from '../../src/operations/views/status.ts';
+import { waitFor } from '../../src/operations/wait/wait.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
