@@ -1,3 +1,27 @@
+import { describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { mkdir, utimes, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { takeClaim } from '../../src/adapters/state/claims.ts';
+import {
+  eventPath,
+  listSessionNames,
+  runDir,
+  writeDead,
+  writeRun,
+} from '../../src/adapters/state/index.ts';
+import * as tmux from '../../src/adapters/tmux.ts';
+import type { WorkflowRun } from '../../src/core/workflow.ts';
+import { type PruneOpts, prune } from '../../src/operations/cleanup/prune.ts';
+import { bench } from '../support/bench.ts';
+import { umbelHere } from '../support/cli.ts';
+import { FAKE } from '../support/fakes.ts';
+import { gitRepo } from '../support/git.ts';
+import { endedPid } from '../support/procs.ts';
+import { bareSession, recordedSession } from '../support/session.ts';
+import { hasSession, listSessions } from '../support/tmux.ts';
+import { until } from '../support/until.ts';
+
 /**
  * `prune` sweeps tombstones (jahala/umbel#73).
  *
@@ -15,20 +39,6 @@
  * part of the contract; the filesystem and tmux are read directly, because they
  * are what the claim is about.
  */
-import { describe, expect, test } from 'bun:test';
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { takeClaim } from '../../src/adapters/state/claims.ts';
-import { listSessionNames, writeDead } from '../../src/adapters/state/index.ts';
-import * as tmux from '../../src/adapters/tmux.ts';
-import { prune } from '../../src/operations/cleanup/prune.ts';
-import { bench } from '../support/bench.ts';
-import { umbelHere } from '../support/cli.ts';
-import { gitRepo } from '../support/git.ts';
-import { bareSession, recordedSession } from '../support/session.ts';
-import { hasSession, listSessions } from '../support/tmux.ts';
-import { until } from '../support/until.ts';
-
 const HOUR_MS = 60 * 60 * 1000;
 
 const at = bench();
@@ -229,33 +239,153 @@ describe('prune — usage', () => {
   });
 });
 
-// The reference names the flags and the field
-// ---------------------------------------------------------------------------
+const DAY_MS = 86_400_000;
+const OLD = '019ed9d3-8f60-7ce0-a31a-a1e9a18d6b89';
+const FRESH = '019ee11e-b677-71a2-9f09-84dc1b203c16';
+const HELD = '01a23783-6776-7e52-b169-f076fa7f6c63';
 
-const REFERENCE = join(import.meta.dir, '../../docs/cli-reference.md');
+const age = async (path: string, days: number): Promise<void> => {
+  const then = (Date.now() - days * DAY_MS) / 1000;
+  await utimes(path, then, then);
+};
 
-// Everything from the heading to the next one of the same or higher level.
-function section(doc: string, heading: RegExp): string {
-  const lines = doc.split('\n');
-  const start = lines.findIndex((line) => heading.test(line));
-  expect(start).toBeGreaterThanOrEqual(0);
-  const level = (lines[start] ?? '').match(/^#+/)?.[0].length ?? 3;
-  const rest = lines.slice(start + 1);
-  const end = rest.findIndex((line) => {
-    const hashes = line.match(/^#+/)?.[0].length;
-    return hashes !== undefined && hashes <= level;
+// umbel's own machine held 904 records, and one tmux call for each took minutes.
+test('a sweep of many dead sessions asks tmux about all of them at once', async () => {
+  const names = Array.from({ length: 300 }, (_, i) => `dead-${i}`);
+  await Promise.all(names.map((name) => recordedSession(name, at.env)));
+  let calls = 0;
+  const counted: typeof tmux.paneState = (...args) => {
+    calls += 1;
+    return tmux.paneState(...args);
+  };
+  const deps = { tmux: { ...tmux, paneState: counted } };
+  expect((await prune({ env: at.env, dryRun: true, deps })).removed).toHaveLength(300);
+  expect(calls).toBe(0);
+});
+
+describe('prune: workflow runs', () => {
+  const run = async (runId: string, status: WorkflowRun['status'], pid: number): Promise<void> =>
+    await writeRun({ runId, status, pid }, at.env);
+
+  test('takes the runs that are over, a killed one included, and leaves one that goes on', async () => {
+    await run('wf-done', 'completed', process.pid);
+    await run('wf-failed', 'failed', process.pid);
+    await run('wf-killed', 'running', await endedPid());
+    await run('wf-going', 'running', process.pid);
+
+    const listed = await prune({ env: at.env, dryRun: true });
+    expect(listed.runs).toEqual(['wf-done', 'wf-failed', 'wf-killed']);
+    expect(existsSync(runDir('wf-done', at.env))).toBe(true);
+
+    expect((await prune({ env: at.env })).runs).toEqual(listed.runs);
+    expect(existsSync(runDir('wf-done', at.env))).toBe(false);
+    expect(existsSync(runDir('wf-killed', at.env))).toBe(false);
+    expect(existsSync(runDir('wf-going', at.env))).toBe(true);
   });
-  return (end === -1 ? rest : rest.slice(0, end)).join('\n');
-}
 
-describe('docs/cli-reference.md', () => {
-  test('names exitCode on a dead wait, kill --purge and prune --older-than', async () => {
-    const doc = await readFile(REFERENCE, 'utf8');
+  test('keeps one that ended inside the grace period', async () => {
+    await run('wf-old', 'completed', process.pid);
+    await run('wf-new', 'completed', process.pid);
+    await age(join(runDir('wf-old', at.env), 'status.json'), 2);
+    expect((await prune({ env: at.env, olderThanMs: DAY_MS })).runs).toEqual(['wf-old']);
+    expect(existsSync(runDir('wf-new', at.env))).toBe(true);
+  });
 
-    const wait = section(doc, /^### wait\b/);
-    const deadRow = wait.split('\n').find((line) => /^\|\s*dead\s*\|/.test(line)) ?? '';
-    expect(deadRow).toContain('exitCode');
-    expect(section(doc, /^### kill\b/)).toContain('--purge');
-    expect(section(doc, /^### prune\b/)).toContain('--older-than');
+  test('a selector picks sessions, so it takes no run', async () => {
+    await run('wf-done', 'completed', process.pid);
+    expect((await prune({ env: at.env, prefix: 'wf' })).runs).toEqual([]);
+    expect(existsSync(runDir('wf-done', at.env))).toBe(true);
+  });
+});
+
+describe('prune --transcripts', () => {
+  const rollout = (id: string): string =>
+    join(at.state, 'codex-home/sessions/2026/06/18', `rollout-2026-06-18T10-23-01-${id}.jsonl`);
+
+  async function transcript(id: string, days: number): Promise<string> {
+    await mkdir(dirname(rollout(id)), { recursive: true });
+    await writeFile(rollout(id), 'x'.repeat(100));
+    await age(rollout(id), days);
+    return rollout(id);
+  }
+
+  const sweep = (extra: Partial<PruneOpts> = {}): ReturnType<typeof prune> =>
+    prune({ env: at.env, bin: FAKE.codex, transcripts: true, olderThanMs: 30 * DAY_MS, ...extra });
+
+  test('has codex delete what nothing wrote to since, and keeps the rest', async () => {
+    const [old, fresh] = [await transcript(OLD, 40), await transcript(FRESH, 20)];
+    const expected = [{ provider: 'codex', id: OLD, bytes: 100 }];
+
+    expect((await sweep({ dryRun: true })).transcripts).toEqual(expected);
+    expect(existsSync(old)).toBe(true);
+
+    expect((await sweep()).transcripts).toEqual(expected);
+    // codex did it, so its own databases know.
+    expect(existsSync(join(at.state, 'codex-home', `deleted-${OLD}`))).toBe(true);
+    expect(existsSync(fresh)).toBe(true);
+  });
+
+  // On a real machine the 32nd of 240 failed, and the other 208 stayed.
+  test('one that codex will not delete is reported, and the rest still go', async () => {
+    const [stuck, old] = [await transcript(OLD, 40), await transcript(FRESH, 40)];
+    await writeFile(join(at.state, 'codex-home', `refuse-${OLD}`), '');
+
+    const swept = await sweep();
+    expect(swept.transcripts).toEqual([{ provider: 'codex', id: FRESH, bytes: 100 }]);
+    expect(swept.refused).toEqual([
+      { provider: 'codex', id: OLD, reason: expect.stringContaining('failed to delete session') },
+    ]);
+    expect(existsSync(stuck)).toBe(true);
+    expect(existsSync(old)).toBe(false);
+  });
+
+  test('the command exits 1 and says which one stayed', async () => {
+    await transcript(OLD, 40);
+    await writeFile(join(at.state, 'codex-home', `refuse-${OLD}`), '');
+    const { code, stdout } = await umbelHere(['prune', '--transcripts', '--older-than', '30d'], {
+      ...at.env,
+      UMBEL_CLAUDE_BIN: FAKE.codex,
+    });
+    expect(code).toBe(1);
+    expect(stdout).toContain(`could not delete codex transcript ${OLD}`);
+    expect(stdout).toContain('1 not deleted');
+  });
+
+  test('one that is gone although codex reported a failure counts as deleted', async () => {
+    const old = await transcript(OLD, 40);
+    await writeFile(join(at.state, 'codex-home', `fail-after-${OLD}`), '');
+
+    const swept = await sweep();
+    expect(swept.transcripts).toEqual([{ provider: 'codex', id: OLD, bytes: 100 }]);
+    expect(swept.refused).toEqual([]);
+    expect(existsSync(old)).toBe(false);
+  });
+
+  test('keeps an old one that a session umbel still has a record of leads to', async () => {
+    const held = await transcript(HELD, 40);
+    await bareSession('holder', at.env);
+    await writeFile(eventPath('holder', 'transcript-path', at.env), `${held}\n`);
+    expect((await sweep()).transcripts).toEqual([]);
+    expect(existsSync(held)).toBe(true);
+  });
+
+  test('a plain prune deletes none', async () => {
+    const old = await transcript(OLD, 400);
+    expect(
+      (await prune({ env: at.env, bin: FAKE.codex, olderThanMs: DAY_MS })).transcripts,
+    ).toEqual([]);
+    expect(existsSync(old)).toBe(true);
+  });
+
+  test.each([
+    ['no age', { olderThanMs: undefined }],
+    ['a selector', { prefix: 'a' }],
+    ['a name', { names: ['a'] }],
+  ])('is refused with %s, before anything is taken', async (_, extra) => {
+    const old = await transcript(OLD, 40);
+    await writeRun({ runId: 'wf-done', status: 'completed', pid: process.pid }, at.env);
+    await expect(sweep(extra)).rejects.toThrow(/--older-than/);
+    expect(existsSync(old)).toBe(true);
+    expect(existsSync(runDir('wf-done', at.env))).toBe(true);
   });
 });

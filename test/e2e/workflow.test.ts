@@ -81,6 +81,7 @@ steps:
     expect(result.failedStep?.worker).toBe('one');
     expect(result.outputs.two).toBeUndefined();
   });
+
   // Each step waits for a file that the other's turn makes, so neither can finish
   // before both have started.
   test('two steps that need nothing of each other run at once', async () => {
@@ -173,6 +174,7 @@ steps:
 
     expect((await run).status).toBe('failed');
   });
+
   test('outputs with file:/absolute/path reads file content', async () => {
     // Create the output file that fake-claude will "produce"
     const outputFile = join(at.root, 'output.md');

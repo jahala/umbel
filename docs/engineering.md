@@ -7,18 +7,18 @@ nothing holds says so.
 
 | Rule | Held by |
 |---|---|
-| Imports point down: faces, operations, adapters, core | `test/unit/layers.test.ts`, and `weeder.toml` on commit |
-| Core and operations start no process, open no file and no socket | `test/unit/layers.test.ts` |
-| Every tmux call goes through `adapters/tmux.ts`, with a time limit | `test/unit/no-bare-tmux.test.ts` |
+| Imports point down: faces, operations, adapters, core | `test/unit/repo/layers.test.ts`, and `weeder.toml` on commit |
+| Core and operations start no process, open no file and no socket | `test/unit/repo/layers.test.ts` |
+| Every tmux call goes through `adapters/tmux.ts`, with a time limit | `test/unit/repo/no-bare-tmux.test.ts` |
 | Strict types, no `any`, no unused names | `bun run typecheck`, `bun run lint` |
 | The shell scripts hold up under shellcheck | `bun run lint:shell` |
-| A verb's fields are written once, for the CLI and MCP | `test/unit/verbs.test.ts`, `verb-help.test.ts` |
-| Documented examples, flags, exit codes and variables exist | `workflow-docs`, `cli-reference`, `env-docs`, `opencode-config-doc` and `verb-help` tests |
-| A document points only at files that exist | `test/unit/docs-paths.test.ts` |
-| A worker's options are written once and reach a host | `test/unit/host-spawn.test.ts` |
-| Wait reasons and exit codes match the contract with plotplot | `test/unit/runner-contract.test.ts` |
+| A verb's fields are written once, for the CLI and MCP | `test/unit/verbs.test.ts`, `test/unit/verb-help.test.ts` |
+| Documented examples, flags, exit codes and variables exist | `test/unit/repo/reference.test.ts`, `test/unit/verb-help.test.ts` |
+| A document points only at files that exist | `test/unit/repo/docs-paths.test.ts` |
+| A worker's options are written once and reach a host | `test/unit/hosts.test.ts` |
+| Wait reasons and exit codes match the contract with plotplot | `test/unit/repo/runner-contract.test.ts` |
 | `garden.json` states the real version, that release's archives, the tool count and the start-up cost | `test/integration/garden.test.ts` |
-| A secret never reaches a command line | `test/integration/worker-env*.test.ts` |
+| A secret never reaches a command line | `test/integration/spawn.env.test.ts` |
 
 Three more are for the reviewer, because no tool can judge them:
 
@@ -47,6 +47,14 @@ understood yet.
   side.
 - Use the package scripts, or pass `--timeout 60000` yourself. bun applies a timeout
   set in a preload or in `bunfig.toml` to the first file only.
+- A test file is named after what it tests, a verb or a module of `src/`, with an
+  aspect after a dot when the subject has more than one file: `wait.idle.test.ts`. A
+  new test goes into the file of its subject. Give an aspect a file of its own when the
+  subject's file takes more than a minute. `test/unit/repo/` holds the checks of the
+  repository itself. Nothing checks these names but the reviewer.
+- Set-up lives in `test/support/`. `bench.ts` gives a test its folders and ends its
+  workers, `fakes.ts` starts one on a fake CLI, `cli.ts` runs umbel, `until.ts` waits for
+  an event. Add to one of these before you write a helper in a test file.
 - The fakes in `test/fixtures/fake-*.sh` print the ready line, fire the hooks and
   write the transcript format of the CLI they stand for. Transcript readers are
   tested on trimmed recordings of the real CLIs.
@@ -90,7 +98,7 @@ access.
   machine minutes.
 - CI never starts a real agent CLI and never calls a model.
 
-`test/unit/workflows-fair-use.test.ts` holds the first two. A reviewer holds the third.
+`test/unit/repo/workflows-fair-use.test.ts` holds the first two. A reviewer holds the third.
 
 ## Dependencies
 

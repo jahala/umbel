@@ -92,6 +92,7 @@ describe('p-mode', () => {
       expect(await listSessions()).toEqual([name]);
     }
   });
+
   test('multi-line prompt works', async () => {
     const opts = asked({ prompt: 'line1\nline2\nline3' });
 

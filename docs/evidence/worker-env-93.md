@@ -78,7 +78,7 @@ is one: it should export each per-worker secret and pass `--env NAME`, never `--
 
 ## Proof
 
-`test/integration/worker-env.test.ts` samples every process's argv from before the spawn until the
+`test/integration/spawn.env.test.ts` samples every process's argv from before the spawn until the
 worker is up. A canary the worker is not given, planted in umbel's environment, appears in no argv,
 in neither the tmux server's nor the session's environment, nowhere the worker can read, and in no
 file under the state dir. A canary passed explicitly reaches the worker, and appears in no argv, no

@@ -17,7 +17,7 @@ An audit worker told to change nothing ran a checkout in the conductor's own cop
 The operating system refuses the write: seatbelt on a Mac, bubblewrap on Linux. `src/core/confine.ts` holds the rules. D-14 in docs/decisions.md says why.
 
 ## Tests
-- [x] (code) Every write to the repository is refused, git state included, while reads, scratch and temporary files work · test/integration/read-only.test.ts @0625305aed0030 · by cli
+- [x] (code) Every write to the repository is refused, git state included, while reads, scratch and temporary files work · test/integration/spawn.read-only.test.ts @0625305aed0030 · by cli
 - [x] (code) The rules close other projects, and stay right when the repository or umbel's state sits inside an open directory · test/unit/confine.test.ts @69896932885e20 · by cli
 
 ## Needs #worker-lifecycle

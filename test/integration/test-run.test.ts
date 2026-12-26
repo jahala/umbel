@@ -60,7 +60,7 @@ test('a run that ends leaves nothing in the home folder, no temp folder and no t
   // tmux takes a socket path of about a hundred characters, no more.
   const sockets = await mkdtemp('/tmp/umbel-test-sockets-');
   try {
-    const workers = './test/integration/spawn-reused-name.test.ts';
+    const workers = './test/integration/spawn.reused-name.test.ts';
     const proc = Bun.spawn(['bun', 'test', '--timeout', '60000', workers], {
       cwd: join(import.meta.dir, '../..'),
       env: {

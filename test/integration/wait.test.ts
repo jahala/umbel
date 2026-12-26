@@ -11,6 +11,7 @@ import {
 import * as tmux from '../../src/adapters/tmux.ts';
 import { kill } from '../../src/operations/cleanup/kill.ts';
 import { send } from '../../src/operations/send/send.ts';
+import type { SpawnOpts } from '../../src/operations/spawn/spawn.ts';
 import { read } from '../../src/operations/views/read.ts';
 import type { WaitResult } from '../../src/operations/wait/result.ts';
 import { type WaitOpts, waitFor } from '../../src/operations/wait/wait.ts';
@@ -253,5 +254,37 @@ describe('waitFor: a name that changes hands', () => {
     const result = await midWait(() => kill({ name, purge: true, env: at.env }), { sinceMtime: 1 });
     expect(result.reason).toBe('dead');
     expect(await fileExists(join(eventsDir(name, at.env), 'dead'))).toBe(false);
+  });
+});
+
+// A provider's error line on the pane is no end of the turn by itself: the CLI may
+// be trying again. What ends the wait is the CLI's own word that it gave up
+// (test/e2e/wait.test.ts for claude, wait-failed-turn.test.ts for codex).
+describe('waitFor: an error line on the pane does not end the wait', () => {
+  test.each<[string, Partial<SpawnOpts>]>([
+    [
+      // codex shows the error of each try and stays still until the next one, longer
+      // than any grace. Its transcript says when it has given up (umbel#164).
+      'codex that is still retrying',
+      {
+        provider: 'codex',
+        env: {
+          FAKE_CODEX_RETRY_LINE:
+            'unexpected status 404 Not Found: The model gpt-5.5 does not exist or you do not have access to it',
+        },
+      },
+    ],
+    [
+      'claude that goes on after it',
+      {
+        env: { FAKE_CLAUDE_ERROR: '⏺ API Error: 529 overloaded', FAKE_CLAUDE_HANG_MS: '4000' },
+      },
+    ],
+  ])('%s settles stop', async (_, worker) => {
+    const { name } = await spawnFake(at, worker);
+    const { sinceMtime } = await send({ name, prompt: 'go', env: at.env });
+    const idle = { idleTimeoutMs: 120_000, timeoutMs: 60_000 };
+    const result = await waitFor({ name, sinceMtime, env: at.env, ...idle });
+    expect(result).toMatchObject({ stopped: true, reason: 'stop' });
   });
 });

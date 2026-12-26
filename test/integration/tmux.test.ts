@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execute } from '../../src/adapters/exec.ts';
@@ -8,11 +8,14 @@ import {
   newSession,
   paneState,
   sendText,
+  socketFor,
 } from '../../src/adapters/tmux.ts';
+import type { Env } from '../../src/core/env.ts';
 import { TmuxError } from '../../src/core/errors.ts';
 import { bench } from '../support/bench.ts';
 import { withEnv } from '../support/cli.ts';
 import { linesOf } from '../support/fakes.ts';
+import { socketOf } from '../support/test-run.ts';
 import { hasSession, listSessions, pathWithTmux } from '../support/tmux.ts';
 import { until } from '../support/until.ts';
 
@@ -141,5 +144,145 @@ describe('a session target names exactly one session', () => {
     await killSession(name);
 
     expect(await hasSession(longer)).toBe(true);
+  });
+});
+
+/**
+ * Socket isolation.
+ *
+ * umbel used to put every worker on the default tmux socket, alongside the
+ * user's own sessions and every other agent's. Anything that reaps that server
+ * — a stray `tmux kill-server`, a user tidying up, another agent's cleanup —
+ * takes the whole fleet with it, silently: a vanished session leaves no pane
+ * and no log, and is indistinguishable from a worker that died on its own.
+ *
+ * The socket is derived from the state root, so a worker set is only visible to
+ * umbel invocations sharing that root. Tests, which use a temp UMBEL_STATE, are
+ * therefore isolated from real workers by construction rather than by care.
+ */
+describe('one socket for each state root', () => {
+  const name = 'isolated';
+  const live = (env: Env): Promise<void> =>
+    newSession({ name, cwd: at.cwd, cmd: ['sleep', '600'] }, env);
+  // A server of this run, which the run ends with the rest of its own.
+  const socket = (suffix: string): Env => ({
+    UMBEL_TMUX_SOCKET: `${socketOf(process.pid)}-${suffix}`,
+  });
+
+  // Socket NAMING is a pure function and is unit-tested below. These exercise the
+  // runtime consequence — that a session on one socket genuinely cannot be seen
+  // from another — with explicit socket names, because the whole test run is
+  // pinned to a single socket by test/setup.ts and would otherwise agree with
+  // itself no matter what the derivation did.
+  describe('tmux socket isolation', () => {
+    test('a session on one socket is invisible from another', async () => {
+      const [a, b] = [socket('iso-a'), socket('iso-b')];
+      await live(a);
+      expect(await hasSession(name, a)).toBe(true);
+      expect(await hasSession(name, b)).toBe(false);
+      expect(await listSessions(b)).not.toContain(name);
+    });
+
+    describe('socketFor — derivation', () => {
+      // An empty name is no override. The pinned one would short-circuit derivation by
+      // design, and make every assertion below vacuously true.
+      const socketOn = (UMBEL_STATE?: string): string =>
+        socketFor({ UMBEL_STATE, UMBEL_TMUX_SOCKET: '' });
+      test('different state roots derive different sockets, and one root the same', () => {
+        expect(socketOn('/tmp/root-a')).toBe(socketOn('/tmp/root-a'));
+        expect(socketOn('/tmp/root-a')).not.toBe(socketOn('/tmp/root-b'));
+      });
+
+      test('never the default socket, whatever the root', () => {
+        for (const root of ['/tmp/a', undefined]) expect(socketOn(root)).toMatch(/^umbel-/);
+      });
+
+      test('an explicit socket overrides derivation', () => {
+        const env = { UMBEL_STATE: '/tmp/root-a', UMBEL_TMUX_SOCKET: 'chosen' };
+        expect(socketFor(env)).toBe('chosen');
+      });
+    });
+
+    // The guarantee that actually matters: a `tmux kill-server` by the user, or
+    // by anything else on the default socket, cannot reach an umbel worker.
+    test('umbel workers do not appear on the default tmux socket', async () => {
+      await live(at.env);
+      expect(await hasSession(name)).toBe(true);
+      // Read the default socket directly, not through the adapter.
+      const { stdout } = await execute(['tmux', 'list-sessions', '-F', '#{session_name}']);
+      expect(stdout).not.toContain(name);
+    });
+
+    test('two roots sharing an explicit socket can see each other', async () => {
+      await live({ UMBEL_STATE: '/tmp/root-a', ...socket('shared') });
+      expect(await hasSession(name, { UMBEL_STATE: '/tmp/root-b', ...socket('shared') })).toBe(
+        true,
+      );
+    });
+  });
+});
+
+describe('the end of a server', () => {
+  // A tmux server ends with its last session, and answers a client that reaches
+  // it on its way out with an error. Killing the only worker and starting the
+  // next one is ordinary use, so none of those answers may reach a caller.
+
+  const ENV = { UMBEL_TMUX_SOCKET: `${socketOf(process.pid)}-exit` };
+  const cmd = ['sleep', '60'];
+  const cwd = process.cwd();
+
+  afterAll(async () => {
+    await killSession('last', ENV);
+    await killSession('next', ENV);
+  });
+
+  describe('a server whose last session is ending', () => {
+    test('takes the next worker, every time', async () => {
+      for (let i = 0; i < 40; i++) {
+        await newSession({ name: 'last', cwd, cmd }, ENV);
+        await Promise.all([
+          killSession('last', ENV),
+          Bun.sleep(i % 8).then(() => newSession({ name: 'next', cwd, cmd }, ENV)),
+        ]);
+        expect((await paneState('next', ENV)).exists).toBe(true);
+        await killSession('next', ENV);
+      }
+    });
+
+    test('says the worker is gone, every time', async () => {
+      for (let i = 0; i < 40; i++) {
+        await newSession({ name: 'last', cwd, cmd }, ENV);
+        const looks = [0, 1, 2, 3, 4, 5].map(async (ms) => {
+          await Bun.sleep(ms);
+          return await paneState('last', ENV);
+        });
+        await killSession('last', ENV);
+        await Promise.all(looks);
+        expect((await paneState('last', ENV)).exists).toBe(false);
+      }
+    });
+  });
+});
+
+// umbel#98: every deadline umbel keeps is evaluated between tmux calls, and a
+// tmux call had no bound of its own. A client that never answers held a wait
+// past its timeout, and the poll behind it kept starting more. A call that goes
+// unanswered is ended and reported.
+describe('a tmux call that goes unanswered', () => {
+  const unanswered = async (call: () => Promise<unknown>): Promise<unknown> =>
+    await withEnv({ PATH: await pathWithTmux(at, 'exec sleep 600') }, () =>
+      call().catch((err: unknown) => err),
+    );
+
+  test('ends at its bound and says so', async () => {
+    const err = await unanswered(() => capturePane('nobody', 5));
+    expect(err).toBeInstanceOf(TmuxError);
+    expect((err as TmuxError).message).toContain('did not answer');
+  });
+
+  // A silent tmux says nothing about the session. Reporting "no such session"
+  // here would turn an unresponsive server into a worker declared gone.
+  test('is not read as a session that does not exist', async () => {
+    expect(await unanswered(() => hasSession('nobody'))).toBeInstanceOf(TmuxError);
   });
 });

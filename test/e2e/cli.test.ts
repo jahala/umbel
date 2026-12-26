@@ -29,6 +29,7 @@ describe('cli', () => {
     expect(unknown).toMatchObject({ code: 2, stdout: '' });
     expect(unknown.stderr).toContain('unknown verb');
   });
+
   test('-p "hi" with fake-claude outputs response and exits 0', async () => {
     const env = caller();
     const r = await umbel(['-p', 'hi', '--cwd', at.cwd, ...namedInEnv(env)], env);
@@ -105,6 +106,7 @@ describe('cli', () => {
     );
     expect(rowOf((await umbel(['ls'], env)).stdout, 'default')).toContain('claude-opus-5-5');
   });
+
   // They went on working, and spending, after the person had given up.
   test('Ctrl-C on -p and on run ends the workers they started', async () => {
     const env = caller({ FAKE_CLAUDE_DELAY: '60000' });
@@ -142,6 +144,7 @@ describe('cli', () => {
     expect(r.stderr).toContain("workflow failed at step 'slow'");
     expect(r.code).toBe(124);
   });
+
   test('-p --output-format json reports an error as JSON', async () => {
     const r = await umbel(['-p', 'hi', '--resume', 'nobody', '--output-format', 'json'], at.env);
     expect(r.code).toBe(1);

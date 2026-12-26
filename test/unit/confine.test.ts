@@ -3,7 +3,7 @@ import { execute } from '../../src/adapters/exec.ts';
 import { type ConfineFacts, confineScript, mayWrite, writeRules } from '../../src/core/confine.ts';
 
 // Where a read-only worker may write (umbel#92). What the operating system makes
-// of the script is tested on a real one, in test/integration/read-only.test.ts.
+// of the script is tested on a real one, in test/integration/spawn.read-only.test.ts.
 
 const HOME = '/home/ada';
 const entry = (name: string, path = `${HOME}/${name}`): { name: string; path: string } => ({
