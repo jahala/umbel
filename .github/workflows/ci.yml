@@ -25,6 +25,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun run lint
+      # The runner image carries shellcheck.
+      - run: bun run lint:shell
       # What a release ships: the compiled binary, and that it starts.
       - run: bun run build
       - run: ./dist/umbel --version
