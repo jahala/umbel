@@ -551,7 +551,7 @@ export async function pruneEverywhere(opts: PruneOpts): Promise<SweepResult> {
   const out: PruneResult =
     local.length > 0
       ? await prune({ ...opts, names: local })
-      : { removed: [], kept: [], live: [], notFound: [], runs: [], transcripts: [] };
+      : { removed: [], kept: [], live: [], notFound: [], runs: [], transcripts: [], refused: [] };
   const unreachable = await pruneOnHosts(remote, opts, out, 'named', d, env);
   return { ...out, unreachable };
 }

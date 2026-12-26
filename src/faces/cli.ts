@@ -243,13 +243,16 @@ const VERBS: Record<VerbName, (argv: readonly string[]) => Promise<number>> = {
     if (json) {
       printJson(swept);
     } else {
-      const { removed, kept, live, notFound, runs, transcripts } = swept;
+      const { removed, kept, live, notFound, runs, transcripts, refused } = swept;
       const took = args.dryRun ? 'would remove' : 'removed';
       for (const name of removed) print(`${took} ${name}\n`);
       for (const id of runs) print(`${took} workflow run ${id}\n`);
       for (const { provider, id } of transcripts) print(`${took} ${provider} transcript ${id}\n`);
       for (const name of live) print(`kept ${name} (live)\n`);
       for (const name of notFound) print(`not found ${name}\n`);
+      for (const { provider, id, reason } of refused) {
+        print(`could not delete ${provider} transcript ${id}: ${reason}\n`);
+      }
       const counts = [
         `${removed.length} ${args.dryRun ? 'to remove' : 'removed'}`,
         `${kept.length} kept`,
@@ -257,11 +260,13 @@ const VERBS: Record<VerbName, (argv: readonly string[]) => Promise<number>> = {
         ...(transcripts.length > 0 ? [transcriptCount(transcripts)] : []),
         ...(live.length > 0 ? [`${live.length} live`] : []),
         ...(notFound.length > 0 ? [`${notFound.length} not found`] : []),
+        ...(refused.length > 0 ? [`${refused.length} not deleted`] : []),
       ];
       print(`${counts.join(', ')}\n`);
     }
     return (
-      reportUnreachable(unreachable, 'were not pruned', json) || (swept.notFound.length > 0 ? 1 : 0)
+      reportUnreachable(unreachable, 'were not pruned', json) ||
+      (swept.notFound.length + swept.refused.length > 0 ? 1 : 0)
     );
   }),
 
