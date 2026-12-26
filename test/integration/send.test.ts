@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killSession } from '../../src/adapters/tmux.ts';
@@ -10,6 +10,7 @@ import { send } from '../../src/operations/send/send.ts';
 import { spawn } from '../../src/operations/spawn/spawn.ts';
 import { transcriptPath } from '../../src/operations/transcript.ts';
 import { CLAUDE_BOX } from '../support/claude-screen.ts';
+import { bareSession } from '../support/session.ts';
 
 // ---------------------------------------------------------------------------
 // Test isolation
@@ -141,6 +142,38 @@ describe('send: a worker that dies on the prompt', () => {
     expect(failed).toBeInstanceOf(SessionDeadError);
     expect(failed.message).toContain('exited with status 7');
   }, 30_000);
+});
+
+describe('send: the Enter that submits', () => {
+  // While they start up, these TUIs drop an Enter that comes right behind the text,
+  // and the prompt sits unsent (umbel#77, umbel#121). Timed where tmux gets the
+  // commands: a busy machine can only make that gap longer.
+  test.each(['claude', 'codex', 'gemini'] as const)(
+    'gives %s time to take the text in',
+    async (provider) => {
+      const env = await setup();
+      const name = sessionName(provider);
+      CREATED.push(name);
+      await bareSession(name, env, ['cat'], { provider });
+      const path = process.env.PATH ?? '';
+      // Notes when each tmux command was last given, in a file of its name.
+      await writeFile(
+        join(tmpDir, 'tmux'),
+        `#!/bin/bash\n: > "${tmpDir}/at-$3"\nPATH="${path}" exec tmux "$@"\n`,
+        { mode: 0o755 },
+      );
+      process.env.PATH = `${tmpDir}:${path}`;
+      try {
+        await send({ name, prompt: 'hello', env });
+      } finally {
+        process.env.PATH = path;
+      }
+      const at = async (command: string): Promise<number> =>
+        (await stat(join(tmpDir, `at-${command}`))).mtimeMs;
+
+      expect((await at('send-keys')) - (await at('paste-buffer'))).toBeGreaterThanOrEqual(750);
+    },
+  );
 });
 
 describe('two sends at once', () => {

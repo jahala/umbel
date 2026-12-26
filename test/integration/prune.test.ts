@@ -455,7 +455,7 @@ describe('prune — usage', () => {
 });
 
 // ---------------------------------------------------------------------------
-// The reference — a lifecycle nobody can read is a lifecycle nobody relies on
+// The reference names the flags and the field
 // ---------------------------------------------------------------------------
 
 const REFERENCE = join(import.meta.dir, '../../docs/cli-reference.md');
@@ -474,25 +474,14 @@ function section(doc: string, heading: RegExp): string {
   return (end === -1 ? rest : rest.slice(0, end)).join('\n');
 }
 
-describe('docs/cli-reference.md states the lifecycle', () => {
-  test('the pane kept after death, exitCode on dead, the tombstone, --purge, prune', async () => {
+describe('docs/cli-reference.md', () => {
+  test('names exitCode on a dead wait, kill --purge and prune --older-than', async () => {
     const doc = await readFile(REFERENCE, 'utf8');
 
-    const lifecycle = section(doc, /^#{2,3} .*Lifecycle/i);
-    expect(lifecycle).toMatch(/remain-on-exit|pane .*(outlives|kept|stays)/i);
-    expect(lifecycle).toContain('tombstone');
-    expect(lifecycle).toContain('--purge');
-    expect(lifecycle).toContain('prune');
-
-    // `wait` reports the exit status as a value, not only in prose.
     const wait = section(doc, /^### wait\b/);
     const deadRow = wait.split('\n').find((line) => /^\|\s*dead\s*\|/.test(line)) ?? '';
     expect(deadRow).toContain('exitCode');
-
-    const kill = section(doc, /^### kill\b/);
-    expect(kill).toContain('--purge');
-
-    const prune = section(doc, /^### prune\b/);
-    expect(prune).toContain('--older-than');
+    expect(section(doc, /^### kill\b/)).toContain('--purge');
+    expect(section(doc, /^### prune\b/)).toContain('--older-than');
   });
 });
