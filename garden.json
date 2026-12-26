@@ -20,7 +20,7 @@
   "check": null,
   "metric": "UMBEL_SMOKE=1 bun run test:smoke",
   "context": {
-    "upfront_tokens": 915
+    "upfront_tokens": 900
   },
   "coverage": {
     "languages": [],
