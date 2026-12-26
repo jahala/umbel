@@ -79,7 +79,7 @@ the exact code.
     and nothing would notice if it stopped being so. *Fixed, #226.* Each break now turns a
     named test red.
 21. **Some tests claim what they never check, and set-up is copied into dozens of files.**
-    The claims are *fixed, #226*. The set-up is open, T4 below.
+    *Fixed, #226 and #229.* 22 faults put into the code afterwards each turn a test red.
 
 ## What is good, and to be protected
 
@@ -98,7 +98,6 @@ the exact code.
 
 | | Work | Owner | Done when |
 |---|---|---|---|
-| T4 | Shared test set-up, and test files named after their subject | executable now | one command runner, one state set-up and one fake set-up in `test/support/` |
 | T5 | agy on its real CLI with the new way of typing | needs agy's quota | `UMBEL_SMOKE=1 bun run test:smoke:agy` passes |
 | T6 | gemini on a real account | needs an account Google accepts | the gemini smoke tests pass |
 
